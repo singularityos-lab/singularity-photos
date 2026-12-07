@@ -157,7 +157,7 @@ public class PhotosWallpapersPlugin : GLib.Object, Singularity.Plugin {
         context = null;
     }
 
-    public Gtk.Widget? get_settings_widget () {
+    public Sit.Widget? get_settings_widget () {
         return null;
     }
 }

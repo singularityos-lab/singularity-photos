@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -8,7 +8,7 @@ namespace Singularity.Apps.Photos {
         public delegate void Action();
         public delegate void TextAction(string text);
 
-        public AppDialog make(Gtk.Window parent, string title, int width) {
+        public AppDialog make(Sit.Window parent, string title, int width) {
             var dlg = new AppDialog(parent.application, true);
             dlg.set_title(title);
             dlg.transient_for = parent;
@@ -47,7 +47,7 @@ namespace Singularity.Apps.Photos {
             return box;
         }
 
-        public void ask_text(Gtk.Window parent, string title, string row_title, string initial, string action_label, owned TextAction action) {
+        public void ask_text(Sit.Window parent, string title, string row_title, string initial, string action_label, owned TextAction action) {
             var dlg = make(parent, title, 380);
             var box = body(dlg);
             var group = new PreferencesGroup();
@@ -62,7 +62,7 @@ namespace Singularity.Apps.Photos {
             dlg.open_dialog();
         }
 
-        public void confirm(Gtk.Window parent, string title, string message, string action_label, owned Action action) {
+        public void confirm(Sit.Window parent, string title, string message, string action_label, owned Action action) {
             var dlg = make(parent, title, 380);
             var box = body(dlg);
             var label = new Label(message);

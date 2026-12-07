@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -206,7 +206,7 @@ namespace Singularity.Apps.Photos {
             save_preset.valign = Align.CENTER;
             save_preset.tooltip_text = _("Save Current Description as Preset");
             save_preset.clicked.connect(() => {
-                var win = get_root() as Gtk.Window;
+                var win = get_root() as Sit.Window;
                 if (win == null) return;
                 LibraryDialogs.ask_text(win, _("New Metadata Preset"), _("Name"), "", _("Save"), (name) => {
                     var p = new MetadataPreset();
@@ -260,7 +260,7 @@ namespace Singularity.Apps.Photos {
             save_set.valign = Align.CENTER;
             save_set.tooltip_text = _("Save These Keywords as a Set");
             save_set.clicked.connect(() => {
-                var win = get_root() as Gtk.Window;
+                var win = get_root() as Sit.Window;
                 if (win == null || records.size == 0) return;
                 LibraryDialogs.ask_text(win, _("New Keyword Set"), _("Name"), "", _("Save"), (name) => {
                     catalog.save_keyword_set(name, catalog.keyword_paths(records[0]));

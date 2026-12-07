@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 using Singularity.Imaging;
 
@@ -435,7 +435,7 @@ namespace Singularity.Apps.Photos {
             var filters = new GLib.ListStore(typeof(FileFilter));
             filters.append(filter);
             dialog.filters = filters;
-            dialog.open.begin(get_root() as Gtk.Window, null, (obj, res) => {
+            dialog.open.begin(get_root() as Sit.Window, null, (obj, res) => {
                 try {
                     var f = dialog.open.end(res);
                     Lut3D.load(f.get_path());
@@ -443,7 +443,7 @@ namespace Singularity.Apps.Photos {
                     host.params.develop.set_string("lut", f.get_path());
                     host.changed();
                 } catch (Error e) {
-                    if (!(e is IOError.CANCELLED) && !(e is Gtk.DialogError.DISMISSED)) host.message(_("Cannot use this look table: %s").printf(e.message));
+                    if (!(e is IOError.CANCELLED) && !(e is Sit.DialogError.DISMISSED)) host.message(_("Cannot use this look table: %s").printf(e.message));
                 }
             });
         }
@@ -460,7 +460,7 @@ namespace Singularity.Apps.Photos {
             var filters = new GLib.ListStore(typeof(FileFilter));
             filters.append(filter);
             dialog.filters = filters;
-            dialog.open.begin(get_root() as Gtk.Window, null, (obj, res) => {
+            dialog.open.begin(get_root() as Sit.Window, null, (obj, res) => {
                 try {
                     var f = dialog.open.end(res);
                     IccProfile.from_file(f.get_path());
@@ -469,7 +469,7 @@ namespace Singularity.Apps.Photos {
                     host.invalidate_display();
                     sync();
                 } catch (Error e) {
-                    if (!(e is IOError.CANCELLED) && !(e is Gtk.DialogError.DISMISSED)) host.message(_("Cannot use this profile: %s").printf(e.message));
+                    if (!(e is IOError.CANCELLED) && !(e is Sit.DialogError.DISMISSED)) host.message(_("Cannot use this profile: %s").printf(e.message));
                 }
             });
         }
@@ -1313,10 +1313,10 @@ namespace Singularity.Apps.Photos {
         }
 
         private AppDialog groups_dialog(string title, string action, bool with_name, owned GroupsCallback done) {
-            var app = (Gtk.Application) GLib.Application.get_default();
+            var app = (Sit.Application) GLib.Application.get_default();
             var dlg = new AppDialog(app, true, false);
             dlg.set_title(title);
-            dlg.transient_for = host.get_root() as Gtk.Window;
+            dlg.transient_for = host.get_root() as Sit.Window;
             dlg.set_default_size(420, 0);
             var box = new Box(Orientation.VERTICAL, 12);
             box.margin_top = 16;
@@ -1397,7 +1397,7 @@ namespace Singularity.Apps.Photos {
             var filters = new GLib.ListStore(typeof(FileFilter));
             filters.append(filter);
             dialog.filters = filters;
-            dialog.open_multiple.begin(host.get_root() as Gtk.Window, null, (obj, res) => {
+            dialog.open_multiple.begin(host.get_root() as Sit.Window, null, (obj, res) => {
                 try {
                     var files = dialog.open_multiple.end(res);
                     int ok = 0;

@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 using Singularity.Accounts;
 
@@ -21,7 +21,7 @@ namespace Singularity.Apps.Photos {
         private ActionRow password_row;
         private bool running = false;
 
-        public SyncDialog(Gtk.Window parent, File library) {
+        public SyncDialog(Sit.Window parent, File library) {
             base(parent.application, true, false);
             this.library = library;
             transient_for = parent;
@@ -34,7 +34,7 @@ namespace Singularity.Apps.Photos {
         }
 
         private void build() {
-            var box = new Box(Gtk.Orientation.VERTICAL, 12);
+            var box = new Box(Sit.Orientation.VERTICAL, 12);
             box.margin_start = box.margin_end = 18;
             box.margin_top = 6;
             box.vexpand = true;
@@ -81,14 +81,14 @@ namespace Singularity.Apps.Photos {
             box.append(result);
             content_box.append(box);
             target_dd.notify["selected-index"].connect(() => update());
-            var bar = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var bar = new Box(Sit.Orientation.HORIZONTAL, 8);
             bar.margin_start = bar.margin_end = 18;
             bar.margin_bottom = 16;
             bar.margin_top = 8;
             restore_button = new Button.with_label(_("Restore Catalog…"));
             restore_button.clicked.connect(() => choose_backup.begin());
             bar.append(restore_button);
-            var spacer = new Box(Gtk.Orientation.HORIZONTAL, 0);
+            var spacer = new Box(Sit.Orientation.HORIZONTAL, 0);
             spacer.hexpand = true;
             bar.append(spacer);
             bar.append(add_cancel_button(_("Close")));
@@ -166,10 +166,10 @@ namespace Singularity.Apps.Photos {
             IndexChoiceRow dd;
             group.add_row(OutputRows.choice(_("From Device"), devices.to_array(), 0, out dd));
             dlg.content_box.append(group);
-            var bar = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var bar = new Box(Sit.Orientation.HORIZONTAL, 8);
             bar.margin_start = bar.margin_end = 18;
             bar.margin_bottom = 16;
-            var spacer = new Box(Gtk.Orientation.HORIZONTAL, 0);
+            var spacer = new Box(Sit.Orientation.HORIZONTAL, 0);
             spacer.hexpand = true;
             bar.append(spacer);
             bar.append(dlg.add_cancel_button());

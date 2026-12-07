@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 
 namespace Singularity.Apps.Photos {
 
@@ -20,7 +20,7 @@ namespace Singularity.Apps.Photos {
         private bool busy = false;
 
         public PhotoVideoView() {
-            Object(orientation: Gtk.Orientation.VERTICAL, spacing: 8);
+            Object(orientation: Sit.Orientation.VERTICAL, spacing: 8);
             hexpand = true;
             vexpand = true;
             VideoTools.ensure();
@@ -29,7 +29,7 @@ namespace Singularity.Apps.Photos {
             view.vexpand = true;
             append(view);
 
-            var bar = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var bar = new Box(Sit.Orientation.HORIZONTAL, 8);
             bar.halign = Align.CENTER;
             trim_toggle = new ToggleButton.with_label(_("Trim"));
             trim_toggle.add_css_class("pill");
@@ -37,12 +37,12 @@ namespace Singularity.Apps.Photos {
             bar.append(trim_toggle);
             append(bar);
 
-            var trim_box = new Box(Gtk.Orientation.VERTICAL, 4);
+            var trim_box = new Box(Sit.Orientation.VERTICAL, 4);
             trim_box.add_css_class("photo-viewer-controls");
             trim_box.margin_start = trim_box.margin_end = 24;
-            start_scale = new Scale.with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.01);
+            start_scale = new Scale.with_range(Sit.Orientation.HORIZONTAL, 0, 1, 0.01);
             start_scale.draw_value = false;
-            end_scale = new Scale.with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.01);
+            end_scale = new Scale.with_range(Sit.Orientation.HORIZONTAL, 0, 1, 0.01);
             end_scale.draw_value = false;
             start_scale.value_changed.connect(() => {
                 if (start_scale.get_value() > end_scale.get_value() - 0.1) start_scale.set_value(double.max(0, end_scale.get_value() - 0.1));
@@ -56,7 +56,7 @@ namespace Singularity.Apps.Photos {
             });
             trim_box.append(scale_row(_("Start"), start_scale));
             trim_box.append(scale_row(_("End"), end_scale));
-            var actions = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var actions = new Box(Sit.Orientation.HORIZONTAL, 8);
             range_label = new Label("");
             range_label.add_css_class("numeric");
             range_label.hexpand = true;
@@ -78,7 +78,7 @@ namespace Singularity.Apps.Photos {
         }
 
         private Box scale_row(string title, Scale scale) {
-            var row = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var row = new Box(Sit.Orientation.HORIZONTAL, 8);
             var label = new Label(title);
             label.width_chars = 6;
             label.xalign = 0;

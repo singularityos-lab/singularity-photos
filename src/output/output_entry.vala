@@ -1,10 +1,10 @@
-using Gtk;
+using Sit;
 
 namespace Singularity.Apps.Photos {
 
     namespace PhotoExport {
 
-        public void show_dialog(Gtk.Window parent, File[] files) {
+        public void show_dialog(Sit.Window parent, File[] files) {
             if (files.length == 0) return;
             new ExportDialog(parent, files).open_dialog();
         }
@@ -12,7 +12,7 @@ namespace Singularity.Apps.Photos {
 
     namespace PhotoPrint {
 
-        public void run(Gtk.Window parent, File[] files) {
+        public void run(Sit.Window parent, File[] files) {
             if (files.length == 0) return;
             Singularity.Print.run_source.begin(parent, new PhotoPrintSource(files));
         }
@@ -20,12 +20,12 @@ namespace Singularity.Apps.Photos {
 
     namespace PhotoPublish {
 
-        public void present(Gtk.Window parent, File[] files) {
+        public void present(Sit.Window parent, File[] files) {
             if (files.length == 0) return;
             new PublishDialog(parent, files).open_dialog();
         }
 
-        public void present_collection(Gtk.Window parent, File[] files, string collection) {
+        public void present_collection(Sit.Window parent, File[] files, string collection) {
             if (files.length == 0) return;
             new PublishDialog(parent, files, collection).open_dialog();
         }
@@ -33,7 +33,7 @@ namespace Singularity.Apps.Photos {
 
     namespace Slideshow {
 
-        public void present(Gtk.Window parent, File[] files) {
+        public void present(Sit.Window parent, File[] files) {
             if (files.length == 0) return;
             if (!Gst.is_initialized()) {
                 unowned string[]? none = null;
@@ -45,7 +45,7 @@ namespace Singularity.Apps.Photos {
 
     namespace PhotoBook {
 
-        public void present(Gtk.Window parent, File[] files) {
+        public void present(Sit.Window parent, File[] files) {
             if (files.length == 0) return;
             new BookDialog(parent, files).open_dialog();
         }
@@ -53,14 +53,14 @@ namespace Singularity.Apps.Photos {
 
     namespace PhotoSync {
 
-        public void present(Gtk.Window parent, File library_folder) {
+        public void present(Sit.Window parent, File library_folder) {
             new SyncDialog(parent, library_folder).open_dialog();
         }
     }
 
     namespace Tether {
 
-        public void present(Gtk.Window parent, File target_folder) {
+        public void present(Sit.Window parent, File target_folder) {
             new TetherDialog(parent, target_folder).open_dialog();
         }
     }

@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Gdk;
 using GLib;
 using Gee;
@@ -534,11 +534,11 @@ namespace Singularity.Apps.Photos {
         public async void restore_model(Variant model) throws Error {
         }
 
-        public string window_kind(Gtk.Window w) {
+        public string window_kind(Sit.Window w) {
             return (w is PhotosWindow) ? "photos" : "";
         }
 
-        public Variant save_window(Gtk.Window w) {
+        public Variant save_window(Sit.Window w) {
             var d = new VariantDict();
             d.insert_value("view", new Variant.string(current_view));
             d.insert_value("search", new Variant.string(search_query));
@@ -552,7 +552,7 @@ namespace Singularity.Apps.Photos {
             return d.end();
         }
 
-        public async Gtk.Window? rebuild_window(string kind, Variant data) throws Error {
+        public async Sit.Window? rebuild_window(string kind, Variant data) throws Error {
             if (kind != "photos") return null;
             forget_window();
             build_window();
@@ -1629,7 +1629,7 @@ namespace Singularity.Apps.Photos {
                 if (keyval == Gdk.Key.Right) { navigate_viewer(1);  return true; }
                 return false;
             });
-            ((Gtk.Widget)main_window).add_controller(key_ctrl);
+            ((Sit.Widget)main_window).add_controller(key_ctrl);
             var lib_keys = new EventControllerKey();
             lib_keys.propagation_phase = PropagationPhase.CAPTURE;
             lib_keys.key_pressed.connect((keyval, keycode, state) => {
@@ -1639,7 +1639,7 @@ namespace Singularity.Apps.Photos {
                       || keyval == Gdk.Key.c || keyval == Gdk.Key.n || keyval == Gdk.Key.s)) return false;
                 return handle_library_key(keyval, state);
             });
-            ((Gtk.Widget)main_window).add_controller(lib_keys);
+            ((Sit.Widget)main_window).add_controller(lib_keys);
         }
 
         private void show_viewer(int index) {
@@ -2360,12 +2360,12 @@ namespace Singularity.Apps.Photos {
             foreach (var r in selected_records()) keep.add(r.id);
             load_photos();
             if (keep.size == 0 || selection == null) return;
-            var bits = new Gtk.Bitset.empty();
+            var bits = new Sit.Bitset.empty();
             for (uint i = 0; i < photo_store.get_n_items(); i++) {
                 var pi = (PhotoItem) photo_store.get_item(i);
                 if (pi.record != null && keep.contains(pi.record.id)) bits.add(i);
             }
-            var mask = new Gtk.Bitset.range(0, photo_store.get_n_items());
+            var mask = new Sit.Bitset.range(0, photo_store.get_n_items());
             selection.set_selection(bits, mask);
         }
 
@@ -2554,7 +2554,7 @@ namespace Singularity.Apps.Photos {
         private void setup_drag_drop() {
             var drop_target = new DropTarget(GLib.Type.STRING, Gdk.DragAction.COPY);
             drop_target.drop.connect(on_drop);
-            ((Gtk.Widget)main_window).add_controller(drop_target);
+            ((Sit.Widget)main_window).add_controller(drop_target);
         }
 
         private bool on_drop(GLib.Value value, double x, double y) {
@@ -2768,7 +2768,7 @@ namespace Singularity.Apps.Photos {
                     });
                     dlg.open_dialog();
                 } catch (Error e) {
-                    if (!(e is Gtk.DialogError)) main_window.add_toast(new Toast(_("Cannot read the track: %s").printf(e.message)));
+                    if (!(e is Sit.DialogError)) main_window.add_toast(new Toast(_("Cannot read the track: %s").printf(e.message)));
                 }
             });
         }
@@ -2875,7 +2875,7 @@ namespace Singularity.Apps.Photos {
 
         private bool handle_library_key(uint keyval, Gdk.ModifierType state) {
             var focus = main_window.get_focus();
-            if (focus is Gtk.Editable || focus is Gtk.Text) return false;
+            if (focus is Sit.Editable || focus is Sit.Text) return false;
             bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
             bool alt = (state & Gdk.ModifierType.ALT_MASK) != 0;
             if (alt) return false;
@@ -3297,7 +3297,7 @@ namespace Singularity.Apps.Photos {
                     rebuild_dynamic_sidebar();
                     load_photos();
                 } catch (Error e) {
-                    if (!(e is Gtk.DialogError)) main_window.add_toast(new Toast(e.message));
+                    if (!(e is Sit.DialogError)) main_window.add_toast(new Toast(e.message));
                 }
             });
         }

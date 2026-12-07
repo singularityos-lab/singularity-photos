@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 using Singularity.Accounts;
 
@@ -62,7 +62,7 @@ namespace Singularity.Apps.Photos {
         private Button publish_button;
         private Cancellable? running = null;
 
-        public PublishDialog(Gtk.Window parent, File[] files, string collection = "") {
+        public PublishDialog(Sit.Window parent, File[] files, string collection = "") {
             base(parent.application, true, false);
             this.files = files;
             transient_for = parent;
@@ -85,7 +85,7 @@ namespace Singularity.Apps.Photos {
         }
 
         private void build(string collection) {
-            var box = new Box(Gtk.Orientation.VERTICAL, 12);
+            var box = new Box(Sit.Orientation.VERTICAL, 12);
             box.margin_start = box.margin_end = 18;
             box.margin_top = 6;
             box.vexpand = true;
@@ -136,11 +136,11 @@ namespace Singularity.Apps.Photos {
             progress.visible = false;
             progress.show_text = true;
             content_box.append(progress);
-            var bar = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var bar = new Box(Sit.Orientation.HORIZONTAL, 8);
             bar.margin_start = bar.margin_end = 18;
             bar.margin_bottom = 16;
             bar.margin_top = 8;
-            var spacer = new Box(Gtk.Orientation.HORIZONTAL, 0);
+            var spacer = new Box(Sit.Orientation.HORIZONTAL, 0);
             spacer.hexpand = true;
             bar.append(spacer);
             var cancel = add_cancel_button();

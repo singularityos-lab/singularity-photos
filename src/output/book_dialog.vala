@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -15,7 +15,7 @@ namespace Singularity.Apps.Photos {
         private EntryRow title_row;
         private SwitchRow caption_row;
 
-        public BookDialog(Gtk.Window parent, File[] files) {
+        public BookDialog(Sit.Window parent, File[] files) {
             base(parent.application, true, false);
             transient_for = parent;
             set_title(_("Photo Book"));
@@ -26,11 +26,11 @@ namespace Singularity.Apps.Photos {
         }
 
         private void build() {
-            var body = new Box(Gtk.Orientation.HORIZONTAL, 18);
+            var body = new Box(Sit.Orientation.HORIZONTAL, 18);
             body.margin_start = body.margin_end = 18;
             body.margin_top = 6;
             body.vexpand = true;
-            var left = new Box(Gtk.Orientation.VERTICAL, 8);
+            var left = new Box(Sit.Orientation.VERTICAL, 8);
             left.hexpand = true;
             var overlay = new Overlay();
             overlay.vexpand = true;
@@ -43,7 +43,7 @@ namespace Singularity.Apps.Photos {
             spinner.valign = Align.CENTER;
             overlay.add_overlay(spinner);
             left.append(overlay);
-            var nav = new Box(Gtk.Orientation.HORIZONTAL, 6);
+            var nav = new Box(Sit.Orientation.HORIZONTAL, 6);
             nav.halign = Align.CENTER;
             var prev = new Button.from_icon_name("go-previous-symbolic");
             prev.add_css_class("flat");
@@ -81,14 +81,14 @@ namespace Singularity.Apps.Photos {
             body.append(group);
             content_box.append(body);
 
-            var bar = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var bar = new Box(Sit.Orientation.HORIZONTAL, 8);
             bar.margin_start = bar.margin_end = 18;
             bar.margin_bottom = 16;
             bar.margin_top = 8;
             var publish = new Button.with_label(_("Save as Scribus Document"));
             publish.clicked.connect(() => open_in_publish());
             bar.append(publish);
-            var spacer = new Box(Gtk.Orientation.HORIZONTAL, 0);
+            var spacer = new Box(Sit.Orientation.HORIZONTAL, 0);
             spacer.hexpand = true;
             bar.append(spacer);
             bar.append(add_cancel_button(_("Close")));

@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -179,7 +179,7 @@ namespace Singularity.Apps.Photos {
             r.width = r.height = 1;
             menu.pointing_to = r;
             menu.add_item(_("Rename…"), "document-edit-symbolic", () => {
-                var win = get_root() as Gtk.Window;
+                var win = get_root() as Sit.Window;
                 if (win == null) return;
                 LibraryDialogs.ask_text(win, _("Name This Person"), _("Name"), person.name, _("Save"), (name) => {
                     PersonRecord? same = null;
@@ -190,7 +190,7 @@ namespace Singularity.Apps.Photos {
                 });
             });
             menu.add_item(_("Review Faces…"), "system-users-symbolic", () => {
-                var win = get_root() as Gtk.Window;
+                var win = get_root() as Sit.Window;
                 if (win != null) new FacesDialog(win, catalog, person, () => refresh()).present();
             });
             menu.add_item(_("Show Photos"), "image-x-generic-symbolic", () => person_activated(person));
@@ -318,14 +318,14 @@ namespace Singularity.Apps.Photos {
     public delegate void FacesChanged();
 
     public class FacesDialog : Object {
-        private Gtk.Window parent;
+        private Sit.Window parent;
         private Catalog catalog;
         private PersonRecord person;
         private FacesChanged changed;
         private AppDialog dlg;
         private FlowBox flow;
 
-        public FacesDialog(Gtk.Window parent, Catalog catalog, PersonRecord person, owned FacesChanged changed) {
+        public FacesDialog(Sit.Window parent, Catalog catalog, PersonRecord person, owned FacesChanged changed) {
             this.parent = parent;
             this.catalog = catalog;
             this.person = person;

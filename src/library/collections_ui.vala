@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -23,7 +23,7 @@ namespace Singularity.Apps.Photos {
             return new IndexChoiceRow(_("Inside"), labels, index);
         }
 
-        public void create(Gtk.Window parent, Catalog catalog, string kind, Gee.List<PhotoRecord> selection, owned CollectionDone done) {
+        public void create(Sit.Window parent, Catalog catalog, string kind, Gee.List<PhotoRecord> selection, owned CollectionDone done) {
             string title = kind == "set" ? _("New Collection Set") : _("New Collection");
             var dlg = LibraryDialogs.make(parent, title, 420);
             var box = LibraryDialogs.body(dlg);
@@ -56,7 +56,7 @@ namespace Singularity.Apps.Photos {
             dlg.open_dialog();
         }
 
-        public void edit_smart(Gtk.Window parent, Catalog catalog, CollectionRecord? existing, owned CollectionDone done) {
+        public void edit_smart(Sit.Window parent, Catalog catalog, CollectionRecord? existing, owned CollectionDone done) {
             var dlg = LibraryDialogs.make(parent, existing != null ? _("Edit Smart Collection") : _("New Smart Collection"), 620);
             var box = LibraryDialogs.body(dlg);
             var head = new PreferencesGroup();

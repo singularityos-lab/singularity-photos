@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -6,13 +6,13 @@ namespace Singularity.Apps.Photos {
     public delegate void KeywordChosen(KeywordRecord keyword);
 
     public class KeywordManager : Object {
-        private Gtk.Window parent;
+        private Sit.Window parent;
         private Catalog catalog;
         private AppDialog dlg;
         private Box list;
         private KeywordChosen on_show;
 
-        public KeywordManager(Gtk.Window parent, Catalog catalog, owned KeywordChosen on_show) {
+        public KeywordManager(Sit.Window parent, Catalog catalog, owned KeywordChosen on_show) {
             this.parent = parent;
             this.catalog = catalog;
             this.on_show = (owned) on_show;
