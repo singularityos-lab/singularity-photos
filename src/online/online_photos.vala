@@ -388,7 +388,7 @@ namespace Singularity.Apps.Photos {
             }
             if (source == null) {
                 status("singularity-account-generic", _("Online Account Unavailable"),
-                    _("This account was removed or no longer shows photos."), null);
+                    _("Account removed or without photos."), null);
                 return;
             }
             var account = source.account;
@@ -414,7 +414,7 @@ namespace Singularity.Apps.Photos {
                     });
                     box.append(cancel);
                     status(account.icon_name, _("Choose in Your Browser"),
-                        _("Pick photos on the Google Photos page that opened in your browser. They appear here when you are done."), box);
+                        _("Pick photos on the Google Photos page opened in your browser."), box);
                     return;
                 }
                 case "reauth": {
@@ -434,14 +434,14 @@ namespace Singularity.Apps.Photos {
                 case "offline": {
                     var retry = pill(_("Try Again"), true);
                     retry.clicked.connect(() => refresh());
-                    status("network-error", _("Could Not Reach the Server"),
+                    status("network-error", _("Can't Reach the Server"),
                         _("Check the connection and try again."), retry);
                     return;
                 }
                 default: {
                     var retry = pill(_("Try Again"), true);
                     retry.clicked.connect(() => refresh());
-                    status("network-error", _("Could Not Load Photos"),
+                    status("network-error", _("Can't Load Photos"),
                         last_error != null ? last_error.message : _("Something went wrong while talking to the server."), retry);
                     return;
                 }
@@ -457,7 +457,7 @@ namespace Singularity.Apps.Photos {
             page.app_icon_name = source.account.icon_name;
             if (v.album != "") {
                 page.title = _("This Album Is Empty");
-                page.subtitle = _("Photos added to %s show up here").printf(v.title);
+                page.subtitle = _("%s is empty").printf(v.title);
             } else {
                 page.title = source.empty_title;
                 page.subtitle = source.empty_subtitle;
@@ -560,7 +560,7 @@ namespace Singularity.Apps.Photos {
             if (done > 0) {
                 toast(ngettext("Uploaded %d photo to %s", "Uploaded %d photos to %s", done).printf(done, source.title));
             }
-            if (failure != null) toast(_("Could not upload to %s: %s").printf(source.title, failure));
+            if (failure != null) toast(_("Can't upload to %s: %s").printf(source.title, failure));
             var v = active_view != "" ? views[active_view] : null;
             if (v != null && v.account_id == source.account.id) reload_requested();
         }
@@ -638,7 +638,7 @@ namespace Singularity.Apps.Photos {
                 try {
                     done(photo.source.ensure_full.end(res));
                 } catch (GLib.Error e) {
-                    toast(_("Could not download %s: %s").printf(photo.name, e.message));
+                    toast(_("Can't download %s: %s").printf(photo.name, e.message));
                     done(null);
                 }
             });
@@ -719,7 +719,7 @@ namespace Singularity.Apps.Photos {
                     f.copy(dest, GLib.FileCopyFlags.NONE, null, null);
                     toast(_("Saved %s to %s").printf(dest.get_basename(), library_folder.get_basename()));
                 } catch (GLib.Error e) {
-                    toast(_("Could not save %s: %s").printf(photo.name, e.message));
+                    toast(_("Can't save %s: %s").printf(photo.name, e.message));
                 }
             });
         }

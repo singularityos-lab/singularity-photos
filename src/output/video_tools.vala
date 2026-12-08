@@ -67,7 +67,7 @@ namespace Singularity.Apps.Photos {
                     msg.parse_error(out e, out debug);
                     error = e.message;
                 } else {
-                    error = _("The video could not be opened");
+                    error = _("Couldn't open the video");
                 }
                 return false;
             }

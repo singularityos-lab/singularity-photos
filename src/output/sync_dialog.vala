@@ -150,7 +150,7 @@ namespace Singularity.Apps.Photos {
             try {
                 devices = yield engine.catalog_backups(null);
             } catch (Error e) {
-                result.label = _("Could not list the backups: %s").printf(e.message);
+                result.label = _("Can't list the backups: %s").printf(e.message);
                 return;
             }
             if (devices.size == 0) {
@@ -183,7 +183,7 @@ namespace Singularity.Apps.Photos {
                         engine.restore_catalog.end(res);
                         result.label = _("Catalog restored from %s. Restart Photos to use it.").printf(device);
                     } catch (Error e) {
-                        result.label = _("Could not restore the catalog: %s").printf(e.message);
+                        result.label = _("Can't restore the catalog: %s").printf(e.message);
                     }
                 });
             });

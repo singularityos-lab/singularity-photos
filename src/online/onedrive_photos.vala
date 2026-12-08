@@ -16,7 +16,7 @@ namespace Singularity.Apps.Photos {
         }
 
         public override string empty_subtitle {
-            owned get { return _("Pictures in your OneDrive and its camera roll show up here"); }
+            owned get { return _("No pictures in OneDrive"); }
         }
 
         public OneDrivePhotosSource(Account account) {

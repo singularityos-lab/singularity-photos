@@ -154,7 +154,7 @@ namespace Singularity.Apps.Photos {
                     capture_button.visible = capture;
                     live_row.visible = preview;
                     if (error != null) status.label = error;
-                    else if (!capture) status.label = _("This camera cannot be triggered from the computer; its photos can still be imported");
+                    else if (!capture) status.label = _("Remote shooting unsupported. Importing works.");
                 };
             });
         }

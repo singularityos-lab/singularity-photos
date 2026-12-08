@@ -18,7 +18,7 @@ namespace Singularity.Apps.Photos {
         }
 
         public DecodedPhoto decode(File file, int max_side) throws Error {
-            if (!available()) throw new IOError.NOT_SUPPORTED(_("RAW files cannot be opened on this system because LibRaw is not installed"));
+            if (!available()) throw new IOError.NOT_SUPPORTED(_("Opening RAW files requires LibRaw"));
             string? path = file.get_path();
             if (path == null) throw new IOError.NOT_SUPPORTED(_("Only local files can be opened"));
             uint16* pixels;

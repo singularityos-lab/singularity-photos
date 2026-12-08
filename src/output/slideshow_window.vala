@@ -304,7 +304,7 @@ namespace Singularity.Apps.Photos {
                 }
                 return () => {
                     export_progress.visible = false;
-                    OutputRows.toast(parent_window, error == null ? _("Saved %s").printf(Path.get_basename(path)) : _("Could not export the video: %s").printf(error));
+                    OutputRows.toast(parent_window, error == null ? _("Saved %s").printf(Path.get_basename(path)) : _("Can't export the video: %s").printf(error));
                 };
             });
         }

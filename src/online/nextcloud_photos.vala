@@ -23,7 +23,7 @@ namespace Singularity.Apps.Photos {
         }
 
         public override string empty_subtitle {
-            owned get { return _("Pictures stored in your Nextcloud files show up here"); }
+            owned get { return _("No pictures in Nextcloud"); }
         }
 
         public override bool has_albums {

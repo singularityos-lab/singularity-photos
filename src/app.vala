@@ -1141,11 +1141,11 @@ namespace Singularity.Apps.Photos {
                 _("Copy pictures from anywhere into your library"), () => on_import());
 
             var recent_page = add_section_page("recent", "document-open-recent", _("No Recent Photos"),
-                _("Photos added in the last 30 days appear here"));
+                _("No photos from the last 30 days"));
             recent_page.add_action("document-open", _("Import Photos…"),
                 _("Copy pictures from anywhere into your library"), () => on_import());
             recent_page.add_action("folder-pictures", _("Open Library Folder"),
-                _("Photos you put in %s show up here").printf(library_folder.get_basename()),
+                _("%s is empty").printf(library_folder.get_basename()),
                 () => open_library_folder());
             recent_page.add_action("image-x-generic", _("Browse Library"),
                 _("See all the photos in your library"), () => show_view("library"));
@@ -1168,7 +1168,7 @@ namespace Singularity.Apps.Photos {
             welcome_page.add_action("image-x-generic", _("Import Photos…"),
                 _("Copy pictures from anywhere into your library"), () => on_import());
             welcome_page.add_action("folder-pictures", _("Open Library Folder"),
-                _("Photos you put in %s show up here").printf(library_folder.get_basename()),
+                _("%s is empty").printf(library_folder.get_basename()),
                 () => open_library_folder());
             main_window.content_overlay.add_overlay(welcome_page);
 

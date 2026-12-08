@@ -246,7 +246,7 @@ namespace Singularity.Apps.Photos {
                 FileUtils.remove(path);
                 throw new IOError.CANCELLED(_("Export cancelled"));
             }
-            if (failed || error != null) throw new IOError.FAILED(error ?? _("The video could not be written"));
+            if (failed || error != null) throw new IOError.FAILED(error ?? _("Couldn't write the video"));
         }
     }
 }
