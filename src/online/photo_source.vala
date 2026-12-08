@@ -165,7 +165,7 @@ namespace Singularity.Apps.Photos {
             } catch (GLib.IOError.CANCELLED e) {
                 throw new AccountsError.CANCELLED(e.message);
             } catch (GLib.Error e) {
-                throw new AccountsError.NETWORK(_("Could not reach %s: %s").printf(HttpClient.host_of(url), e.message));
+                throw new AccountsError.NETWORK(_("Can't reach %s: %s").printf(HttpClient.host_of(url), e.message));
             }
             if (msg.status_code < 200 || msg.status_code >= 300) {
                 throw new AccountsError.PROTOCOL(_("%s failed with HTTP %u").printf("GET", msg.status_code));

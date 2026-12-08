@@ -185,7 +185,7 @@ namespace Singularity.Apps.Photos {
         public void apply_preset(File captured, string preset_id) throws Error {
             if (preset_id == "") return;
             var preset = DevelopPresets.find(preset_id);
-            if (preset == null) throw new IOError.NOT_FOUND(_("The develop preset no longer exists"));
+            if (preset == null) throw new IOError.NOT_FOUND(_("Develop preset deleted"));
             var p = EditStore.load(captured) ?? new EditParams();
             DevelopPresets.apply(p, preset, 1.0);
             if (!p.is_identity()) EditStore.save(captured, p);

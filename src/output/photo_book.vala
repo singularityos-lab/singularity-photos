@@ -237,7 +237,7 @@ namespace Singularity.Apps.Photos {
                 cr.show_page();
             }
             surface.finish();
-            if (surface.status() != Cairo.Status.SUCCESS) throw new IOError.FAILED(_("The PDF could not be written"));
+            if (surface.status() != Cairo.Status.SUCCESS) throw new IOError.FAILED(_("Couldn't write the PDF"));
         }
 
         private static string n(double v) {

@@ -1016,7 +1016,7 @@ row.photo-edit-list-row.selected-mask {
                 if (params.is_identity() && params.snapshots.size == 0) EditStore.revert(file, variant);
                 else EditStore.save(file, params, variant);
             } catch (Error e) {
-                message(_("Could not save: %s").printf(e.message));
+                message(_("Can't save: %s").printf(e.message));
                 return;
             }
             saved_params = params.copy();
@@ -1056,7 +1056,7 @@ row.photo-edit-list-row.selected-mask {
                 return () => {
                     busy = false;
                     spinner.spinning = false;
-                    if (error != null) message(_("Could not save: %s").printf(error));
+                    if (error != null) message(_("Can't save: %s").printf(error));
                     else message(_("Saved as %s").printf(target.get_basename()));
                 };
             });

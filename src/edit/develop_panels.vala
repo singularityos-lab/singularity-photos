@@ -1178,7 +1178,7 @@ namespace Singularity.Apps.Photos {
         public void refresh() {
             snapshots.clear();
             if (host.params.snapshots.size == 0) {
-                var l = new Label(_("Snapshots keep a version of the edits you can return to at any time."));
+                var l = new Label(_("Saved versions of the edits."));
                 l.wrap = true;
                 l.xalign = 0;
                 l.add_css_class("dim-label");

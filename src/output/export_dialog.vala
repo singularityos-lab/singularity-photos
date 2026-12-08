@@ -532,7 +532,7 @@ namespace Singularity.Apps.Photos {
                     syncing = false;
                     settings.name = name;
                 } catch (Error e) {
-                    OutputRows.toast(transient_for, _("Could not save the preset: %s").printf(e.message));
+                    OutputRows.toast(transient_for, _("Can't save the preset: %s").printf(e.message));
                 }
                 dlg.close_dialog();
             });

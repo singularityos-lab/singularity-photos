@@ -160,7 +160,7 @@ namespace Singularity.Apps.Photos {
                     }
                     OutputRows.toast(transient_for, _("Saved %s").printf(f.get_basename()));
                 } catch (Error e) {
-                    OutputRows.toast(transient_for, _("Could not save the book: %s").printf(e.message));
+                    OutputRows.toast(transient_for, _("Can't save the book: %s").printf(e.message));
                 }
             });
         }
@@ -185,7 +185,7 @@ namespace Singularity.Apps.Photos {
                     }
                     AppInfo.launch_default_for_uri(Filename.to_uri(path), null);
                 } catch (Error e) {
-                    OutputRows.toast(transient_for, _("Could not open the book: %s").printf(e.message));
+                    OutputRows.toast(transient_for, _("Can't open the book: %s").printf(e.message));
                 }
             });
         }

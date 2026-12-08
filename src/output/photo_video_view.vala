@@ -147,7 +147,7 @@ namespace Singularity.Apps.Photos {
                         saved(result);
                         trim_toggle.active = false;
                     } else {
-                        message(_("Could not trim the video: %s").printf(error ?? ""));
+                        message(_("Can't trim the video: %s").printf(error ?? ""));
                     }
                 };
             });

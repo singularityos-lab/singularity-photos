@@ -1626,14 +1626,14 @@ label.photo-retouch-zoom {
                     FileUtils.set_data(partial, data);
                     if (FileUtils.rename(partial, target.get_path()) != 0) {
                         FileUtils.remove(partial);
-                        error = _("Could not write the file");
+                        error = _("Can't write the file");
                     }
                 } catch (Error e) {
                     error = e.message;
                 }
             }, () => {
                 if (error != null) {
-                    message(_("Could not save: %s").printf(error));
+                    message(_("Can't save: %s").printf(error));
                     return;
                 }
                 saved_file = target;
@@ -1655,7 +1655,7 @@ label.photo-retouch-zoom {
                     error = e.message;
                 }
             }, () => {
-                message(error != null ? _("Could not save: %s").printf(error) : _("Saved as %s").printf(target.get_basename()));
+                message(error != null ? _("Can't save: %s").printf(error) : _("Saved as %s").printf(target.get_basename()));
             });
         }
 
@@ -1685,7 +1685,7 @@ label.photo-retouch-zoom {
                     error = e.message;
                 }
             }, () => {
-                message(error != null ? _("Could not save: %s").printf(error) : _("Saved as %s").printf(target.get_basename()));
+                message(error != null ? _("Can't save: %s").printf(error) : _("Saved as %s").printf(target.get_basename()));
             });
         }
 

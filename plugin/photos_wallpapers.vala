@@ -130,7 +130,7 @@ namespace PhotosWallpapers {
 
         public async string import_item (Singularity.WallpaperItem item, GLib.Cancellable? cancel) throws GLib.Error {
             if (!Singularity.LocalWallpaper.apply (item.local_path))
-                throw new GLib.IOError.NOT_FOUND (_("This photo is no longer available."));
+                throw new GLib.IOError.NOT_FOUND (_("Photo deleted."));
             return item.local_path;
         }
     }

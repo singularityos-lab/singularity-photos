@@ -50,11 +50,11 @@ namespace Singularity.Apps.Photos {
                 return finish(file, enc, icc, "webp", max_side);
             } else if (is_jxl(name, head)) {
                 if (!SintyCodecs.jxl_decode(file.get_path(), out w, out h, out rgba, out icc, out error))
-                    throw new IOError.INVALID_DATA(error ?? _("This JPEG XL file cannot be read"));
+                    throw new IOError.INVALID_DATA(error ?? _("Can't read this JPEG XL file"));
                 format = "jxl";
             } else {
                 if (!SintyCodecs.heif_decode(file.get_path(), out w, out h, out rgba, out icc, out error))
-                    throw new IOError.INVALID_DATA(error ?? _("This HEIF file cannot be read"));
+                    throw new IOError.INVALID_DATA(error ?? _("Can't read this HEIF file"));
                 format = name.has_suffix(".avif") ? "avif" : "heif";
             }
             if (rgba.length < w * h * 4) throw new IOError.INVALID_DATA(_("The image data is incomplete"));
