@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Gdk;
 using GLib;
 using Gee;
@@ -25,7 +25,7 @@ namespace Singularity.Apps {
         public Singularity.Widgets.DetailPane stage;
         public Photos.MediaBin media_bin;
 
-        public PhotosWindow(Gtk.Application app) {
+        public PhotosWindow(Sit.Application app) {
             Object(application: app);
             set_title(_("Photos"));
             set_default_size(1100, 700);

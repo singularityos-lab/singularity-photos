@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -6,7 +6,7 @@ namespace Singularity.Apps.Photos {
     public class ImportDialog : Object {
         public signal void imported(ImportResult result);
 
-        private Gtk.Window parent;
+        private Sit.Window parent;
         private Catalog catalog;
         private File library;
         private AppDialog dlg;
@@ -35,7 +35,7 @@ namespace Singularity.Apps.Photos {
 
         private const string[] STRUCTURES = { "date", "month", "flat" };
 
-        public ImportDialog(Gtk.Window parent, Catalog catalog, File library) {
+        public ImportDialog(Sit.Window parent, Catalog catalog, File library) {
             this.parent = parent;
             this.catalog = catalog;
             this.library = library;

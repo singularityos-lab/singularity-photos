@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -23,7 +23,7 @@ namespace Singularity.Apps.Photos {
         private bool watching = false;
         private int captured = 0;
 
-        public TetherDialog(Gtk.Window parent, File folder) {
+        public TetherDialog(Sit.Window parent, File folder) {
             base(parent.application, true, false);
             this.folder = folder;
             transient_for = parent;
@@ -53,10 +53,10 @@ namespace Singularity.Apps.Photos {
             empty.child = retry;
             stack.add_named(empty, "empty");
 
-            var page = new Box(Gtk.Orientation.HORIZONTAL, 18);
+            var page = new Box(Sit.Orientation.HORIZONTAL, 18);
             page.margin_start = page.margin_end = 18;
             page.margin_top = 6;
-            var left = new Box(Gtk.Orientation.VERTICAL, 8);
+            var left = new Box(Sit.Orientation.VERTICAL, 8);
             left.hexpand = true;
             last_shot = new Picture();
             last_shot.content_fit = ContentFit.CONTAIN;
@@ -101,11 +101,11 @@ namespace Singularity.Apps.Photos {
             stack.add_named(page, "session");
             content_box.append(stack);
 
-            var bar = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            var bar = new Box(Sit.Orientation.HORIZONTAL, 8);
             bar.margin_start = bar.margin_end = 18;
             bar.margin_bottom = 16;
             bar.margin_top = 8;
-            var spacer = new Box(Gtk.Orientation.HORIZONTAL, 0);
+            var spacer = new Box(Sit.Orientation.HORIZONTAL, 0);
             spacer.hexpand = true;
             bar.append(spacer);
             bar.append(add_cancel_button(_("Close")));

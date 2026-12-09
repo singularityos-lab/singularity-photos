@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using GLib;
 using Singularity;
 
@@ -24,7 +24,7 @@ namespace SingularityPhotosWidget {
             }
         }
         private WidgetSize[] _sizes;
-        public Gtk.Widget create_instance(string instance_id, WidgetSize size, Variant? config) {
+        public Sit.Widget create_instance(string instance_id, WidgetSize size, Variant? config) {
             return new FavoritesInstance(size);
         }
     }
@@ -34,9 +34,9 @@ namespace SingularityPhotosWidget {
      * Auto-rotates every 5s, pauses on hover. Favorites come from the
      * photos app gsettings (`dev.sinty.photos`, key `favorites`).
      */
-    public class FavoritesInstance : Gtk.Box {
+    public class FavoritesInstance : Sit.Box {
         private Singularity.Widgets.Carousel? carousel = null;
-        private Gtk.Label empty_lbl;
+        private Sit.Label empty_lbl;
         private GLib.Settings? settings = null;
         private uint rotate_id = 0;
         private bool hovered = false;
@@ -59,7 +59,7 @@ namespace SingularityPhotosWidget {
                 warning("photos widget: schema missing: %s", e.message);
             }
 
-            empty_lbl = new Gtk.Label("No favorite photos yet -\nright-click a photo to mark it.");
+            empty_lbl = new Sit.Label("No favorite photos yet -\nright-click a photo to mark it.");
             empty_lbl.add_css_class("dim-label");
             empty_lbl.justify = Justification.CENTER;
             empty_lbl.halign = Align.CENTER;
@@ -115,7 +115,7 @@ namespace SingularityPhotosWidget {
             });
         }
 
-        private Gtk.Widget new_photo_page(string uri_or_path) {
+        private Sit.Widget new_photo_page(string uri_or_path) {
             // Photos app stores favorites as file:// URIs. Accept both
             // forms so manually-set paths in dconf still work.
             string fs_path = uri_or_path.has_prefix("file://")
@@ -125,7 +125,7 @@ namespace SingularityPhotosWidget {
                 ? uri_or_path
                 : GLib.File.new_for_path(uri_or_path).get_uri();
 
-            var pic = new Gtk.Picture();
+            var pic = new Sit.Picture();
             pic.content_fit = ContentFit.COVER;
             pic.can_shrink = true;
             pic.overflow = Overflow.HIDDEN;

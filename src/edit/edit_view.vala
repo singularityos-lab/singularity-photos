@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 using Singularity.Imaging;
 
@@ -235,7 +235,7 @@ row.photo-edit-list-row.selected-mask {
                     return true;
                 }
             }
-            if (!ctrl && !shift && !(get_root() is Gtk.Window && ((Gtk.Window) get_root()).get_focus() is Gtk.Editable)) {
+            if (!ctrl && !shift && !(get_root() is Sit.Window && ((Sit.Window) get_root()).get_focus() is Sit.Editable)) {
                 switch (keyval) {
                     case Gdk.Key.d: show_page("adjust"); return true;
                     case Gdk.Key.r: show_page("crop"); return true;

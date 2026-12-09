@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -12,7 +12,7 @@ namespace Singularity.Apps.Photos {
             vexpand = true;
         }
 
-        public override void snapshot(Gtk.Snapshot snapshot) {
+        public override void snapshot(Sit.Snapshot snapshot) {
             var rect = Graphene.Rect();
             rect.init(0, 0, get_width(), get_height());
             var cr = snapshot.append_cairo(rect);
@@ -28,7 +28,7 @@ namespace Singularity.Apps.Photos {
         }
     }
 
-    public class SlideshowWindow : Gtk.Window {
+    public class SlideshowWindow : Sit.Window {
         private File[] files;
         private SlideshowSpec spec = new SlideshowSpec();
         private SlideStage stage;
@@ -46,9 +46,9 @@ namespace Singularity.Apps.Photos {
         private uint tick_id = 0;
         private uint hide_id = 0;
         private uint load_serial = 0;
-        private Gtk.Window parent_window;
+        private Sit.Window parent_window;
 
-        public SlideshowWindow(Gtk.Window parent, File[] files) {
+        public SlideshowWindow(Sit.Window parent, File[] files) {
             Object(application: parent.application, title: _("Slideshow"));
             this.files = files;
             parent_window = parent;
@@ -120,7 +120,7 @@ namespace Singularity.Apps.Photos {
         }
 
         private Box build_controls() {
-            controls = new Box(Gtk.Orientation.HORIZONTAL, 8);
+            controls = new Box(Sit.Orientation.HORIZONTAL, 8);
             controls.add_css_class("photo-viewer-controls");
             controls.halign = Align.CENTER;
             controls.valign = Align.END;

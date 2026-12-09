@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 using Singularity.Imaging;
 
@@ -79,12 +79,12 @@ label.photo-retouch-zoom {
         private static void install_style() {
             if (styled) return;
             styled = true;
-            Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_resource_path("/dev/sinty/photos/retouch/icons");
+            Sit.IconTheme.get_for_display(Gdk.Display.get_default()).add_resource_path("/dev/sinty/photos/retouch/icons");
             Singularity.Application.add_app_css(RETOUCH_CSS);
         }
 
         public RetouchView(File file) {
-            Object(file: file, orientation: Gtk.Orientation.HORIZONTAL, spacing: 0);
+            Object(file: file, orientation: Sit.Orientation.HORIZONTAL, spacing: 0);
         }
 
         construct {
@@ -122,7 +122,7 @@ label.photo-retouch-zoom {
             build_toolbar();
             stage.add_overlay(palette);
             toolbar_bin = new Singularity.Animation.MotionBin(toolbar);
-            var stage_column = new Box(Gtk.Orientation.VERTICAL, 0);
+            var stage_column = new Box(Sit.Orientation.VERTICAL, 0);
             stage_column.hexpand = true;
             stage_column.vexpand = true;
             stage.vexpand = true;
@@ -170,7 +170,7 @@ label.photo-retouch-zoom {
 
         private const string[] WINDOW_ACTIONS = { "retouch-tool", "retouch-select-subject", "retouch-select-sky", "retouch-select-all", "retouch-deselect", "retouch-invert-selection", "retouch-content-aware-fill", "retouch-generative-fill", "retouch-fill-variant", "retouch-apply-fill", "retouch-edit-in-draw", "retouch-new-adjustment", "retouch-frequency-separation", "retouch-save-psd", "retouch-undo", "retouch-redo" };
 
-        private void window_action(Gtk.ApplicationWindow win, string name, VariantType? type, owned WindowActionFunc func) {
+        private void window_action(Sit.ApplicationWindow win, string name, VariantType? type, owned WindowActionFunc func) {
             var act = new SimpleAction(name, type);
             act.activate.connect((p) => func(p));
             win.add_action(act);
@@ -181,13 +181,13 @@ label.photo-retouch-zoom {
         private EventControllerKey? window_keys = null;
 
         private void install_window_actions() {
-            var win = get_root() as Gtk.ApplicationWindow;
+            var win = get_root() as Sit.ApplicationWindow;
             if (win == null) return;
             if (window_keys == null) {
                 window_keys = new EventControllerKey();
                 window_keys.propagation_phase = PropagationPhase.CAPTURE;
                 window_keys.key_pressed.connect(on_key);
-                ((Gtk.Widget) win).add_controller(window_keys);
+                ((Sit.Widget) win).add_controller(window_keys);
             }
             window_action(win, "retouch-tool", VariantType.STRING, (p) => {
                 string id = p.get_string();
@@ -218,17 +218,17 @@ label.photo-retouch-zoom {
         }
 
         private void remove_window_actions() {
-            var win = get_root() as Gtk.ApplicationWindow;
+            var win = get_root() as Sit.ApplicationWindow;
             if (win == null) return;
             if (window_keys != null) {
-                ((Gtk.Widget) win).remove_controller(window_keys);
+                ((Sit.Widget) win).remove_controller(window_keys);
                 window_keys = null;
             }
             foreach (unowned string name in WINDOW_ACTIONS) win.remove_action(name);
         }
 
         private Box inspector_page(string name, string title, string icon) {
-            var box = new Box(Gtk.Orientation.VERTICAL, 12);
+            var box = new Box(Sit.Orientation.VERTICAL, 12);
             box.margin_start = 14;
             box.margin_end = 14;
             box.margin_top = 2;
@@ -456,20 +456,20 @@ label.photo-retouch-zoom {
                 });
                 layers_group.add_row(row);
             }
-            var top = new Box(Gtk.Orientation.HORIZONTAL, 2);
+            var top = new Box(Sit.Orientation.HORIZONTAL, 2);
             top.homogeneous = true;
             top.append(icon_action("list-add-symbolic", _("New Layer"), () => new_layer()));
             top.append(icon_action("singularity-retouch-mask-symbolic", _("Add Layer Mask"), () => add_mask(document.selection != null)));
             top.append(icon_action("folder-new-symbolic", _("New Group"), () => new_group()));
             top.append(adjustment_menu_button());
             top.append(icon_action("image-x-generic-symbolic", _("Place Photo as Embedded Layer"), () => place_photo()));
-            var bottom = new Box(Gtk.Orientation.HORIZONTAL, 2);
+            var bottom = new Box(Sit.Orientation.HORIZONTAL, 2);
             bottom.homogeneous = true;
             bottom.append(icon_action("edit-copy-symbolic", _("Duplicate Layer (Ctrl+J)"), () => duplicate_layer()));
             bottom.append(icon_action("go-up-symbolic", _("Move Up"), () => move_layer(1)));
             bottom.append(icon_action("go-down-symbolic", _("Move Down"), () => move_layer(-1)));
             bottom.append(icon_action("user-trash-symbolic", _("Delete Layer"), () => delete_layer()));
-            var buttons = new Box(Gtk.Orientation.VERTICAL, 2);
+            var buttons = new Box(Sit.Orientation.VERTICAL, 2);
             buttons.margin_start = 6;
             buttons.margin_end = 6;
             buttons.margin_top = 4;
@@ -617,7 +617,7 @@ label.photo-retouch-zoom {
             var filters = new GLib.ListStore(typeof(FileFilter));
             filters.append(filter);
             dialog.filters = filters;
-            dialog.open.begin(get_root() as Gtk.Window, null, (obj, res) => {
+            dialog.open.begin(get_root() as Sit.Window, null, (obj, res) => {
                 try {
                     var picked = dialog.open.end(res);
                     if (picked != null) place_file(picked);
@@ -668,12 +668,12 @@ label.photo-retouch-zoom {
             var row = new PreferencesRow();
             row.activatable = false;
             row.add_css_class("photo-retouch-slider-row");
-            var content = new Box(Gtk.Orientation.VERTICAL, 2);
+            var content = new Box(Sit.Orientation.VERTICAL, 2);
             content.margin_start = 12;
             content.margin_end = 12;
             content.margin_top = 6;
             content.margin_bottom = 4;
-            var head = new Box(Gtk.Orientation.HORIZONTAL, 6);
+            var head = new Box(Sit.Orientation.HORIZONTAL, 6);
             var name = new Label(title);
             name.halign = Align.START;
             name.hexpand = true;
@@ -683,7 +683,7 @@ label.photo-retouch-zoom {
             head.append(name);
             head.append(val);
             content.append(head);
-            var scale = new Scale.with_range(Gtk.Orientation.HORIZONTAL, min, max, step);
+            var scale = new Scale.with_range(Sit.Orientation.HORIZONTAL, min, max, step);
             scale.draw_value = false;
             scale.hexpand = true;
             scale.set_value(value);
@@ -1698,8 +1698,8 @@ label.photo-retouch-zoom {
 
         private bool on_key(uint keyval, uint keycode, Gdk.ModifierType state) {
             if (document == null) return false;
-            var focus = get_root() != null ? ((Gtk.Window) get_root()).get_focus() : null;
-            if (focus is Gtk.Text || focus is Gtk.TextView) return false;
+            var focus = get_root() != null ? ((Sit.Window) get_root()).get_focus() : null;
+            if (focus is Sit.Text || focus is Sit.TextView) return false;
             bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
             bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
             if (ctrl) {

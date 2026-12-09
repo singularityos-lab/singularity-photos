@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Photos {
@@ -7,7 +7,7 @@ namespace Singularity.Apps.Photos {
 
     namespace EditSync {
 
-        public void choose_groups(Gtk.Window parent, string title, string action_label, owned GroupsChosen done) {
+        public void choose_groups(Sit.Window parent, string title, string action_label, owned GroupsChosen done) {
             var dlg = LibraryDialogs.make(parent, title, 420);
             var box = LibraryDialogs.body(dlg);
             var group = new PreferencesGroup(_("Settings to Include"));
