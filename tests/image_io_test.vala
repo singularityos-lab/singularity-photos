@@ -20,9 +20,9 @@ private File write_orient6(string dir) {
     return file;
 }
 
-private void texture_pixel(Gdk.Texture texture, int x, int y, out int r, out int g, out int b) {
-    var downloader = new Gdk.TextureDownloader(texture);
-    downloader.set_format(Gdk.MemoryFormat.R8G8B8A8);
+private void texture_pixel(Sit.Texture texture, int x, int y, out int r, out int g, out int b) {
+    var downloader = new Sit.TextureDownloader(texture);
+    downloader.set_format(Sit.MemoryFormat.R8G8B8A8);
     size_t stride;
     var bytes = downloader.download_bytes(out stride);
     unowned uint8[] data = bytes.get_data();
@@ -32,7 +32,7 @@ private void texture_pixel(Gdk.Texture texture, int x, int y, out int r, out int
     b = data[i + 2];
 }
 
-private void assert_red_top_blue_bottom(Gdk.Texture texture) {
+private void assert_red_top_blue_bottom(Sit.Texture texture) {
     int r, g, b;
     texture_pixel(texture, 4, 2, out r, out g, out b);
     assert(r > 200 && g < 60 && b < 60);
@@ -75,7 +75,7 @@ private void test_markup_source() {
     try {
         var upright = EditImageIO.markup_source(file);
         assert(!upright.equal(file));
-        var texture = Gdk.Texture.from_file(upright);
+        var texture = Sit.Texture.from_file(upright);
         assert(texture.width == 8 && texture.height == 16);
         assert_red_top_blue_bottom(texture);
 
@@ -84,7 +84,7 @@ private void test_markup_source() {
         EditStore.save(file, p);
         var edited = EditImageIO.markup_source(file);
         assert(edited.equal(EditStore.render_cache(file)));
-        var et = Gdk.Texture.from_file(edited);
+        var et = Sit.Texture.from_file(edited);
         assert(et.width == 8 && et.height == 8);
         int r, g, b;
         texture_pixel(et, 4, 4, out r, out g, out b);
@@ -119,7 +119,7 @@ private void test_display_off_main_thread() {
     int64 last = get_monotonic_time();
     int64 worst = 0;
     int ticks = 0;
-    Gdk.Texture? result = null;
+    Sit.Texture? result = null;
     var tick = Timeout.add(5, () => {
         int64 now = get_monotonic_time();
         worst = int64.max(worst, now - last);

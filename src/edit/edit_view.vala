@@ -73,7 +73,7 @@ namespace Singularity.Apps.Photos {
         private static void install_style() {
             if (styled) return;
             styled = true;
-            IconTheme.get_for_display(Gdk.Display.get_default()).add_resource_path("/dev/sinty/photos/icons");
+            IconTheme.get_for_display(Sit.Display.get_default()).add_resource_path("/dev/sinty/photos/icons");
             Singularity.Application.add_app_css(EDIT_CSS);
         }
 
@@ -210,26 +210,26 @@ row.photo-edit-list-row.selected-mask {
             load_original();
         }
 
-        private bool on_key(uint keyval, uint keycode, Gdk.ModifierType state) {
-            bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
-            bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
-            if (ctrl && (keyval == Gdk.Key.z || keyval == Gdk.Key.Z)) {
+        private bool on_key(uint keyval, uint keycode, Sit.ModifierType state) {
+            bool ctrl = (state & Sit.ModifierType.CONTROL_MASK) != 0;
+            bool shift = (state & Sit.ModifierType.SHIFT_MASK) != 0;
+            if (ctrl && (keyval == Sit.Key.z || keyval == Sit.Key.Z)) {
                 if (shift) redo(); else undo();
                 return true;
             }
-            if (ctrl && shift && (keyval == Gdk.Key.c || keyval == Gdk.Key.C)) {
+            if (ctrl && shift && (keyval == Sit.Key.c || keyval == Sit.Key.C)) {
                 presets_panel.copy_settings();
                 return true;
             }
-            if (ctrl && shift && (keyval == Gdk.Key.v || keyval == Gdk.Key.V)) {
+            if (ctrl && shift && (keyval == Sit.Key.v || keyval == Sit.Key.V)) {
                 paste_settings();
                 return true;
             }
-            if (!ctrl && (keyval == Gdk.Key.backslash)) {
+            if (!ctrl && (keyval == Sit.Key.backslash)) {
                 compare_button.active = !compare_button.active;
                 return true;
             }
-            if (!ctrl && (keyval == Gdk.Key.Delete || keyval == Gdk.Key.BackSpace)) {
+            if (!ctrl && (keyval == Sit.Key.Delete || keyval == Sit.Key.BackSpace)) {
                 if (canvas.tool == "heal") {
                     heal_panel.delete_selected();
                     return true;
@@ -237,15 +237,15 @@ row.photo-edit-list-row.selected-mask {
             }
             if (!ctrl && !shift && !(get_root() is Sit.Window && ((Sit.Window) get_root()).get_focus() is Sit.Editable)) {
                 switch (keyval) {
-                    case Gdk.Key.d: show_page("adjust"); return true;
-                    case Gdk.Key.r: show_page("crop"); return true;
-                    case Gdk.Key.m: show_page("masks"); return true;
-                    case Gdk.Key.q: show_page("heal"); return true;
-                    case Gdk.Key.y: compare_button.active = !compare_button.active; return true;
+                    case Sit.Key.d: show_page("adjust"); return true;
+                    case Sit.Key.r: show_page("crop"); return true;
+                    case Sit.Key.m: show_page("masks"); return true;
+                    case Sit.Key.q: show_page("heal"); return true;
+                    case Sit.Key.y: compare_button.active = !compare_button.active; return true;
                     default: break;
                 }
             }
-            if (!ctrl && keyval == Gdk.Key.o && canvas.tool != "") {
+            if (!ctrl && keyval == Sit.Key.o && canvas.tool != "") {
                 canvas.show_overlay = !canvas.show_overlay;
                 return true;
             }
@@ -275,7 +275,7 @@ row.photo-edit-list-row.selected-mask {
             wheel.propagation_phase = PropagationPhase.CAPTURE;
             wheel.scroll.connect((dx, dy) => {
                 var adj = scroll.vadjustment;
-                double step = wheel.get_unit() == Gdk.ScrollUnit.WHEEL ? 60.0 : 1.0;
+                double step = wheel.get_unit() == Sit.ScrollUnit.WHEEL ? 60.0 : 1.0;
                 adj.value = (adj.value + dy * step).clamp(adj.lower, adj.upper - adj.page_size);
                 return true;
             });
@@ -878,7 +878,7 @@ row.photo-edit-list-row.selected-mask {
             var src = photo;
             Async.dispatch(this, Async.Qos.INTERACTIVE, (c) => {
                 var small_cache = new DevelopCache();
-                var results = new Gee.HashMap<string, Gdk.Texture>();
+                var results = new Gee.HashMap<string, Sit.Texture>();
                 foreach (unowned FilterPreset f in FilterPreset.all()) {
                     var p = base_params.copy();
                     p.filter = f.id;
@@ -949,7 +949,7 @@ row.photo-edit-list-row.selected-mask {
                 var o = new RenderOptions.preview(PREVIEW_SIDE);
                 o.crop = !crop_mode;
                 var result = DevelopPipeline.render_full(src, p, o, c);
-                Gdk.Texture? before = null;
+                Sit.Texture? before = null;
                 if (compare) {
                     var bo = new RenderOptions.preview(PREVIEW_SIDE);
                     bo.color = false;
@@ -962,8 +962,8 @@ row.photo-edit-list-row.selected-mask {
                     WorkingSpace.encode_srgb(shown);
                 }
                 var px = shown.to_rgba8(false);
-                var texture = new Gdk.MemoryTexture(shown.width, shown.height, Gdk.MemoryFormat.R8G8B8A8, new Bytes(px), shown.width * 4);
-                Gdk.Texture? overlay = null;
+                var texture = new Sit.MemoryTexture(shown.width, shown.height, Sit.MemoryFormat.R8G8B8A8, new Bytes(px), shown.width * 4);
+                Sit.Texture? overlay = null;
                 if (overlay_local != null && overlay_local.components.size > 0) {
                     var mask = Masks.evaluate(overlay_local, result.image, result.coords, result.geometry, c);
                     var ov = new uint8[mask.length * 4];
@@ -973,7 +973,7 @@ row.photo-edit-list-row.selected-mask {
                         ov[i * 4 + 2] = 40;
                         ov[i * 4 + 3] = (uint8) (mask[i].clamp(0, 1) * 255);
                     }
-                    overlay = new Gdk.MemoryTexture(result.image.width, result.image.height, Gdk.MemoryFormat.R8G8B8A8, new Bytes(ov), result.image.width * 4);
+                    overlay = new Sit.MemoryTexture(result.image.width, result.image.height, Sit.MemoryFormat.R8G8B8A8, new Bytes(ov), result.image.width * 4);
                 }
                 return () => {
                     rendering = false;

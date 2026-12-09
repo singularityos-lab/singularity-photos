@@ -12,7 +12,7 @@ private string fresh_dir(string name) {
 private void write_png(string path, uint8 shade) {
     var px = new uint8[4 * 4 * 4];
     for (int i = 0; i < px.length; i++) px[i] = (i % 4 == 3) ? 255 : shade;
-    var tex = new Gdk.MemoryTexture(4, 4, Gdk.MemoryFormat.R8G8B8A8, new Bytes(px), 16);
+    var tex = new Sit.MemoryTexture(4, 4, Sit.MemoryFormat.R8G8B8A8, new Bytes(px), 16);
     DirUtils.create_with_parents(Path.get_dirname(path), 0755);
     assert(tex.save_to_png(path));
 }

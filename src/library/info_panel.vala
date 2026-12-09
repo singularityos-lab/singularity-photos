@@ -472,7 +472,7 @@ namespace Singularity.Apps.Photos {
             var first = records[0];
             if (records.size == 1) {
                 name_label.label = first.is_virtual_copy() ? "%s (%s)".printf(first.name(), first.copy_name) : first.name();
-                detail_label.label = first.missing ? _("The original file is missing") : Path.get_dirname(first.path);
+                detail_label.label = first.missing ? _("The original file is missing") : GLib.Path.get_dirname(first.path);
             } else {
                 name_label.label = ngettext("%d Photo Selected", "%d Photos Selected", records.size).printf(records.size);
                 detail_label.label = _("Changes apply to every selected photo");

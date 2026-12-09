@@ -565,7 +565,7 @@ namespace Singularity.Apps.Photos {
             string prof = host.params.develop.get_string("profile");
             for (int i = 0; i < CreativeProfiles.IDS.length; i++) if (CreativeProfiles.IDS[i] == prof) profile_drop.selected_index = i;
             string lut = host.params.develop.get_string("lut");
-            lut_label.label = lut != "" ? Path.get_basename(lut) : _("None");
+            lut_label.label = lut != "" ? GLib.Path.get_basename(lut) : _("None");
             wheel.hue = host.params.develop.get("grading." + grade_zone + ".hue");
             wheel.saturation = host.params.develop.get("grading." + grade_zone + ".sat");
             lens_switch.active = host.params.develop.get("lens.profile") > 0.5;

@@ -171,10 +171,10 @@ namespace Singularity.Apps.Photos {
                 if (live_busy || busy) return Source.CONTINUE;
                 live_busy = true;
                 Async.dispatch(this, Async.Qos.USER, (c) => {
-                    Gdk.Texture? frame = null;
+                    Sit.Texture? frame = null;
                     string? error = null;
                     try {
-                        frame = Gdk.Texture.from_bytes(s.preview());
+                        frame = Sit.Texture.from_bytes(s.preview());
                     } catch (Error e) {
                         error = e.message;
                     }
@@ -242,7 +242,7 @@ namespace Singularity.Apps.Photos {
             captured++;
             status.label = ngettext("%d photo captured, last %s", "%d photos captured, last %s", captured).printf(captured, file.get_basename());
             Async.dispatch(this, Async.Qos.UTILITY, (c) => {
-                Gdk.Texture? tex = null;
+                Sit.Texture? tex = null;
                 try {
                     tex = OutputRender.thumbnail(file, 900);
                 } catch (Error e) {

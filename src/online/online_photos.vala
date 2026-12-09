@@ -621,7 +621,7 @@ namespace Singularity.Apps.Photos {
                     }
                     return () => {
                         if (img.get_data<string>("thumb-for-path") == key) {
-                            if (pb != null) img.set_from_paintable(Gdk.Texture.for_pixbuf(pb));
+                            if (pb != null) img.set_from_paintable(Singularity.Imaging.texture_from_pixbuf(pb));
                             else img.set_from_icon_name("image-x-generic-symbolic");
                             if (spinner != null) {
                                 spinner.spinning = false;
@@ -651,7 +651,7 @@ namespace Singularity.Apps.Photos {
 
         public void show_context_menu(Widget parent_widget, OnlinePhoto photo, double x, double y) {
             var menu = new ContextMenu(parent_widget);
-            var r = Gdk.Rectangle();
+            var r = Sit.Rectangle();
             r.x = (int) x;
             r.y = (int) y;
             r.width = 1;
@@ -673,7 +673,7 @@ namespace Singularity.Apps.Photos {
                 with_full(photo, (f) => {
                     if (f == null) return;
                     try {
-                        Gdk.Display.get_default().get_clipboard().set_texture(Gdk.Texture.from_file(f));
+                        Sit.Display.get_default().get_clipboard().set_texture(Sit.Texture.from_file(f));
                     } catch (GLib.Error e) {
                         warning("Copy: %s", e.message);
                     }

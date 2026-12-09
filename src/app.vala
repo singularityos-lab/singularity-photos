@@ -1,5 +1,4 @@
 using Sit;
-using Gdk;
 using GLib;
 using Gee;
 using Singularity;
@@ -909,9 +908,9 @@ namespace Singularity.Apps.Photos {
                     });
                 });
                 if (c.kind == "manual") {
-                    var drop = new DropTarget(typeof(Gdk.FileList), Gdk.DragAction.COPY | Gdk.DragAction.LINK);
+                    var drop = new DropTarget(typeof(Sit.FileList), Sit.DragAction.COPY | Sit.DragAction.LINK);
                     drop.drop.connect((value, x, y) => {
-                        var list = (Gdk.FileList) value.get_boxed();
+                        var list = (Sit.FileList) value.get_boxed();
                         if (list == null) return false;
                         catalog.begin();
                         foreach (var f in list.get_files()) {
@@ -936,7 +935,7 @@ namespace Singularity.Apps.Photos {
             gesture.button = 3;
             gesture.pressed.connect((n, x, y) => {
                 var menu = new Singularity.Widgets.ContextMenu(row);
-                var r = Gdk.Rectangle();
+                var r = Sit.Rectangle();
                 r.x = (int) x;
                 r.y = (int) y;
                 r.width = r.height = 1;
@@ -1049,7 +1048,7 @@ namespace Singularity.Apps.Photos {
         private void show_online_photo(OnlinePhoto photo) {
             var preview = online.preview_file(photo);
             try {
-                viewer_picture.set_paintable(preview != null ? Gdk.Texture.from_file(preview) : null);
+                viewer_picture.set_paintable(preview != null ? Sit.Texture.from_file(preview) : null);
             } catch (Error e) {
                 viewer_picture.set_paintable(null);
             }
@@ -1058,7 +1057,7 @@ namespace Singularity.Apps.Photos {
                 if (viewer_index < 0 || viewer_index >= (int) photo_store.get_n_items()) return;
                 if (photo_store.get_item(viewer_index) != photo) return;
                 try {
-                    viewer_picture.set_paintable(Gdk.Texture.from_file(f));
+                    viewer_picture.set_paintable(Sit.Texture.from_file(f));
                 } catch (Error e) {
                     warning("Viewer: %s", e.message);
                 }
@@ -1271,12 +1270,12 @@ namespace Singularity.Apps.Photos {
 
             // Drag source
             var drag_src = new DragSource();
-            drag_src.actions = Gdk.DragAction.COPY | Gdk.DragAction.MOVE;
+            drag_src.actions = Sit.DragAction.COPY | Sit.DragAction.MOVE;
             drag_src.prepare.connect((x, y) => {
                 var pi = box.get_data<PhotoItem>("photo-item");
                 if (pi == null || !pi.file.query_exists()) return null;
                 var bytes = new GLib.Bytes((pi.file.get_uri() + "\r\n").data);
-                return new Gdk.ContentProvider.for_bytes("text/uri-list", bytes);
+                return new Sit.ContentProvider.for_bytes("text/uri-list", bytes);
             });
             box.add_controller(drag_src);
             Singularity.Animation.DragLift.attach(drag_src, box);
@@ -1288,7 +1287,7 @@ namespace Singularity.Apps.Photos {
                 var li = box.get_data<ListItem>("list-item");
                 if (li == null || selection == null || n != 1) return;
                 var st = pick.get_current_event_state();
-                if ((st & (Gdk.ModifierType.SHIFT_MASK | Gdk.ModifierType.CONTROL_MASK)) != 0) return;
+                if ((st & (Sit.ModifierType.SHIFT_MASK | Sit.ModifierType.CONTROL_MASK)) != 0) return;
                 if (!selection.is_selected(li.position)) selection.select_item(li.position, true);
                 photo_grid.grab_focus();
             });
@@ -1335,7 +1334,7 @@ namespace Singularity.Apps.Photos {
         }
 
         private Gee.HashMap<int64?, Box> bound_cells = new Gee.HashMap<int64?, Box>(id_hash, id_equal);
-        private Gee.HashMap<string, Gdk.Texture> thumb_cache = new Gee.HashMap<string, Gdk.Texture>();
+        private Gee.HashMap<string, Sit.Texture> thumb_cache = new Gee.HashMap<string, Sit.Texture>();
         private Gee.LinkedList<string> thumb_order = new Gee.LinkedList<string>();
 
         private string thumb_key(PhotoItem photo, int size) {
@@ -1343,12 +1342,12 @@ namespace Singularity.Apps.Photos {
             return ("%s|%s|%d|%" + int64.FORMAT).printf(photo.path, photo.variant(), size, stamp);
         }
 
-        private Gdk.Texture? thumb_cache_get(PhotoItem photo, int size) {
+        private Sit.Texture? thumb_cache_get(PhotoItem photo, int size) {
             if (photo is OnlinePhoto) return null;
             return thumb_cache[thumb_key(photo, size)];
         }
 
-        private void thumb_cache_put(PhotoItem photo, int size, Gdk.Texture tex) {
+        private void thumb_cache_put(PhotoItem photo, int size, Sit.Texture tex) {
             string k = thumb_key(photo, size);
             if (!thumb_cache.has_key(k)) thumb_order.add(k);
             thumb_cache[k] = tex;
@@ -1448,7 +1447,7 @@ namespace Singularity.Apps.Photos {
                     string? expected = img.get_data<string>("thumb-for-path");
                     if (expected != null && expected == path) {
                         if (pb != null) {
-                            var tex = Gdk.Texture.for_pixbuf(pb);
+                            var tex = Singularity.Imaging.texture_from_pixbuf(pb);
                             img.set_from_paintable(tex);
                             if (item != null) thumb_cache_put(item, px, tex);
                         } else
@@ -1524,7 +1523,7 @@ namespace Singularity.Apps.Photos {
             apply_bubble_inset(live_text.bar, 64, 12);
             full_viewer.add_overlay(live_text.bar);
             viewer_picture.notify["paintable"].connect(() => {
-                live_text.set_texture(viewer_picture.paintable as Gdk.Texture);
+                live_text.set_texture(viewer_picture.paintable as Sit.Texture);
             });
 
             // Bottom controls bar
@@ -1614,19 +1613,19 @@ namespace Singularity.Apps.Photos {
             var key_ctrl = new EventControllerKey();
             key_ctrl.key_pressed.connect((keyval, keycode, state) => {
                 if (retouch_view != null) {
-                    if (keyval == Gdk.Key.Escape) { retouch_view.cancel(); return true; }
+                    if (keyval == Sit.Key.Escape) { retouch_view.cancel(); return true; }
                     return false;
                 }
                 if (compare_view != null) return false;
                 if (edit_view == null && handle_library_key(keyval, state)) return true;
                 if (full_viewer == null || !full_viewer.visible) return false;
                 if (edit_view != null) {
-                    if (keyval == Gdk.Key.Escape) { edit_view.cancel(); return true; }
+                    if (keyval == Sit.Key.Escape) { edit_view.cancel(); return true; }
                     return false;
                 }
-                if (keyval == Gdk.Key.Escape) { hide_viewer(); return true; }
-                if (keyval == Gdk.Key.Left)  { navigate_viewer(-1); return true; }
-                if (keyval == Gdk.Key.Right) { navigate_viewer(1);  return true; }
+                if (keyval == Sit.Key.Escape) { hide_viewer(); return true; }
+                if (keyval == Sit.Key.Left)  { navigate_viewer(-1); return true; }
+                if (keyval == Sit.Key.Right) { navigate_viewer(1);  return true; }
                 return false;
             });
             ((Sit.Widget)main_window).add_controller(key_ctrl);
@@ -1634,9 +1633,9 @@ namespace Singularity.Apps.Photos {
             lib_keys.propagation_phase = PropagationPhase.CAPTURE;
             lib_keys.key_pressed.connect((keyval, keycode, state) => {
                 if (retouch_view != null || compare_view != null || edit_view != null) return false;
-                if ((state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK)) != 0) return false;
-                if (!((keyval >= Gdk.Key.@0 && keyval <= Gdk.Key.@9) || keyval == Gdk.Key.p || keyval == Gdk.Key.x || keyval == Gdk.Key.u
-                      || keyval == Gdk.Key.c || keyval == Gdk.Key.n || keyval == Gdk.Key.s)) return false;
+                if ((state & (Sit.ModifierType.CONTROL_MASK | Sit.ModifierType.ALT_MASK)) != 0) return false;
+                if (!((keyval >= Sit.Key.@0 && keyval <= Sit.Key.@9) || keyval == Sit.Key.p || keyval == Sit.Key.x || keyval == Sit.Key.u
+                      || keyval == Sit.Key.c || keyval == Sit.Key.n || keyval == Sit.Key.s)) return false;
                 return handle_library_key(keyval, state);
             });
             ((Sit.Widget)main_window).add_controller(lib_keys);
@@ -1837,7 +1836,7 @@ namespace Singularity.Apps.Photos {
                 return Source.REMOVE;
             });
             Async.dispatch(this, Async.Qos.USER, (c) => {
-                Gdk.Texture? texture = null;
+                Sit.Texture? texture = null;
                 try {
                     texture = EditImageIO.load_display_texture(file);
                 } catch (Error e) {
@@ -1954,14 +1953,14 @@ namespace Singularity.Apps.Photos {
                     online.with_full((OnlinePhoto) photo, (f) => {
                         if (f == null) return;
                         try {
-                            Gdk.Display.get_default().get_clipboard().set_texture(Gdk.Texture.from_file(f));
+                            Sit.Display.get_default().get_clipboard().set_texture(Sit.Texture.from_file(f));
                         } catch (Error e) { warning("Copy: %s", e.message); }
                     });
                     return;
                 }
                 try {
-                    var texture = Gdk.Texture.from_file(photo.file);
-                    Gdk.Display.get_default().get_clipboard().set_texture(texture);
+                    var texture = Sit.Texture.from_file(photo.file);
+                    Sit.Display.get_default().get_clipboard().set_texture(texture);
                 } catch (Error e) { warning("Copy: %s", e.message); }
             });
             favorite_action = new SimpleAction.stateful("favorite", null, new Variant.boolean(false));
@@ -2242,7 +2241,7 @@ namespace Singularity.Apps.Photos {
                 return;
             }
             var menu = new Singularity.Widgets.ContextMenu(parent_widget);
-            var r = new Gdk.Rectangle();
+            var r = new Sit.Rectangle();
             r.x = (int)x; r.y = (int)y; r.width = 1; r.height = 1;
             menu.pointing_to = r;
 
@@ -2264,8 +2263,8 @@ namespace Singularity.Apps.Photos {
             menu.add_separator();
             menu.add_item("Copy to Clipboard", "edit-copy-symbolic", () => {
                 try {
-                    var texture = Gdk.Texture.from_file(photo.file);
-                    Gdk.Display.get_default().get_clipboard().set_texture(texture);
+                    var texture = Sit.Texture.from_file(photo.file);
+                    Sit.Display.get_default().get_clipboard().set_texture(texture);
                 } catch (Error e) { warning("Copy: %s", e.message); }
             });
             menu.add_item(_("Share…"), "singularity-share-symbolic", () => {
@@ -2504,7 +2503,7 @@ namespace Singularity.Apps.Photos {
                 if (result.failed > 0) msg += ", " + ngettext("%d failed", "%d failed", result.failed).printf(result.failed);
                 main_window.add_toast(new Toast(msg));
                 if (result.imported > 0) {
-                    foreach (var r in result.records) if (!under_roots(r.path)) add_library_root(Path.get_dirname(r.path));
+                    foreach (var r in result.records) if (!under_roots(r.path)) add_library_root(GLib.Path.get_dirname(r.path));
                     activate_view("library");
                 }
             });
@@ -2552,7 +2551,7 @@ namespace Singularity.Apps.Photos {
         // ── Drag & drop ────────────────────────────────────────────────────────
 
         private void setup_drag_drop() {
-            var drop_target = new DropTarget(GLib.Type.STRING, Gdk.DragAction.COPY);
+            var drop_target = new DropTarget(GLib.Type.STRING, Sit.DragAction.COPY);
             drop_target.drop.connect(on_drop);
             ((Sit.Widget)main_window).add_controller(drop_target);
         }
@@ -2873,17 +2872,17 @@ namespace Singularity.Apps.Photos {
 
         private delegate void RecordFunc(PhotoRecord r);
 
-        private bool handle_library_key(uint keyval, Gdk.ModifierType state) {
+        private bool handle_library_key(uint keyval, Sit.ModifierType state) {
             var focus = main_window.get_focus();
             if (focus is Sit.Editable || focus is Sit.Text) return false;
-            bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
-            bool alt = (state & Gdk.ModifierType.ALT_MASK) != 0;
+            bool ctrl = (state & Sit.ModifierType.CONTROL_MASK) != 0;
+            bool alt = (state & Sit.ModifierType.ALT_MASK) != 0;
             if (alt) return false;
             if (online != null && online.owns(current_view)) return false;
             if (current_view == "trash" || current_view == "map" || current_view == "people") return false;
             if (ctrl) {
-                if (keyval == Gdk.Key.bracketleft || keyval == Gdk.Key.bracketright) {
-                    int turns = keyval == Gdk.Key.bracketleft ? -1 : 1;
+                if (keyval == Sit.Key.bracketleft || keyval == Sit.Key.bracketright) {
+                    int turns = keyval == Sit.Key.bracketleft ? -1 : 1;
                     var recs = selected_records();
                     EditSync.rotate(recs, turns, catalog);
                     after_edit_change(recs);
@@ -2891,27 +2890,27 @@ namespace Singularity.Apps.Photos {
                 }
                 return false;
             }
-            if (keyval >= Gdk.Key.@0 && keyval <= Gdk.Key.@5) {
-                int n = (int) (keyval - Gdk.Key.@0);
+            if (keyval >= Sit.Key.@0 && keyval <= Sit.Key.@5) {
+                int n = (int) (keyval - Sit.Key.@0);
                 apply_to_selection((r) => catalog.set_rating(r, n));
                 return true;
             }
-            if (keyval >= Gdk.Key.@6 && keyval <= Gdk.Key.@9) {
-                string l = COLOR_LABELS[keyval - Gdk.Key.@6];
+            if (keyval >= Sit.Key.@6 && keyval <= Sit.Key.@9) {
+                string l = COLOR_LABELS[keyval - Sit.Key.@6];
                 apply_to_selection((r) => catalog.set_label(r, l));
                 return true;
             }
             switch (keyval) {
-                case Gdk.Key.p:
-                case Gdk.Key.P:
+                case Sit.Key.p:
+                case Sit.Key.P:
                     apply_to_selection((r) => catalog.set_flag(r, PickFlag.PICK));
                     return true;
-                case Gdk.Key.x:
-                case Gdk.Key.X:
+                case Sit.Key.x:
+                case Sit.Key.X:
                     apply_to_selection((r) => catalog.set_flag(r, PickFlag.REJECT));
                     return true;
-                case Gdk.Key.u:
-                case Gdk.Key.U:
+                case Sit.Key.u:
+                case Sit.Key.U:
                     apply_to_selection((r) => catalog.set_flag(r, PickFlag.NONE));
                     return true;
                 default:
@@ -2919,13 +2918,13 @@ namespace Singularity.Apps.Photos {
             }
             if (full_viewer != null && full_viewer.visible) return false;
             switch (keyval) {
-                case Gdk.Key.c:
+                case Sit.Key.c:
                     open_compare(false);
                     return true;
-                case Gdk.Key.n:
+                case Sit.Key.n:
                     open_compare(true);
                     return true;
-                case Gdk.Key.s:
+                case Sit.Key.s:
                     toggle_stack();
                     return true;
                 default:
@@ -3032,15 +3031,15 @@ namespace Singularity.Apps.Photos {
                     if (i % 2 == 1 || i == files.length - 1) html.append("</tr>");
                 }
                 html.append("</table></body></html>");
-                string dir = Path.build_filename(Environment.get_user_cache_dir(), "singularity", "photos-to-write");
+                string dir = GLib.Path.build_filename(Environment.get_user_cache_dir(), "singularity", "photos-to-write");
                 DirUtils.create_with_parents(dir, 0700);
-                string path = Path.build_filename(dir, _("Photos %s.html").printf(new DateTime.now_local().format("%Y-%m-%d %H-%M")));
+                string path = GLib.Path.build_filename(dir, _("Photos %s.html").printf(new DateTime.now_local().format("%Y-%m-%d %H-%M")));
                 try {
                     FileUtils.set_contents(path, html.str);
                     var write = new DesktopAppInfo("dev.sinty.write.desktop");
                     var list = new GLib.List<File>();
                     list.append(File.new_for_path(path));
-                    if (write != null) write.launch(list, Gdk.Display.get_default().get_app_launch_context());
+                    if (write != null) write.launch(list, Sit.Display.get_default().get_app_launch_context());
                 } catch (Error e) {
                     main_window.add_toast(new Toast(e.message));
                 }
@@ -3254,14 +3253,14 @@ namespace Singularity.Apps.Photos {
                 try {
                     var f = fd.open.end(res);
                     if (f == null || f.get_path() == null) return;
-                    var old_dir = Path.get_dirname(r.path);
-                    var new_dir = Path.get_dirname(f.get_path());
+                    var old_dir = GLib.Path.get_dirname(r.path);
+                    var new_dir = GLib.Path.get_dirname(f.get_path());
                     catalog.relink(r, f.get_path());
                     int more = 0;
                     catalog.begin();
                     foreach (var m in catalog.missing_photos()) {
-                        if (Path.get_dirname(m.path) != old_dir) continue;
-                        string candidate = Path.build_filename(new_dir, m.name());
+                        if (GLib.Path.get_dirname(m.path) != old_dir) continue;
+                        string candidate = GLib.Path.build_filename(new_dir, m.name());
                         if (FileUtils.test(candidate, FileTest.EXISTS)) {
                             catalog.relink(m, candidate);
                             more++;
@@ -3401,7 +3400,7 @@ namespace Singularity.Apps.Photos {
                 var r = catalog.find_path(result.get_path() ?? "");
                 if (r != null && recs.size > 0) {
                     foreach (var k in recs[0].keywords) catalog.assign_keyword(r, k);
-                    if (!under_roots(r.path)) add_library_root(Path.get_dirname(r.path));
+                    if (!under_roots(r.path)) add_library_root(GLib.Path.get_dirname(r.path));
                 }
                 load_photos();
                 main_window.add_toast(new Toast(_("%s saved as %s").printf(MergeRunner.title(kind), result.get_basename())));

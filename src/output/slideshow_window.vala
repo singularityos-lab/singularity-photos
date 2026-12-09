@@ -79,12 +79,12 @@ namespace Singularity.Apps.Photos {
             var keys = new EventControllerKey();
             keys.key_pressed.connect((keyval, code, state) => {
                 switch (keyval) {
-                    case Gdk.Key.Escape: close(); return true;
-                    case Gdk.Key.space: toggle_play(); return true;
-                    case Gdk.Key.Left: step(-1); return true;
-                    case Gdk.Key.Right: step(1); return true;
-                    case Gdk.Key.F11:
-                    case Gdk.Key.f:
+                    case Sit.Key.Escape: close(); return true;
+                    case Sit.Key.space: toggle_play(); return true;
+                    case Sit.Key.Left: step(-1); return true;
+                    case Sit.Key.Right: step(1); return true;
+                    case Sit.Key.F11:
+                    case Sit.Key.f:
                         if (fullscreened) unfullscreen(); else fullscreen();
                         return true;
                     default: return false;
@@ -304,7 +304,7 @@ namespace Singularity.Apps.Photos {
                 }
                 return () => {
                     export_progress.visible = false;
-                    OutputRows.toast(parent_window, error == null ? _("Saved %s").printf(Path.get_basename(path)) : _("Can't export the video: %s").printf(error));
+                    OutputRows.toast(parent_window, error == null ? _("Saved %s").printf(GLib.Path.get_basename(path)) : _("Can't export the video: %s").printf(error));
                 };
             });
         }

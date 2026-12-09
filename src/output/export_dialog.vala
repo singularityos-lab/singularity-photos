@@ -331,7 +331,7 @@ namespace Singularity.Apps.Photos {
             watermark_row.active = settings.watermark;
             wm_kind_dd.selected_index = settings.watermark_kind == "image" ? 1 : 0;
             wm_text_row.text = settings.watermark_text;
-            wm_image_row.subtitle = settings.watermark_image != "" ? Path.get_basename(settings.watermark_image) : _("No image chosen");
+            wm_image_row.subtitle = settings.watermark_image != "" ? GLib.Path.get_basename(settings.watermark_image) : _("No image chosen");
             wm_position_dd.selected_index = (uint) OutputRows.index_of(POSITION_IDS, settings.watermark_position);
             wm_opacity_row.value = Math.round(settings.watermark_opacity * 100);
             wm_scale_row.value = Math.round(settings.watermark_scale * 100);
@@ -414,7 +414,7 @@ namespace Singularity.Apps.Photos {
             depth_row.visible = f.depths.length > 1;
             space_row.visible = settings.format != "dng";
             icc_row.visible = settings.color_space == "custom";
-            if (settings.icc_path != "") icc_row.subtitle = Path.get_basename(settings.icc_path);
+            if (settings.icc_path != "") icc_row.subtitle = GLib.Path.get_basename(settings.icc_path);
             string r = settings.resize;
             size_row.visible = r == "long" || r == "short" || r == "dimensions";
             size_row.title = r == "dimensions" ? _("Width") : _("Pixels");
@@ -478,7 +478,7 @@ namespace Singularity.Apps.Photos {
             chooser.title = _("Choose a Watermark Image");
             var filter = new FileFilter();
             filter.name = _("Images");
-            filter.add_pixbuf_formats();
+            filter.add_image_formats();
             var filters = new GLib.ListStore(typeof(FileFilter));
             filters.append(filter);
             chooser.filters = filters;
@@ -549,7 +549,7 @@ namespace Singularity.Apps.Photos {
             var s = settings.copy();
             if (s.plugin_destination != "") {
                 s.destination = "folder";
-                s.folder = Path.build_filename(Environment.get_user_cache_dir(), "singularity-photos", "deliver", Uuid.string_random());
+                s.folder = GLib.Path.build_filename(Environment.get_user_cache_dir(), "singularity-photos", "deliver", Uuid.string_random());
                 s.subfolder = "";
                 s.conflict = "overwrite";
             }

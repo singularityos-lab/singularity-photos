@@ -103,7 +103,7 @@ namespace Singularity.Apps.Photos {
                 }
                 surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, pb.width, pb.height);
                 var cr = new Cairo.Context(surface);
-                Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0);
+                Singularity.Imaging.cairo_set_source_pixbuf(cr, pb, 0, 0);
                 cr.paint();
             } else {
                 string text = s.watermark_text.strip();

@@ -59,8 +59,8 @@ private void test_plugins() {
     var results = ExportEngine.run({ File.new_for_path(src) }, s);
     assert(results[0].ok);
     try {
-        var out_img = FloatImage.from_texture(Gdk.Texture.from_file(results[0].target), false);
-        var in_img = FloatImage.from_texture(Gdk.Texture.from_filename(src), false);
+        var out_img = FloatImage.from_texture(Sit.Texture.from_file(results[0].target), false);
+        var in_img = FloatImage.from_texture(Sit.Texture.from_filename(src), false);
         float r1, g1, b1, a1, r0, g0, b0, a0;
         out_img.get_pixel(1, 1, out r1, out g1, out b1, out a1);
         in_img.get_pixel(1, 1, out r0, out g0, out b0, out a0);

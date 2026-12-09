@@ -147,7 +147,7 @@ namespace SingularityPhotosWidget {
                 }
                 Gdk.Pixbuf? ready = pb;
                 return () => {
-                    if (ready != null) pic.set_paintable(Gdk.Texture.for_pixbuf(ready));
+                    if (ready != null) pic.set_paintable(Singularity.Imaging.texture_from_pixbuf(ready));
                 };
             });
             var click = new GestureClick();

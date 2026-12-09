@@ -173,7 +173,7 @@ namespace Singularity.Apps.Photos {
 
         private void show_menu(Widget w, PersonRecord person, double x, double y) {
             var menu = new ContextMenu(w);
-            var r = Gdk.Rectangle();
+            var r = Sit.Rectangle();
             r.x = (int) x;
             r.y = (int) y;
             r.width = r.height = 1;
@@ -222,7 +222,7 @@ namespace Singularity.Apps.Photos {
             string path = r.path;
             double fx = face.x, fy = face.y, fw = face.width, fh = face.height;
             Async.dispatch(this, Async.Qos.UTILITY, (c) => {
-                Gdk.Texture? tex = null;
+                Sit.Texture? tex = null;
                 try {
                     var pb = EditImageIO.scaled(path, 900, 900);
                     double pad = 0.25;
@@ -231,7 +231,7 @@ namespace Singularity.Apps.Photos {
                     int w = (int) (fw * (1 + pad * 2) * pb.width).clamp(1, pb.width - x);
                     int h = (int) (fh * (1 + pad * 2) * pb.height).clamp(1, pb.height - y);
                     int side = int.min(w, h);
-                    tex = Gdk.Texture.for_pixbuf(new Gdk.Pixbuf.subpixbuf(pb, x + (w - side) / 2, y + (h - side) / 2, side, side).scale_simple(192, 192, Gdk.InterpType.BILINEAR));
+                    tex = Singularity.Imaging.texture_from_pixbuf(new Gdk.Pixbuf.subpixbuf(pb, x + (w - side) / 2, y + (h - side) / 2, side, side).scale_simple(192, 192, Gdk.InterpType.BILINEAR));
                 } catch (Error e) {
                 }
                 return () => {
@@ -442,7 +442,7 @@ namespace Singularity.Apps.Photos {
                 string path = r.path;
                 double fx = face.x, fy = face.y, fw = face.width, fh = face.height;
                 Async.dispatch(this, Async.Qos.INTERACTIVE, (c) => {
-                    Gdk.Texture? tex = null;
+                    Sit.Texture? tex = null;
                     try {
                         var pb = EditImageIO.scaled(path, 900, 900);
                         double pad = 0.25;
@@ -451,7 +451,7 @@ namespace Singularity.Apps.Photos {
                         int w = (int) (fw * (1 + pad * 2) * pb.width).clamp(1, pb.width - x);
                         int h = (int) (fh * (1 + pad * 2) * pb.height).clamp(1, pb.height - y);
                         int side = int.min(w, h);
-                    tex = Gdk.Texture.for_pixbuf(new Gdk.Pixbuf.subpixbuf(pb, x + (w - side) / 2, y + (h - side) / 2, side, side).scale_simple(192, 192, Gdk.InterpType.BILINEAR));
+                    tex = Singularity.Imaging.texture_from_pixbuf(new Gdk.Pixbuf.subpixbuf(pb, x + (w - side) / 2, y + (h - side) / 2, side, side).scale_simple(192, 192, Gdk.InterpType.BILINEAR));
                     } catch (Error e) {
                     }
                     return () => {

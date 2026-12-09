@@ -7,7 +7,7 @@ namespace Singularity.Apps.Photos {
         public const string ATTRIBUTION = "© OpenStreetMap contributors";
 
         private Soup.Session session;
-        private Gee.HashMap<string, Gdk.Texture> memory = new Gee.HashMap<string, Gdk.Texture>();
+        private Gee.HashMap<string, Sit.Texture> memory = new Gee.HashMap<string, Sit.Texture>();
         private Gee.HashSet<string> pending = new Gee.HashSet<string>();
         private string cache_dir;
 
@@ -15,19 +15,19 @@ namespace Singularity.Apps.Photos {
 
         public MapTiles() {
             session = (Soup.Session) Object.new(typeof(Soup.Session), "max-conns", 4, "user-agent", "SingularityPhotos/0.1 (+https://github.com/singularityos-lab)");
-            cache_dir = Path.build_filename(Environment.get_user_cache_dir(), "singularity-photos", "tiles");
+            cache_dir = GLib.Path.build_filename(Environment.get_user_cache_dir(), "singularity-photos", "tiles");
         }
 
-        public Gdk.Texture? get_tile(int z, int x, int y) {
+        public Sit.Texture? get_tile(int z, int x, int y) {
             int n = 1 << z;
             x = ((x % n) + n) % n;
             if (y < 0 || y >= n) return null;
             string key = "%d/%d/%d".printf(z, x, y);
             if (memory.has_key(key)) return memory[key];
-            string path = Path.build_filename(cache_dir, "%d".printf(z), "%d".printf(x), "%d.png".printf(y));
+            string path = GLib.Path.build_filename(cache_dir, "%d".printf(z), "%d".printf(x), "%d.png".printf(y));
             if (FileUtils.test(path, FileTest.EXISTS)) {
                 try {
-                    var t = Gdk.Texture.from_filename(path);
+                    var t = Sit.Texture.from_filename(path);
                     memory[key] = t;
                     return t;
                 } catch (Error e) {
@@ -41,9 +41,9 @@ namespace Singularity.Apps.Photos {
                 try {
                     var bytes = session.send_and_read_async.end(res);
                     if (msg.status_code != 200) return;
-                    var tex = Gdk.Texture.from_bytes(bytes);
+                    var tex = Sit.Texture.from_bytes(bytes);
                     memory[key] = tex;
-                    DirUtils.create_with_parents(Path.get_dirname(path), 0755);
+                    DirUtils.create_with_parents(GLib.Path.get_dirname(path), 0755);
                     FileUtils.set_data(path, bytes.get_data());
                     tile_ready();
                 } catch (Error e) {
@@ -75,7 +75,7 @@ namespace Singularity.Apps.Photos {
 
         private MapTiles tiles;
         private Gee.ArrayList<MapCluster> clusters = new Gee.ArrayList<MapCluster>();
-        private Gee.HashMap<string, Gdk.Texture> thumbs = new Gee.HashMap<string, Gdk.Texture>();
+        private Gee.HashMap<string, Sit.Texture> thumbs = new Gee.HashMap<string, Sit.Texture>();
         private Gee.HashSet<string> thumb_pending = new Gee.HashSet<string>();
         private double drag_cx;
         private double drag_cy;
@@ -125,9 +125,9 @@ namespace Singularity.Apps.Photos {
                 if (n == 2) zoom_at(zoom + 1, x, y);
             });
             add_controller(click);
-            var drop = new DropTarget(typeof(Gdk.FileList), Gdk.DragAction.COPY | Gdk.DragAction.MOVE);
+            var drop = new DropTarget(typeof(Sit.FileList), Sit.DragAction.COPY | Sit.DragAction.MOVE);
             drop.drop.connect((value, x, y) => {
-                var list = (Gdk.FileList) value.get_boxed();
+                var list = (Sit.FileList) value.get_boxed();
                 if (list == null) return false;
                 File[] files = {};
                 foreach (var f in list.get_files()) files += f;
@@ -246,17 +246,17 @@ namespace Singularity.Apps.Photos {
             }
         }
 
-        private Gdk.Texture? thumb(PhotoRecord r) {
+        private Sit.Texture? thumb(PhotoRecord r) {
             if (thumbs.has_key(r.path)) return thumbs[r.path];
             if (thumb_pending.contains(r.path) || thumb_pending.size > 8) return null;
             thumb_pending.add(r.path);
             string path = r.path;
             Async.dispatch(this, Async.Qos.UTILITY, (c) => {
-                Gdk.Texture? tex = null;
+                Sit.Texture? tex = null;
                 try {
                     var shown = EditImageIO.display_file(File.new_for_path(path));
                     var pb = EditImageIO.scaled((shown ?? File.new_for_path(path)).get_path(), 96, 96);
-                    tex = Gdk.Texture.for_pixbuf(pb);
+                    tex = Singularity.Imaging.texture_from_pixbuf(pb);
                 } catch (Error e) {
                 }
                 return () => {
@@ -271,7 +271,7 @@ namespace Singularity.Apps.Photos {
         public override void snapshot(Snapshot s) {
             if (fit_pending && get_width() > 1) fit();
             int w = get_width(), h = get_height();
-            var bg = Gdk.RGBA();
+            var bg = Sit.RGBA();
             bg.parse("#dfe6ea");
             var full = Graphene.Rect();
             full.init(0, 0, w, h);
@@ -293,7 +293,7 @@ namespace Singularity.Apps.Photos {
                 }
             }
             if (track != null && track.points.length > 1) {
-                var builder = new Gsk.PathBuilder();
+                var builder = new Sit.PathBuilder();
                 bool first = true;
                 foreach (var p in track.points) {
                     double sx, sy;
@@ -302,22 +302,22 @@ namespace Singularity.Apps.Photos {
                     else builder.line_to((float) sx, (float) sy);
                     first = false;
                 }
-                var stroke = new Gsk.Stroke(3);
-                var col = Gdk.RGBA();
+                var stroke = new Sit.Stroke(3);
+                var col = Sit.RGBA();
                 col.parse("#3e8ef7");
                 s.append_stroke(builder.to_path(), stroke, col);
             }
             build_clusters();
-            var white = Gdk.RGBA();
+            var white = Sit.RGBA();
             white.parse("white");
-            var shadow = Gdk.RGBA();
+            var shadow = Sit.RGBA();
             shadow.parse("rgba(0,0,0,0.35)");
-            var accent = Gdk.RGBA();
+            var accent = Sit.RGBA();
             accent.parse("#3e8ef7");
             foreach (var c in clusters) {
                 var box = Graphene.Rect();
                 box.init((float) c.x - 22, (float) c.y - 22, 44, 44);
-                var rr = Gsk.RoundedRect();
+                var rr = Sit.RoundedRect();
                 rr.init_from_rect(box, 10);
                 s.append_outset_shadow(rr, shadow, 0, 2, 0, 6);
                 s.push_rounded_clip(rr);
@@ -326,7 +326,7 @@ namespace Singularity.Apps.Photos {
                 inner.init((float) c.x - 20, (float) c.y - 20, 40, 40);
                 var tex = thumb(c.records[0]);
                 if (tex != null) {
-                    var ir = Gsk.RoundedRect();
+                    var ir = Sit.RoundedRect();
                     ir.init_from_rect(inner, 8);
                     s.push_rounded_clip(ir);
                     double tw = tex.width, th = tex.height, f = double.max(40 / tw, 40 / th);
@@ -343,7 +343,7 @@ namespace Singularity.Apps.Photos {
                     float bw = float.max(20, lw + 10);
                     var badge = Graphene.Rect();
                     badge.init((float) c.x + 22 - bw / 2 - 2, (float) c.y - 30, bw, lh + 2);
-                    var br = Gsk.RoundedRect();
+                    var br = Sit.RoundedRect();
                     br.init_from_rect(badge, (lh + 2) / 2.0f);
                     s.push_rounded_clip(br);
                     s.append_color(accent, badge);
@@ -360,13 +360,13 @@ namespace Singularity.Apps.Photos {
             attr.get_pixel_size(out aw, out ah);
             var ab = Graphene.Rect();
             ab.init(w - aw - 12, h - ah - 6, aw + 8, ah + 2);
-            var abg = Gdk.RGBA();
+            var abg = Sit.RGBA();
             abg.parse("rgba(255,255,255,0.8)");
             s.append_color(abg, ab);
             s.save();
             Graphene.Point ap = { w - aw - 8, h - ah - 5 };
             s.translate(ap);
-            var dark = Gdk.RGBA();
+            var dark = Sit.RGBA();
             dark.parse("#333333");
             s.append_layout(attr, dark);
             s.restore();

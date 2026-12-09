@@ -59,19 +59,19 @@ namespace Singularity.Apps.Photos {
             b = (float) (m[6] * lr + m[7] * lg + m[8] * lb);
         }
 
-        public FloatImage from_texture(Gdk.Texture texture) {
+        public FloatImage from_texture(Sit.Texture texture) {
             var img = FloatImage.from_texture(texture, true);
             WorkingSpace.from_linear_srgb(img);
             return img;
         }
 
-        public Gdk.Texture to_texture16(FloatImage working) {
+        public Sit.Texture to_texture16(FloatImage working) {
             var img = working.copy();
             WorkingSpace.to_linear_srgb(img);
             return img.to_texture16(true);
         }
 
-        public Gdk.Texture to_texture8(FloatImage working) {
+        public Sit.Texture to_texture8(FloatImage working) {
             var img = working.copy();
             WorkingSpace.to_linear_srgb(img);
             return img.to_texture(true);

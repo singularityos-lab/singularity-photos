@@ -79,7 +79,7 @@ label.photo-retouch-zoom {
         private static void install_style() {
             if (styled) return;
             styled = true;
-            Sit.IconTheme.get_for_display(Gdk.Display.get_default()).add_resource_path("/dev/sinty/photos/retouch/icons");
+            Sit.IconTheme.get_for_display(Sit.Display.get_default()).add_resource_path("/dev/sinty/photos/retouch/icons");
             Singularity.Application.add_app_css(RETOUCH_CSS);
         }
 
@@ -790,11 +790,11 @@ label.photo-retouch-zoom {
                 schedule_recomposite();
             }));
             string[] modes = {};
-            for (int i = 0; i < BlendMode.COUNT; i++) modes += ((BlendMode) i).label();
+            for (int i = 0; i < Singularity.Imaging.BlendMode.COUNT; i++) modes += ((Singularity.Imaging.BlendMode) i).label();
             var mode_row = new IndexChoiceRow(_("Blend Mode"), modes, (uint) layer.mode);
             mode_row.notify["selected-index"].connect(() => {
                 document.record_structure(_("Blend Mode"));
-                layer.mode = (BlendMode) mode_row.selected_index;
+                layer.mode = (Singularity.Imaging.BlendMode) mode_row.selected_index;
                 document.recomposite();
             });
             properties_group.add_row(mode_row);
@@ -984,7 +984,7 @@ label.photo-retouch-zoom {
             var font_row = new ActionRow(_("Font"));
             font_row.add_suffix(font_button);
             content_group.add_row(font_row);
-            var rgba = Gdk.RGBA();
+            var rgba = Sit.RGBA();
             rgba.red = layer.text.r;
             rgba.green = layer.text.g;
             rgba.blue = layer.text.b;
@@ -1177,7 +1177,7 @@ label.photo-retouch-zoom {
         private ColorPickerButton? color_button = null;
 
         private void add_color_row() {
-            var rgba = Gdk.RGBA();
+            var rgba = Sit.RGBA();
             rgba.red = controller.fg_r;
             rgba.green = controller.fg_g;
             rgba.blue = controller.fg_b;
@@ -1187,7 +1187,7 @@ label.photo-retouch-zoom {
             color_button.color_changed.connect((c) => controller.set_color(c.red, c.green, c.blue));
             controller.color_picked.connect(() => {
                 if (color_button == null) return;
-                var c = Gdk.RGBA();
+                var c = Sit.RGBA();
                 c.red = controller.fg_r;
                 c.green = controller.fg_g;
                 c.blue = controller.fg_b;
@@ -1696,51 +1696,51 @@ label.photo-retouch-zoom {
             finished(saved_file != null);
         }
 
-        private bool on_key(uint keyval, uint keycode, Gdk.ModifierType state) {
+        private bool on_key(uint keyval, uint keycode, Sit.ModifierType state) {
             if (document == null) return false;
             var focus = get_root() != null ? ((Sit.Window) get_root()).get_focus() : null;
             if (focus is Sit.Text || focus is Sit.TextView) return false;
-            bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
-            bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
+            bool ctrl = (state & Sit.ModifierType.CONTROL_MASK) != 0;
+            bool shift = (state & Sit.ModifierType.SHIFT_MASK) != 0;
             if (ctrl) {
                 switch (keyval) {
-                    case Gdk.Key.z:
-                    case Gdk.Key.Z:
+                    case Sit.Key.z:
+                    case Sit.Key.Z:
                         if (shift) redo(); else undo();
                         return true;
-                    case Gdk.Key.y:
+                    case Sit.Key.y:
                         redo();
                         return true;
-                    case Gdk.Key.a:
+                    case Sit.Key.a:
                         select_all();
                         return true;
-                    case Gdk.Key.d:
+                    case Sit.Key.d:
                         deselect();
                         return true;
-                    case Gdk.Key.i:
-                    case Gdk.Key.I:
+                    case Sit.Key.i:
+                    case Sit.Key.I:
                         if (shift) {
                             invert_selection();
                             return true;
                         }
                         return false;
-                    case Gdk.Key.j:
+                    case Sit.Key.j:
                         duplicate_layer();
                         return true;
-                    case Gdk.Key.s:
+                    case Sit.Key.s:
                         save();
                         return true;
-                    case Gdk.Key.@0:
+                    case Sit.Key.@0:
                         canvas.fit();
                         return true;
-                    case Gdk.Key.@1:
+                    case Sit.Key.@1:
                         canvas.apply_zoom(1.0);
                         return true;
-                    case Gdk.Key.plus:
-                    case Gdk.Key.equal:
+                    case Sit.Key.plus:
+                    case Sit.Key.equal:
                         canvas.apply_zoom(canvas.zoom * 1.25);
                         return true;
-                    case Gdk.Key.minus:
+                    case Sit.Key.minus:
                         canvas.apply_zoom(canvas.zoom / 1.25);
                         return true;
                     default:
@@ -1748,8 +1748,8 @@ label.photo-retouch-zoom {
                 }
             }
             switch (keyval) {
-                case Gdk.Key.Return:
-                case Gdk.Key.KP_Enter:
+                case Sit.Key.Return:
+                case Sit.Key.KP_Enter:
                     if (controller.transforming) {
                         controller.apply_transform();
                         select_tool("move");
@@ -1760,7 +1760,7 @@ label.photo-retouch-zoom {
                         return true;
                     }
                     return false;
-                case Gdk.Key.Escape:
+                case Sit.Key.Escape:
                     if (controller.transforming) {
                         controller.cancel_transform();
                         select_tool("move");
@@ -1771,30 +1771,30 @@ label.photo-retouch-zoom {
                         return true;
                     }
                     return false;
-                case Gdk.Key.Delete:
-                case Gdk.Key.BackSpace:
+                case Sit.Key.Delete:
+                case Sit.Key.BackSpace:
                     if (document.selection != null) clear_selection_pixels();
                     return true;
-                case Gdk.Key.bracketleft:
+                case Sit.Key.bracketleft:
                     controller.brush_size = double.max(1, controller.brush_size / 1.2);
                     rebuild_tool_options();
                     canvas.queue_draw();
                     return true;
-                case Gdk.Key.bracketright:
+                case Sit.Key.bracketright:
                     controller.brush_size = double.min(800, controller.brush_size * 1.2);
                     rebuild_tool_options();
                     canvas.queue_draw();
                     return true;
-                case Gdk.Key.v: select_tool("move"); return true;
-                case Gdk.Key.m: select_kind = "rect"; select_tool("select"); return true;
-                case Gdk.Key.l: select_kind = "lasso"; select_tool("select"); return true;
-                case Gdk.Key.w: select_kind = "wand"; select_tool("select"); return true;
-                case Gdk.Key.b: brush_kind = "paint"; select_tool("brush"); return true;
-                case Gdk.Key.e: brush_kind = "erase"; select_tool("brush"); return true;
-                case Gdk.Key.s: select_tool("clone"); return true;
-                case Gdk.Key.j: select_tool("heal"); return true;
-                case Gdk.Key.t: select_tool("transform"); return true;
-                case Gdk.Key.i: select_tool("eyedropper"); return true;
+                case Sit.Key.v: select_tool("move"); return true;
+                case Sit.Key.m: select_kind = "rect"; select_tool("select"); return true;
+                case Sit.Key.l: select_kind = "lasso"; select_tool("select"); return true;
+                case Sit.Key.w: select_kind = "wand"; select_tool("select"); return true;
+                case Sit.Key.b: brush_kind = "paint"; select_tool("brush"); return true;
+                case Sit.Key.e: brush_kind = "erase"; select_tool("brush"); return true;
+                case Sit.Key.s: select_tool("clone"); return true;
+                case Sit.Key.j: select_tool("heal"); return true;
+                case Sit.Key.t: select_tool("transform"); return true;
+                case Sit.Key.i: select_tool("eyedropper"); return true;
                 default: return false;
             }
         }

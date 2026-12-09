@@ -187,7 +187,7 @@ namespace Singularity.Apps.Photos {
 .photos-badges { margin: 4px; }
 .photos-badge label { margin: 0; padding: 0; }
 .photos-badge { background-color: alpha(black, 0.55); color: white; border-radius: 99px; padding: 1px 6px; font-size: 10px; font-weight: bold; }
-.photos-badge image { color: white; -gtk-icon-size: 12px; }
+.photos-badge image { color: white; -sit-icon-size: 12px; }
 .photos-badge.reject { background-color: alpha(#e5484d, 0.85); }
 .photos-badge.pick { background-color: alpha(#30a46c, 0.85); }
 .photos-rating-bar button { min-width: 24px; min-height: 24px; padding: 3px; }

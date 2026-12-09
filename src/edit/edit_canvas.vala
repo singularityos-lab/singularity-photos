@@ -28,9 +28,9 @@ namespace Singularity.Apps.Photos {
         private const double BOTTOM_INSET = 84.0;
         private const double HANDLE_REACH = 18.0;
 
-        public Gdk.Texture? edited { get; set; }
-        public Gdk.Texture? before { get; set; }
-        public Gdk.Texture? uncropped { get; set; }
+        public Sit.Texture? edited { get; set; }
+        public Sit.Texture? before { get; set; }
+        public Sit.Texture? uncropped { get; set; }
         public double divider { get; set; default = 0.5; }
         public double aspect { get; set; default = 0.0; }
 
@@ -62,7 +62,7 @@ namespace Singularity.Apps.Photos {
         public GeometryMap? geometry { get; set; }
         public string tool { get; set; default = ""; }
         public MaskComponent? component { get; set; }
-        public Gdk.Texture? mask_overlay { get; set; }
+        public Sit.Texture? mask_overlay { get; set; }
         public bool show_overlay { get; set; default = true; }
         public Gee.ArrayList<SpotEdit>? spots { get; set; }
         public int selected_spot { get; set; default = -1; }
@@ -144,7 +144,7 @@ namespace Singularity.Apps.Photos {
             add_controller(motion);
         }
 
-        private Gdk.Texture? shown() {
+        private Sit.Texture? shown() {
             if (_mode == Mode.CROP && uncropped != null) return uncropped;
             return edited;
         }
@@ -177,7 +177,7 @@ namespace Singularity.Apps.Photos {
             if (tex == null) return;
             Graphene.Rect img;
             if (!image_rect(out img)) return;
-            snapshot.append_scaled_texture(tex, Gsk.ScalingFilter.LINEAR, img);
+            snapshot.append_scaled_texture(tex, Sit.ScalingFilter.LINEAR, img);
             if (_mode == Mode.COMPARE && before != null) draw_compare(snapshot, img);
             else if (_mode == Mode.CROP) draw_crop(snapshot, img);
             else draw_tools(snapshot, img);
@@ -188,9 +188,9 @@ namespace Singularity.Apps.Photos {
             var clip = Graphene.Rect();
             clip.init(img.origin.x, img.origin.y, split, img.size.height);
             snapshot.push_clip(clip);
-            snapshot.append_scaled_texture(before, Gsk.ScalingFilter.LINEAR, img);
+            snapshot.append_scaled_texture(before, Sit.ScalingFilter.LINEAR, img);
             snapshot.pop();
-            var white = Gdk.RGBA();
+            var white = Sit.RGBA();
             white.parse("white");
             var line = Graphene.Rect();
             line.init(img.origin.x + split - 1, img.origin.y, 2, img.size.height);
@@ -198,15 +198,15 @@ namespace Singularity.Apps.Photos {
             float cx = img.origin.x + split, cy = img.origin.y + img.size.height / 2;
             var knob = Graphene.Rect();
             knob.init(cx - 14, cy - 14, 28, 28);
-            var rounded = Gsk.RoundedRect();
+            var rounded = Sit.RoundedRect();
             rounded.init_from_rect(knob, 14);
-            var shadow = Gdk.RGBA();
+            var shadow = Sit.RGBA();
             shadow.parse("rgba(0,0,0,0.35)");
             snapshot.append_outset_shadow(rounded, shadow, 0, 2, 0, 6);
             snapshot.push_rounded_clip(rounded);
             snapshot.append_color(white, knob);
             snapshot.pop();
-            var dark = Gdk.RGBA();
+            var dark = Sit.RGBA();
             dark.parse("#3a3a3a");
             var bar = Graphene.Rect();
             bar.init(cx - 5, cy - 6, 2, 12);
@@ -226,14 +226,14 @@ namespace Singularity.Apps.Photos {
             float left = from_right ? x - w : x;
             var box = Graphene.Rect();
             box.init(left, y, w, h);
-            var rounded = Gsk.RoundedRect();
+            var rounded = Sit.RoundedRect();
             rounded.init_from_rect(box, h / 2);
-            var bg = Gdk.RGBA();
+            var bg = Sit.RGBA();
             bg.parse("rgba(0,0,0,0.55)");
             snapshot.push_rounded_clip(rounded);
             snapshot.append_color(bg, box);
             snapshot.pop();
-            var fg = Gdk.RGBA();
+            var fg = Sit.RGBA();
             fg.parse("white");
             snapshot.save();
             var p = Graphene.Point();
@@ -246,7 +246,7 @@ namespace Singularity.Apps.Photos {
         private void draw_crop(Snapshot snapshot, Graphene.Rect img) {
             Graphene.Rect c;
             crop_rect(out c);
-            var shade = Gdk.RGBA();
+            var shade = Sit.RGBA();
             shade.parse("rgba(0,0,0,0.55)");
             var r = Graphene.Rect();
             r.init(img.origin.x, img.origin.y, img.size.width, c.origin.y - img.origin.y);
@@ -260,7 +260,7 @@ namespace Singularity.Apps.Photos {
             r.init(right, c.origin.y, img.origin.x + img.size.width - right, c.size.height);
             snapshot.append_color(shade, r);
 
-            var grid = Gdk.RGBA();
+            var grid = Sit.RGBA();
             grid.parse("rgba(255,255,255,0.45)");
             for (int i = 1; i < 3; i++) {
                 r.init(c.origin.x + c.size.width * i / 3.0f, c.origin.y, 1, c.size.height);
@@ -268,12 +268,12 @@ namespace Singularity.Apps.Photos {
                 r.init(c.origin.x, c.origin.y + c.size.height * i / 3.0f, c.size.width, 1);
                 snapshot.append_color(grid, r);
             }
-            var white = Gdk.RGBA();
+            var white = Sit.RGBA();
             white.parse("white");
-            var border = Gsk.RoundedRect();
+            var border = Sit.RoundedRect();
             border.init_from_rect(c, 0);
             float[] widths = { 1.5f, 1.5f, 1.5f, 1.5f };
-            Gdk.RGBA[] colors = { white, white, white, white };
+            Sit.RGBA[] colors = { white, white, white, white };
             snapshot.append_border(border, widths, colors);
 
             float len = float.min(22, float.min(c.size.width, c.size.height) / 3);
@@ -729,7 +729,7 @@ namespace Singularity.Apps.Photos {
         private void draw_tools(Snapshot snapshot, Graphene.Rect img) {
             if (mask_overlay != null && show_overlay) {
                 snapshot.push_opacity(0.55);
-                snapshot.append_scaled_texture(mask_overlay, Gsk.ScalingFilter.LINEAR, img);
+                snapshot.append_scaled_texture(mask_overlay, Sit.ScalingFilter.LINEAR, img);
                 snapshot.pop();
             }
             var bounds = Graphene.Rect();

@@ -30,7 +30,7 @@ namespace Singularity.Apps.Photos {
             return new RenderedPhoto(file, image, photo.meta);
         }
 
-        public Gdk.Texture thumbnail(File file, int max_side) throws Error {
+        public Sit.Texture thumbnail(File file, int max_side) throws Error {
             var r = render(file, max_side);
             return WorkingSpace.to_display_texture(r.image.scaled_to_fit(max_side));
         }

@@ -166,7 +166,7 @@ private void test_png() {
         string p = path("rt-%d.png".printf(depth));
         try {
             FileUtils.set_data(p, data);
-            var tex = Gdk.Texture.from_filename(p);
+            var tex = Sit.Texture.from_filename(p);
             assert(tex.get_width() == 40 && tex.get_height() == 30);
             var back = FloatImage.from_texture(tex, false);
             double tol = depth == 8 ? 0.5 / 255.0 + 1e-6 : 1.0 / 65535.0 + 1e-6;
@@ -200,7 +200,7 @@ private void test_jpeg() {
         assert(data[0] == 0xFF && data[1] == 0xD8);
         string p = path("rt.jpg");
         FileUtils.set_data(p, data);
-        var back = FloatImage.from_texture(Gdk.Texture.from_filename(p), false);
+        var back = FloatImage.from_texture(Sit.Texture.from_filename(p), false);
         double err = 0;
         for (size_t i = 0; i < back.pixel_count(); i++) for (int c = 0; c < 3; c++) err += (back.data[i * 4 + c] - img.data[i * 4 + c]).abs();
         err /= back.pixel_count() * 3;
@@ -448,7 +448,7 @@ private void test_export_engine() {
     assert(results[0].target.get_path() == path("out/2026/source-web.jpg"));
     assert(calls >= 2);
     try {
-        var tex = Gdk.Texture.from_file(results[0].target);
+        var tex = Sit.Texture.from_file(results[0].target);
         assert(tex.get_width() == 80 && tex.get_height() == 40);
     } catch (Error e) {
         assert_not_reached();

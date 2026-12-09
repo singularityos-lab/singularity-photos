@@ -12,14 +12,14 @@ namespace Singularity.Apps.Photos {
         public bool show_overlay_mask = false;
         public bool fitted = true;
 
-        public signal void pointer_pressed(double x, double y, uint button, Gdk.ModifierType state);
-        public signal void pointer_dragged(double x, double y, Gdk.ModifierType state);
-        public signal void pointer_released(double x, double y, Gdk.ModifierType state);
+        public signal void pointer_pressed(double x, double y, uint button, Sit.ModifierType state);
+        public signal void pointer_dragged(double x, double y, Sit.ModifierType state);
+        public signal void pointer_released(double x, double y, Sit.ModifierType state);
         public signal void pointer_moved(double x, double y);
         public signal void draw_overlay(Cairo.Context cr);
         public signal void zoom_changed();
 
-        private Gdk.Texture? view_texture = null;
+        private Sit.Texture? view_texture = null;
         private bool view_dirty = true;
         private int view_w = 0;
         private int view_h = 0;
@@ -108,7 +108,7 @@ namespace Singularity.Apps.Photos {
             var scroll = new EventControllerScroll(EventControllerScrollFlags.BOTH_AXES);
             scroll.scroll.connect((dx, dy) => {
                 var state = scroll.get_current_event_state();
-                if ((state & Gdk.ModifierType.CONTROL_MASK) != 0) {
+                if ((state & Sit.ModifierType.CONTROL_MASK) != 0) {
                     double px = get_width() / 2.0, py = get_height() / 2.0;
                     zoom_at(zoom * (dy < 0 ? 1.15 : 1 / 1.15), px, py);
                     return true;
@@ -130,7 +130,7 @@ namespace Singularity.Apps.Photos {
 
             var keys = new EventControllerKey();
             keys.key_pressed.connect((keyval, code, state) => {
-                if (keyval == Gdk.Key.space) {
+                if (keyval == Sit.Key.space) {
                     space_down = true;
                     set_cursor_from_name("grab");
                     return true;
@@ -138,7 +138,7 @@ namespace Singularity.Apps.Photos {
                 return false;
             });
             keys.key_released.connect((keyval, code, state) => {
-                if (keyval == Gdk.Key.space) {
+                if (keyval == Sit.Key.space) {
                     space_down = false;
                     set_cursor_from_name(null);
                 }
@@ -310,7 +310,7 @@ namespace Singularity.Apps.Photos {
                     }
                 }
             }, 4);
-            view_texture = new Gdk.MemoryTexture(view_w, view_h, Gdk.MemoryFormat.R8G8B8A8, new Bytes.take(px), view_w * 4);
+            view_texture = new Sit.MemoryTexture(view_w, view_h, Sit.MemoryFormat.R8G8B8A8, new Bytes.take(px), view_w * 4);
         }
 
         public override void snapshot(Snapshot snapshot) {

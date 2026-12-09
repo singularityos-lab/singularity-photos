@@ -133,7 +133,7 @@ namespace Singularity.Apps.Photos {
                 surface.flush();
                 unowned uint8[] px = surface.get_data();
                 var bytes = new Bytes(px[0:surface.get_stride() * surface.get_height()]);
-                var texture = new Gdk.MemoryTexture(surface.get_width(), surface.get_height(), Gdk.MemoryFormat.B8G8R8X8, bytes, surface.get_stride());
+                var texture = new Sit.MemoryTexture(surface.get_width(), surface.get_height(), Sit.MemoryFormat.B8G8R8X8, bytes, surface.get_stride());
                 return () => {
                     if (serial != render_serial) return;
                     spinner.spinning = false;

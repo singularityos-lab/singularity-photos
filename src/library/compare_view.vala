@@ -67,7 +67,7 @@ namespace Singularity.Apps.Photos {
             append(bar);
             var file = record.file();
             Async.dispatch(this, Async.Qos.INTERACTIVE, (c) => {
-                Gdk.Texture? tex = null;
+                Sit.Texture? tex = null;
                 try {
                     tex = EditImageIO.load_display_texture(file);
                 } catch (Error e) {
@@ -179,13 +179,13 @@ namespace Singularity.Apps.Photos {
             build();
         }
 
-        private bool on_key(uint keyval, uint code, Gdk.ModifierType state) {
-            if (keyval == Gdk.Key.Escape) {
+        private bool on_key(uint keyval, uint code, Sit.ModifierType state) {
+            if (keyval == Sit.Key.Escape) {
                 finished();
                 return true;
             }
-            if (!survey && (keyval == Gdk.Key.Right || keyval == Gdk.Key.Left)) {
-                next_candidate(keyval == Gdk.Key.Right ? 1 : -1);
+            if (!survey && (keyval == Sit.Key.Right || keyval == Sit.Key.Left)) {
+                next_candidate(keyval == Sit.Key.Right ? 1 : -1);
                 return true;
             }
             return false;
@@ -274,7 +274,7 @@ namespace Singularity.Apps.Photos {
             for (int i = 0; i < panes.size; i++) survey_grid.attach(panes[i], i % cols, i / cols);
         }
 
-        private bool follow_width(Widget widget, Gdk.FrameClock clock) {
+        private bool follow_width(Widget widget, Sit.FrameClock clock) {
             if (survey_grid == null) return Source.CONTINUE;
             var host = get_parent();
             if (host == null) return Source.CONTINUE;

@@ -111,11 +111,11 @@ namespace Singularity.Apps.Photos {
 
         private FloatImage load_png(RetouchZipReader zip, string name) throws Error {
             var bytes = new Bytes(zip.read(name));
-            return RetouchColor.from_texture(Gdk.Texture.from_bytes(bytes));
+            return RetouchColor.from_texture(Sit.Texture.from_bytes(bytes));
         }
 
         private float[] load_mask(RetouchZipReader zip, string name, int w, int h) throws Error {
-            var tex = Gdk.Texture.from_bytes(new Bytes(zip.read(name)));
+            var tex = Sit.Texture.from_bytes(new Bytes(zip.read(name)));
             var img = FloatImage.from_texture(tex, false);
             var plane = new float[(size_t) w * h];
             for (int y = 0; y < int.min(h, img.height); y++)

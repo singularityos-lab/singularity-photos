@@ -249,26 +249,26 @@ namespace Singularity.Apps.Photos {
             return active;
         }
 
-        private SelectionOp op_for(Gdk.ModifierType state) {
-            bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
-            bool alt = (state & Gdk.ModifierType.ALT_MASK) != 0;
+        private SelectionOp op_for(Sit.ModifierType state) {
+            bool shift = (state & Sit.ModifierType.SHIFT_MASK) != 0;
+            bool alt = (state & Sit.ModifierType.ALT_MASK) != 0;
             if (shift && alt) return SelectionOp.INTERSECT;
             if (shift) return SelectionOp.ADD;
             if (alt) return SelectionOp.SUBTRACT;
             return selection_op;
         }
 
-        private Gdk.ModifierType press_state;
+        private Sit.ModifierType press_state;
 
-        private void on_press(double x, double y, uint button, Gdk.ModifierType state) {
+        private void on_press(double x, double y, uint button, Sit.ModifierType state) {
             if (doc == null) return;
             press_state = state;
             pressed = true;
             start_x = last_x = x;
             start_y = last_y = y;
             path = { x, y };
-            bool ctrl = (state & Gdk.ModifierType.CONTROL_MASK) != 0;
-            bool alt = (state & Gdk.ModifierType.ALT_MASK) != 0;
+            bool ctrl = (state & Sit.ModifierType.CONTROL_MASK) != 0;
+            bool alt = (state & Sit.ModifierType.ALT_MASK) != 0;
             if (transforming) {
                 transform_press(x, y, state);
                 return;
@@ -336,7 +336,7 @@ namespace Singularity.Apps.Photos {
             }
         }
 
-        private void on_drag(double x, double y, Gdk.ModifierType state) {
+        private void on_drag(double x, double y, Sit.ModifierType state) {
             if (!pressed || doc == null) return;
             double px = last_x, py = last_y;
             last_x = x;
@@ -401,7 +401,7 @@ namespace Singularity.Apps.Photos {
             doc.recomposite();
         }
 
-        private void on_release(double x, double y, Gdk.ModifierType state) {
+        private void on_release(double x, double y, Sit.ModifierType state) {
             if (!pressed || doc == null) return;
             pressed = false;
             if (transforming) {
@@ -434,7 +434,7 @@ namespace Singularity.Apps.Photos {
                     break;
                 case RetouchTool.QUICK_SELECT:
                     doc.record_selection(_("Quick Selection"));
-                    bool subtract = (press_state & Gdk.ModifierType.ALT_MASK) != 0;
+                    bool subtract = (press_state & Sit.ModifierType.ALT_MASK) != 0;
                     doc.selection = RetouchSelection.quick_select(doc.composite, doc.selection, path, brush_size / 2, subtract);
                     if (RetouchSelection.is_empty(doc.selection)) doc.selection = null;
                     doc.recomposite();
@@ -464,7 +464,7 @@ namespace Singularity.Apps.Photos {
             state_changed();
         }
 
-        public void close_polygon(Gdk.ModifierType state = 0) {
+        public void close_polygon(Sit.ModifierType state = 0) {
             if (polygon_points.length >= 6) {
                 doc.record_selection(_("Polygonal Lasso"));
                 apply_selection(RetouchSelection.polygon(doc.width, doc.height, polygon_points), op_for(state));
@@ -765,14 +765,14 @@ namespace Singularity.Apps.Photos {
             return q;
         }
 
-        private void transform_press(double x, double y, Gdk.ModifierType state) {
+        private void transform_press(double x, double y, Sit.ModifierType state) {
             drag_point = hit_control(x, y);
             control_start = control;
             drag_move = drag_point < 0 && inside_quad(x, y);
             drag_rotate = drag_point < 0 && !drag_move && transform_mode == TransformMode.FREE;
         }
 
-        private void transform_drag(double x, double y, Gdk.ModifierType state) {
+        private void transform_drag(double x, double y, Sit.ModifierType state) {
             double dx = x - start_x, dy = y - start_y;
             var pts = control_start.copy();
             int n = pts.length / 2;
@@ -790,7 +790,7 @@ namespace Singularity.Apps.Photos {
                 cx /= n;
                 cy /= n;
                 double a = Math.atan2(y - cy, x - cx) - Math.atan2(start_y - cy, start_x - cx);
-                if ((state & Gdk.ModifierType.SHIFT_MASK) != 0) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+                if ((state & Sit.ModifierType.SHIFT_MASK) != 0) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
                 for (int i = 0; i < n; i++) {
                     double px = pts[i * 2] - cx, py = pts[i * 2 + 1] - cy;
                     pts[i * 2] = cx + px * Math.cos(a) - py * Math.sin(a);
@@ -802,7 +802,7 @@ namespace Singularity.Apps.Photos {
                     double ox = pts[opposite * 2], oy = pts[opposite * 2 + 1];
                     double sx0 = pts[drag_point * 2] - ox, sy0 = pts[drag_point * 2 + 1] - oy;
                     double sx = sx0.abs() > 1e-6 ? (x - ox) / sx0 : 1, sy = sy0.abs() > 1e-6 ? (y - oy) / sy0 : 1;
-                    if ((state & Gdk.ModifierType.SHIFT_MASK) != 0) {
+                    if ((state & Sit.ModifierType.SHIFT_MASK) != 0) {
                         double s = (sx.abs() > sy.abs()) ? sx : sy;
                         sx = s;
                         sy = s;

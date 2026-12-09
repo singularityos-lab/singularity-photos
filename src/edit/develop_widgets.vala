@@ -69,10 +69,10 @@ namespace Singularity.Apps.Photos {
             if (w <= 0 || h <= 0) return;
             var rect = Graphene.Rect();
             rect.init(0, 0, w, h);
-            var rounded = Gsk.RoundedRect();
+            var rounded = Sit.RoundedRect();
             rounded.init_from_rect(rect, 10);
             snapshot.push_rounded_clip(rounded);
-            var bg = Gdk.RGBA();
+            var bg = Sit.RGBA();
             bg.parse("rgba(0,0,0,0.30)");
             snapshot.append_color(bg, rect);
             var cr = snapshot.append_cairo(rect);
@@ -212,10 +212,10 @@ namespace Singularity.Apps.Photos {
             if (w <= 0 || h <= 0) return;
             var rect = Graphene.Rect();
             rect.init(0, 0, w, h);
-            var rounded = Gsk.RoundedRect();
+            var rounded = Sit.RoundedRect();
             rounded.init_from_rect(rect, 10);
             snapshot.push_rounded_clip(rounded);
-            var bg = Gdk.RGBA();
+            var bg = Sit.RGBA();
             bg.parse("rgba(0,0,0,0.30)");
             snapshot.append_color(bg, rect);
             var cr = snapshot.append_cairo(rect);

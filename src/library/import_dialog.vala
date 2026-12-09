@@ -313,10 +313,10 @@ namespace Singularity.Apps.Photos {
             string path = cand.file.get_path();
             Async.dispatch(null, Async.Qos.UTILITY, (c) => {
                 var background = Singularity.BackgroundWork.enter(pic);
-                Gdk.Texture? tex = null;
+                Sit.Texture? tex = null;
                 try {
                     var pb = EditImageIO.scaled(path, 240, 180);
-                    tex = Gdk.Texture.for_pixbuf(pb);
+                    tex = Singularity.Imaging.texture_from_pixbuf(pb);
                 } catch (Error e) {
                 }
                 background.finish();

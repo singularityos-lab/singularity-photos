@@ -85,7 +85,7 @@ namespace Singularity.Apps.Photos {
             return img;
         }
 
-        public Gdk.Texture to_display_texture(FloatImage working, ColorTransform? display = null) {
+        public Sit.Texture to_display_texture(FloatImage working, ColorTransform? display = null) {
             if (display != null && display.valid()) {
                 var img = working.copy();
                 display.apply(img);

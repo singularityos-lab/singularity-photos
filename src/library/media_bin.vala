@@ -62,7 +62,7 @@ namespace Singularity.Apps.Photos {
             cw = int.max(cw, width);
             child.measure(Orientation.VERTICAL, cw, out ch, out nat, null, null);
             ch = int.max(ch, height);
-            var t = new Gsk.Transform().translate(Graphene.Point() { x = (width - cw) / 2.0f, y = (height - ch) / 2.0f });
+            var t = new Sit.Transform().translate(Graphene.Point() { x = (width - cw) / 2.0f, y = (height - ch) / 2.0f });
             child.allocate(cw, ch, -1, t);
         }
     }

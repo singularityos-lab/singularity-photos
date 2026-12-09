@@ -193,7 +193,7 @@ namespace Singularity.Apps.Photos {
                     return finish(file, name, encoded, full_w, full_h);
                 }
             }
-            var texture = Gdk.Texture.from_file(file);
+            var texture = Sit.Texture.from_file(file);
             full_w = texture.get_width();
             full_h = texture.get_height();
             encoded = FloatImage.from_texture(texture, false);

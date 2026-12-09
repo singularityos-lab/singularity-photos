@@ -102,7 +102,7 @@ namespace Singularity.Apps.Photos {
 
         public FloatImage load_result() throws Error {
             if (vector || file.get_basename().has_suffix(".svg")) {
-                var tex = Gdk.Texture.from_file(file);
+                var tex = Sit.Texture.from_file(file);
                 var img = RetouchColor.from_texture(tex);
                 if (img.width != width || img.height != height) img = img.resized(width, height);
                 return img;

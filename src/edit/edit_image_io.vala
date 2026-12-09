@@ -18,9 +18,9 @@ namespace Singularity.Apps.Photos {
             return new Gdk.Pixbuf.from_bytes(bytes, Gdk.Colorspace.RGB, true, 8, img.width, img.height, img.width * 4);
         }
 
-        public Gdk.Texture to_texture(EditImage img) {
+        public Sit.Texture to_texture(EditImage img) {
             var bytes = new Bytes(img.data);
-            return new Gdk.MemoryTexture(img.width, img.height, Gdk.MemoryFormat.R8G8B8A8, bytes, img.width * 4);
+            return new Sit.MemoryTexture(img.width, img.height, Sit.MemoryFormat.R8G8B8A8, bytes, img.width * 4);
         }
 
         public bool is_opaque(EditImage img) {
@@ -125,9 +125,9 @@ namespace Singularity.Apps.Photos {
             return tag != null && tag != "1";
         }
 
-        public Gdk.Texture texture_from_pixbuf(Gdk.Pixbuf pixbuf) {
-            var format = pixbuf.has_alpha ? Gdk.MemoryFormat.R8G8B8A8 : Gdk.MemoryFormat.R8G8B8;
-            return new Gdk.MemoryTexture(pixbuf.width, pixbuf.height, format, pixbuf.read_pixel_bytes(), pixbuf.rowstride);
+        public Sit.Texture texture_from_pixbuf(Gdk.Pixbuf pixbuf) {
+            var format = pixbuf.has_alpha ? Sit.MemoryFormat.R8G8B8A8 : Sit.MemoryFormat.R8G8B8;
+            return new Sit.MemoryTexture(pixbuf.width, pixbuf.height, format, pixbuf.read_pixel_bytes(), pixbuf.rowstride);
         }
 
         private bool may_carry_orientation(File file) {
@@ -135,7 +135,7 @@ namespace Singularity.Apps.Photos {
             return format != null && format.get_name() != "png";
         }
 
-        public Gdk.Texture load_display_texture(File original) throws Error {
+        public Sit.Texture load_display_texture(File original) throws Error {
             var shown = display_file(original) ?? original;
             if (may_carry_orientation(shown)) {
                 try {
@@ -143,7 +143,7 @@ namespace Singularity.Apps.Photos {
                 } catch (Error e) {
                 }
             }
-            return Gdk.Texture.from_file(shown);
+            return Sit.Texture.from_file(shown);
         }
 
         public File markup_cache(File file) {
