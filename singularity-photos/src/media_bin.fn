@@ -136,30 +136,24 @@ struct ThumbClip implements cells.Handle<ThumbClip> {
     }
 
     fn Dispose(self) void {
-        if !self.Child().IsNull() {
+        if self.Child().IsAlive() {
             self.Child().Unparent()
         }
-        self.SetChild(.None)
-        unported("library_media_bin:51", "call GLib.Object.dispose")
+        self.SetChild(sit.NoWidget())
     }
 
-    fn Measure(self, o sit.Orientation, forSize i32, &minimum i32, &natural i32, &minimumBaseline i32, &naturalBaseline i32) void {
-        naturalBaseline = -1
-        minimumBaseline = (naturalBaseline + 0)
-        natural = self.ClipWidth() if o == sit.Orientation.Horizontal else self.ClipHeight()
-        minimum = (natural + 0)
+    fn request(self, orientation sit.Orientation, forSize i32) sit.CustomMeasure {
+        discard forSize
+        const size = self.ClipWidth() if orientation == sit.Orientation.Horizontal else self.ClipHeight()
+        sit.CustomMeasure { Minimum = size Natural = size MinimumBaseline = -1 NaturalBaseline = -1 }
     }
 
     fn SizeAllocate(self, width i32, height i32, baseline i32) void {
-        var cw = 0
-        var ch = 0
-        var nat = 0
-        unported("library_media_bin:61", "Measure takes only orientation Orientation, forSize i32")
-        cw = numeric.MaxInt(cw, width)
-        unported("library_media_bin:63", "Measure takes only orientation Orientation, forSize i32")
-        ch = numeric.MaxInt(ch, height)
-        const area = sit.WidgetPoint { X = 0.0 Y = 0.0 }
-        const t Option<sit.Transform> = .Some(sit.NewTransform().Translate(area.X, area.Y))
+        discard baseline
+        if !self.Child().IsAlive() return
+        const cw = numeric.MaxInt(self.Child().Measure(.Horizontal, -1).Minimum, width)
+        const ch = numeric.MaxInt(self.Child().Measure(.Vertical, cw).Minimum, height)
+        const t Option<sit.Transform> = .Some(sit.NewTransform().Translate(f64.From(width - cw) / 2.0, f64.From(height - ch) / 2.0))
         self.Child().Allocate(cw, ch, -1, values.Must(t))
     }
 }

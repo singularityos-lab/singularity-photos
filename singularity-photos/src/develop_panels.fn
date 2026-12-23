@@ -2,6 +2,7 @@ package photos
 
 import photos.model
 import sinty
+import sinty.appcore
 import sinty.cells
 import sinty.fibers
 import sinty.i18n
@@ -170,6 +171,8 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
 
     fn SetGamutSwitch(self, value sit.Switch) void { self.cell.Edit(fn(&data developPanelData) void capture(value) { data.gamutSwitch = .Some(value) }) }
 
+    fn HasLoupe(self) bool { cells.Read(self.cell, fn(data developPanelData) bool { data.loupe.IsSome() }) }
+
     fn Loupe(self) sit.Picture { cells.Read(self.cell, fn(data developPanelData) sit.Picture { values.Must(data.loupe) }) }
 
     fn SetLoupe(self, value sit.Picture) void { self.cell.Edit(fn(&data developPanelData) void capture(value) { data.loupe = .Some(value) }) }
@@ -243,23 +246,20 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
             owner.Host().Params().GetValue(a)
         }), NewValueSetter(fn(v f64) void capture($owner2, a) {
             owner2.Host().Params().SetValue(a, v)
-        }), formatValue.Clone() if !formatValue.IsNull() else unported("edit_develop_panels:75", "cast from void to Singularity.Apps.Photos.ValueFormat"), 0.0)
+        }), formatValue.Clone() if !formatValue.IsNull() else NewValueFormat(fn(v f64) String { DevelopControlsSigned(v) }), 0.0)
     }
 
     fn Dev(self, key String, title String, displayScale f64, formatValue ValueFormat, step f64) sinty.PreferencesRow {
-        const k = model.DevelopSettingsFindKey(key)
-        const record = model.ValueDevelopKey(k)
-        const record2 = model.ValueDevelopKey(k)
-        const record3 = model.ValueDevelopKey(k)
+        const record = model.DevelopSettingsFindKey(key) else { panic("a develop key is missing") }
         const owner = self.Clone()
         const key2 = strings.Copy(key)
         const owner2 = self.Clone()
         const key3 = strings.Copy(key)
-        return self.C().Slider(title, record.Min, record2.Max, record3.DefaultValue, displayScale, NewValueGetter(fn() f64 capture($owner, $key2) {
+        return self.C().Slider(title, record.Min, record.Max, record.DefaultValue, displayScale, NewValueGetter(fn() f64 capture($owner, $key2) {
             owner.Host().Params().Develop().Get(key2)
         }), NewValueSetter(fn(v f64) void capture($owner2, $key3) {
             owner2.Host().Params().Develop().Set(key3, v)
-        }), formatValue.Clone() if !formatValue.IsNull() else unported("edit_develop_panels:81", "cast from void to Singularity.Apps.Photos.ValueFormat"), step)
+        }), formatValue.Clone() if !formatValue.IsNull() else NewValueFormat(fn(v f64) String { DevelopControlsSigned(v) }), step)
     }
 
     fn Build(self) void {
@@ -274,7 +274,7 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
         self.base().Append(self.ExifLabel())
         const light = self.Section("light", i18n.TrIn("singularity-photos", "Light"), false)
         light.Add(self.Adj(model.Adjustment.Exposure, 2.0, NewValueFormat(fn(v f64) String {
-            values.Signed(values.Fixed(v, 2)) + " EV"
+            values.Signed(i18n.FormatFixed(v, 2)) + " EV"
         })).AsWidget())
         light.Add(self.Adj(model.Adjustment.Contrast, 100.0, NoValueFormat()).AsWidget())
         light.Add(self.Adj(model.Adjustment.Highlights, 100.0, NoValueFormat()).AsWidget())
@@ -550,7 +550,7 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
             owner28.Host().Params().SetValue(model.Adjustment.Sharpness, v)
         }), NoValueFormat(), 0.0).AsWidget())
         detail.Add(self.Dev("detail.sharpen.radius", i18n.TrIn("singularity-photos", "Radius"), 1.0, NewValueFormat(fn(v f64) String {
-            values.Fixed(v, 1)
+            i18n.FormatFixed(v, 1)
         }), 0.1).AsWidget())
         detail.Add(self.Dev("detail.sharpen.detail", i18n.TrIn("singularity-photos", "Detail"), 100.0, NewValueFormat(fn(v f64) String {
             format.I32(values.IntOfF64(numeric.Round(v)))
@@ -737,14 +737,16 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
         filter.AddPattern("*.cube")
         filter.AddPattern("*.CUBE")
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        dialog.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(dialog)
         const owner = self.Clone()
         fibers.Start(fn() void capture(dialog, $owner) {
-            const outcome = dialog.Open(values.Must(owner.base().GetRoot()).AsWindow(), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(values.Must(owner.base().GetRoot()).AsWindow(), dialog) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 const got = model.Lut3DLoad(cells.OrEmpty(f.GetPath())) else fault {
                     failure = .Some(fault)
                     break
@@ -775,14 +777,16 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
         filter.AddPattern("*.ICC")
         filter.AddPattern("*.ICM")
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        dialog.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(dialog)
         const owner = self.Clone()
         fibers.Start(fn() void capture(dialog, $owner) {
-            const outcome = dialog.Open(values.Must(owner.base().GetRoot()).AsWindow(), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(values.Must(owner.base().GetRoot()).AsWindow(), dialog) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 const got = rasters.IccProfileFromFile(cells.OrEmpty(f.GetPath())) else fault {
                     failure = .Some(fault)
                     break
@@ -852,9 +856,7 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
                 region.SetCrop((ox - size / 2.0) / w, (oy - size / 2.0) / h, size / w, size / h)
                 const img = model.DevelopPipelineRender(full, region, model.NewRenderOptions(), model.NoDevelopCache())
                 const tex = model.ToDisplayTexture(img, rasters.NoColorTransform())
-                if true {
-                    owner.Loupe().SetPaintable(tex)
-                }
+                ShowTexture(owner.Loupe(), .Some(tex))
                 return
             }
             match failure {
@@ -964,7 +966,7 @@ struct DevelopPanel implements cells.Handle<DevelopPanel> {
         }
         self.SetSyncing(false)
         self.SyncVisibility()
-        if !self.Loupe().IsNull() && !self.Host().Photo().IsNull() {
+        if self.HasLoupe() && !self.Host().Photo().IsNull() {
             self.ScheduleLoupe()
         }
     }
@@ -1306,7 +1308,7 @@ struct MasksPanel implements cells.Handle<MasksPanel> {
         }), NewValueSetter(fn(v f64) void capture($owner8) {
             owner8.SetBrushRadius(v)
         }), NewValueFormat(fn(v f64) String {
-            values.Fixed(v, 1)
+            i18n.FormatFixed(v, 1)
         }), 0.001)
         const owner9 = self.Clone()
         const owner10 = self.Clone()
@@ -1434,7 +1436,7 @@ struct MasksPanel implements cells.Handle<MasksPanel> {
             var fmt = NewValueFormat(fn(value1 f64) String { DevelopControlsSigned(value1) })
             if key == "exposure" {
                 fmt = NewValueFormat(fn(v f64) String {
-                    values.Signed(values.Fixed(v, 2)) + " EV"
+                    values.Signed(i18n.FormatFixed(v, 2)) + " EV"
                 })
             } else {
                 if key == "hue" {
@@ -1927,7 +1929,7 @@ struct HealPanel implements cells.Handle<HealPanel> {
         }), NewValueSetter(fn(v f64) void capture($owner3) {
             owner3.Host().Canvas().SetSpotRadius(v)
         }), NewValueFormat(fn(v f64) String {
-            values.Fixed(v, 1)
+            i18n.FormatFixed(v, 1)
         }), 0.001).AsWidget())
         self.base().Append(group.AsWidget())
         self.SetSelectedBox(sit.NewBox(sit.Orientation.Vertical, 12))
@@ -1941,7 +1943,7 @@ struct HealPanel implements cells.Handle<HealPanel> {
                 owner5.Selected().SetRadius(v)
             }
         }), NewValueFormat(fn(v f64) String {
-            values.Fixed(v, 1)
+            i18n.FormatFixed(v, 1)
         }), 0.001).AsWidget())
         const owner6 = self.Clone()
         const owner7 = self.Clone()
@@ -2367,7 +2369,6 @@ struct PresetsPanel implements cells.Handle<PresetsPanel> {
     }
 
     fn GroupsDialog(self, title String, actionValue String, withName bool, done GroupsCallback) sinty.AppDialog {
-        const app = unported("edit_develop_panels:1316", "cast from GLib.Application? to Sit.Application")
         const dlg = sinty.NewApplicationDialog(sinty.DefaultApplication(), "", -1, true)
         dlg.Window.SetTitle(title)
         dlg.Window.SetTransientFor(values.Must(values.Must(self.Host().base().GetRoot()).AsWindow()))
@@ -2467,34 +2468,25 @@ struct PresetsPanel implements cells.Handle<PresetsPanel> {
         filter.AddPattern("*.xmp")
         filter.AddPattern("*.XMP")
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        dialog.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(dialog)
         const owner = self.Clone()
         fibers.Start(fn() void capture(dialog, $owner) {
-            const outcome = dialog.OpenMultiple(values.Must(owner.Host().base().GetRoot()).AsWindow(), .None)
-            var failure Option<values.Fault> = .None
             while true {
-                const files Option<sit.ListModel> = .Some(outcome)
+                const files = appcore.ChooseSeveral(values.Must(owner.Host().base().GetRoot()).AsWindow(), dialog) else fault {
+                    discard fault
+                    break
+                }
                 var ok = 0
                 var lastError = ""
-                var i u32 = 0
-                while i < values.Must(files).GetNItems() {
-                    var failure2 Option<values.Fault> = .None
-                    while true {
-                        const got = model.ImportXmp(unported("edit_develop_panels:1407", "cast from #sit.ModelItem? to GLib.File")) else fault {
-                            failure2 = .Some(fault)
-                            break
+                for file in files.Items() {
+                    match model.ImportXmp(file) {
+                        Ok(preset): {
+                            discard preset
+                            ok += 1
                         }
-                        ok += 1
-                        break
+                        Err(fault): { lastError = strings.Copy(fault.Message) }
                     }
-                    match failure2 {
-                        Some(e): {
-                            lastError = strings.Copy(e.Message)
-                        }
-                        None: {}
-                    }
-                    i = values.AddU32(i, 1)
                 }
                 owner.Rebuild()
                 if ok > 0 {

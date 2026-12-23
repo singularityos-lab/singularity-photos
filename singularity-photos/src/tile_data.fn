@@ -3,6 +3,7 @@ package photos
 import sinty
 import sinty.cells
 import sit
+import std.text as strings
 
 struct tileRecord {
     img Option<sit.Image>
@@ -50,7 +51,7 @@ fn tileOf(box sit.Box) photoTile {
             item = .None
         })
     }
-    photoTiles.With(fn(held cells.Map<String, photoTile>) void capture(key, made) { held.Set(key, made.Clone()) })
+    photoTiles.With(fn(held cells.Map<String, photoTile>) void capture(key, made) { held.Set(strings.Copy(key), made.Clone()) })
     discard box.AsWidget().OnDestroy(fn() void capture($key) {
         photoTiles.With(fn(held cells.Map<String, photoTile>) void capture(key) { discard held.Unset(key) })
     })

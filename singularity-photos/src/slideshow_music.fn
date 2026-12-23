@@ -1,0 +1,54 @@
+package photos
+
+import sinty.cells
+import sinty.media
+
+struct slideshowMusicData {
+    player media.Node
+    watch media.BusWatch
+}
+
+/// The music under a slideshow, which starts again at its end.
+struct SlideshowMusic implements cells.Handle<SlideshowMusic> {
+    cell cells.Cell<slideshowMusicData>
+
+    fn Clone(self) SlideshowMusic { SlideshowMusic { cell = self.cell.Clone() } }
+
+    fn Same(self, other SlideshowMusic) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn playing(self) media.Node { cells.Read(self.cell, fn(data slideshowMusicData) media.Node { data.player.Clone() }) }
+
+    fn SetPlaying(self, playing bool) void {
+        discard self.playing().Element().SetState(if playing { .Playing } else { .Paused })
+    }
+
+    fn Stop(self) void {
+        discard self.playing().Element().SetState(.Null)
+        self.cell.Edit(fn(&data slideshowMusicData) void { data.watch.Stop() })
+    }
+}
+
+fn NoSlideshowMusic() SlideshowMusic { SlideshowMusic { cell = cells.NullCell<slideshowMusicData>() } }
+
+/// Opens a music file and plays it, or holds it at its start.
+fn StartSlideshowMusic(uri String, playing bool) SlideshowMusic {
+    const element = media.NewNamedElement("playbin", "slideshow-music") else { return NoSlideshowMusic() }
+    const player = media.NodeOf($element)
+    discard player.Element().SetText("uri", uri)
+    discard player.Element().SetWhole("flags", 2)
+    const bus = player.Element().Bus() else { return NoSlideshowMusic() }
+    const turning = player.Clone()
+    const watch = media.WatchBus($bus, fn(message media.Message) void capture($turning) {
+        match message.Kind() {
+            End: { discard turning.Element().Seek(1.0, media.SeekFlush(), 0, -1) }
+            _: {}
+        }
+    })
+    const made = SlideshowMusic { cell = cells.NewCell<slideshowMusicData>(slideshowMusicData { player = player watch = $watch }) }
+    made.SetPlaying(playing)
+    made
+}

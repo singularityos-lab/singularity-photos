@@ -226,7 +226,7 @@ struct strokeBackupData {
     width i32
     height i32
     tiles cells.Map<i32, rasters.FloatImage>
-    maskTiles cells.Map<i32, values.Octets>
+    maskTiles cells.Map<i32, samples.Singles>
     bx0 i32
     by0 i32
     bx1 i32
@@ -264,9 +264,9 @@ struct StrokeBackup implements cells.Handle<StrokeBackup> {
 
     fn SetTiles(self, value cells.Map<i32, rasters.FloatImage>) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.tiles = value.Clone() }) }
 
-    fn MaskTiles(self) cells.Map<i32, values.Octets> { cells.Read(self.cell, fn(data strokeBackupData) cells.Map<i32, values.Octets> { data.maskTiles.Clone() }) }
+    fn MaskTiles(self) cells.Map<i32, samples.Singles> { cells.Read(self.cell, fn(data strokeBackupData) cells.Map<i32, samples.Singles> { data.maskTiles.Clone() }) }
 
-    fn SetMaskTiles(self, value cells.Map<i32, values.Octets>) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.maskTiles = value.Clone() }) }
+    fn SetMaskTiles(self, value cells.Map<i32, samples.Singles>) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.maskTiles = value.Clone() }) }
 
     fn Bx0(self) i32 { cells.Read(self.cell, fn(data strokeBackupData) i32 { data.bx0 }) }
 
@@ -335,8 +335,7 @@ struct StrokeBackup implements cells.Handle<StrokeBackup> {
                 const raw = entry.Clone()
                 for y in range(0, th, 1) {
                     for x in range(0, tw, 1) {
-                        var v = 0.0
-                        unported("retouch_retouch_controller:143", "function GLib.Memory.copy")
+                        const v = raw.At(y * tw + x)
                         before.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(py - self.By0() + y), values.UlongOfI32(w)), values.UlongOfI32(px - self.Bx0() + x))), v)
                     }
                 }
@@ -366,7 +365,7 @@ fn strokeBackupFields() strokeBackupData {
         width = 0
         height = 0
         tiles = cells.IntMap<rasters.FloatImage>(fn(value rasters.FloatImage) rasters.FloatImage { value.Clone() })
-        maskTiles = cells.IntMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
+        maskTiles = cells.IntMap<samples.Singles>(fn(value samples.Singles) samples.Singles { value.Clone() })
         bx0 = 2147483647
         by0 = 2147483647
         bx1 = (-2147483647 - 1)
@@ -1661,10 +1660,10 @@ struct RetouchController implements cells.Handle<RetouchController> {
     fn Dashed(self, cr sit.Canvas) void {
         cr.SetSourceRgba(0.0, 0.0, 0.0, 0.9)
         cr.SetLineWidth(1.2)
-        drawing.SetDash(cr, samples.DoublesOf([4.0, 4.0]), 0.0)
+        drawing.SetDash(cr, cells.RealsOf([4.0, 4.0]), 0.0)
         cr.StrokePreserve()
         cr.SetSourceRgba(1.0, 1.0, 1.0, 0.9)
-        drawing.SetDash(cr, samples.DoublesOf([4.0, 4.0]), 4.0)
+        drawing.SetDash(cr, cells.RealsOf([4.0, 4.0]), 4.0)
         cr.Stroke()
         cr.SetSolid()
     }
@@ -1768,6 +1767,23 @@ fn NewRetouchController(canvas RetouchCanvas) RetouchController {
     })
     const owner5 = made.Clone()
     discard canvas.OnDrawOverlay(fn(value1 sit.Canvas) void capture($owner5) { discard owner5.DrawOverlay(value1) })
-    unported("retouch_retouch_controller:236", "signal GLib.Object.notify")
+    const owner6 = made.Clone()
+    const canvas3 = canvas.Clone()
+    discard made.OnNotify("tool", fn() void capture($owner6, $canvas3) {
+        if owner6.Tool() != RetouchTool.Polygon {
+            owner6.SetPolygonPoints(samples.NewDoubles(0))
+        }
+        if owner6.Tool() == RetouchTool.Liquify {
+            owner6.BeginLiquify()
+        } else {
+            if !owner6.Liquify().IsNull() { owner6.CancelLiquify() }
+        }
+        if owner6.Tool() == RetouchTool.Transform {
+            owner6.BeginTransform()
+        } else {
+            if owner6.Transforming() { owner6.CancelTransform() }
+        }
+        canvas3.base.QueueDraw()
+    })
     made
 }

@@ -1,0 +1,90 @@
+package photos
+
+import sinty.cells
+import photos.model
+import sinty.platform
+import sinty.rasters
+import sinty.values
+import std.format
+import std.text as strings
+
+fn tetherTmpDir() String { scratchFolder("tether") }
+
+fn tetherDetect() void {
+    if cells.IsText(values.EnvironmentText("SINGULARITY_PHOTOS_PROBE_CAMERAS"), "1") {
+        const cams = model.DetectCameras()
+        values.Print("# cameras detected: " + format.I32(cams.Size()) + "\n")
+    }
+    const bogus = model.NewTetherSession(model.NewTetherCamera("No Such Camera 9000", "usb:999,999"))
+    match bogus.Open(TetherWords()) {
+        Ok(_): { panic("not reached") }
+        Err(e): { values.Assert(e.Message != "") }
+    }
+    bogus.Close()
+}
+
+fn tetherPresetImport() void {
+    discard platform.SetEnvironment("SINGULARITY_PHOTOS_PRESET_DIR", values.JoinPath([tetherTmpDir(), "presets"]), true)
+    const p = values.JoinPath([tetherTmpDir(), "cap.png"])
+    const done = values.WriteFile(p, model.EncodePng(rasters.NewFloatImageFilled(8, 8, 0.4000000059604645, 0.4000000059604645, 0.4000000059604645, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    const file = platform.FileForPath(p)
+    var chosen = model.NoDevelopPreset()
+    for preset in model.DevelopPresetsAll().Items() {
+        if !preset.Params().IsIdentity() {
+            chosen = preset.Clone()
+            break
+        }
+    }
+    values.Assert(!chosen.IsNull())
+    const done4 = TetherImportApplyPreset(file, "") else fault { panic(fault.Message) }
+    discard done4
+    values.Assert(!model.EditStoreHasEdits(file, ""))
+    const done2 = TetherImportApplyPreset(file, chosen.IdValue()) else fault { panic(fault.Message) }
+    discard done2
+    values.Assert(model.EditStoreHasEdits(file, ""))
+    const p2 = model.EditStoreLoad(file, "")
+    values.Assert(!p2.IsNull() && !p2.IsIdentity())
+    match TetherImportApplyPreset(file, "missing-preset") {
+        Ok(_): { panic("not reached") }
+        Err(e): { values.Assert(e.Matches("GLib.IOError.NOT_FOUND")) }
+    }
+}
+
+fn tetherDirectoryCamera() void {
+    const card = values.JoinPath([tetherTmpDir(), "card", "DCIM", "100TEST"])
+    discard values.MakeDirectories(card)
+    const done = values.WriteFile(values.JoinPath([strings.Copy(card), "IMG_0001.png"]), model.EncodePng(rasters.NewFloatImageFilled(8, 8, 0.30000001192092896, 0.30000001192092896, 0.30000001192092896, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    const done2 = values.WriteFile(values.JoinPath([strings.Copy(card), "IMG_0002.png"]), model.EncodePng(rasters.NewFloatImageFilled(8, 8, 0.6000000238418579, 0.30000001192092896, 0.30000001192092896, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done2
+    const done3 = values.WriteFile(values.JoinPath([strings.Copy(card), "notes.txt"]), values.OctetsOfText("x")) else fault { panic(fault.Message) }
+    discard done3
+    const session = model.NewTetherSession(model.NewTetherCamera("Directory Browse", "disk:" + values.JoinPath([tetherTmpDir(), "card"])))
+    const done4 = session.Open(TetherWords()) else fault { panic(fault.Message) }
+    discard done4
+    const got = session.CameraFiles(TetherWords()) else fault { panic(fault.Message) }
+    const files = got.Clone()
+    values.Print("# camera files: " + cells.Join(", ", files) + "\n")
+    values.Assert(files.Size() == 2)
+    const got2 = session.CanCapture(TetherWords()) else fault { panic(fault.Message) }
+    values.Assert(!got2)
+    match session.Preview(TetherWords()) {
+        Ok(_): { panic("the call should fail") }
+        Err(e): { values.Assert(e.Matches("GLib.IOError.NOT_SUPPORTED")) }
+    }
+    const dest = platform.FileForPath(values.JoinPath([tetherTmpDir(), "imported"]))
+    const got3 = ImportNew(session, dest, "") else fault { panic(fault.Message) }
+    const got4 = got3.Clone()
+    values.Assert(got4.Size() == 2)
+    values.Assert(values.FileExists(values.JoinPath([tetherTmpDir(), "imported", "IMG_0001.png"])))
+    const got5 = ImportNew(session, dest, "") else fault { panic(fault.Message) }
+    values.Assert(got5.Size() == 0)
+    session.Close()
+}
+
+test "/output/tether/detect" { tetherDetect() }
+
+test "/output/tether/preset" { tetherPresetImport() }
+
+test "/output/tether/directory-camera" { tetherDirectoryCamera() }

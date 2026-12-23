@@ -83,7 +83,7 @@ fn MotionPhotoVideo(photo platform.File) platform.File {
                 break
             }
             const pi = got2.Clone()
-            if ci.GetModificationDateTime().Compare(pi.GetModificationDateTime()) >= 0 return cached
+            if ci.GetModificationDateTime().Compare(pi.GetModificationDateTime()) >= 0 return cached.Clone()
         }
         var data = values.NoOctets()
         const got = values.ReadFile(cells.OrEmpty(photo.GetPath())) else fault {
@@ -99,7 +99,7 @@ fn MotionPhotoVideo(photo platform.File) platform.File {
             break
         }
         discard done
-        return cached
+        return cached.Clone()
     }
     match failure {
         Some(e): {

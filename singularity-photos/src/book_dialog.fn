@@ -11,7 +11,6 @@ import sinty.platform
 import sinty.printing
 import sinty.values
 import sit
-import std.bytes
 import std.format
 import std.text as strings
 
@@ -233,14 +232,13 @@ struct BookDialog implements cells.Handle<BookDialog> {
             const cr = surface.Canvas()
             cr.Scale(scale, scale)
             owner.Book().RenderPage(cr, page)
-            const px = unported("output_book_dialog:134", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface")
-            const bytes = px.Slice(0, unported("output_book_dialog:135", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface") * surface.Height())
-            const texture = sit.NewMemoryTexture(surface.Width(), surface.Height(), sit.MemoryFormat.B8G8R8X8, bytes.ToBytes(), values.UlongOfI32(unported("output_book_dialog:136", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface")))
-            if true {
-                if serial != owner.RenderSerial() return
-                owner.Spinner().SetSpinning(false)
-                owner.Preview().SetPaintable(texture)
+            const texture = sit.NewMemoryTexture(surface.Width(), surface.Height(), sit.MemoryFormat.B8G8R8X8, surface.Load().Octets().ToBytes(), values.UlongOfI32(surface.Width() * 4))
+            if serial != owner.RenderSerial() {
+                FreeTexture(.Some(texture))
+                return
             }
+            owner.Spinner().SetSpinning(false)
+            ShowTexture(owner.Preview(), .Some(texture))
             return
         })
     }
@@ -251,20 +249,7 @@ struct BookDialog implements cells.Handle<BookDialog> {
         chooser.SetInitialName((self.Book().Title() if self.Book().Title() != "" else i18n.TrIn("singularity-photos", "Photo Book")) + ".pdf")
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.Save(.Some(owner.Clone()), .None)
-            var f = platform.NoFile()
-            var failure Option<values.Fault> = .None
-            while true {
-                f = outcome
-                break
-            }
-            match failure {
-                Some(e): {
-                    return
-                }
-                None: {}
-            }
-            if f.IsNull() return
+            const f = appcore.ChooseSave(.Some(owner.base().Window), chooser) else { return }
             var failure2 Option<values.Fault> = .None
             while true {
                 const done = owner.Book().SavePdf(cells.OrEmpty(f.GetPath())) else fault {
@@ -290,20 +275,7 @@ struct BookDialog implements cells.Handle<BookDialog> {
         chooser.SetInitialName((self.Book().Title() if self.Book().Title() != "" else i18n.TrIn("singularity-photos", "Photo Book")) + ".sla")
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.Save(.Some(owner.Clone()), .None)
-            var f = platform.NoFile()
-            var failure Option<values.Fault> = .None
-            while true {
-                f = outcome
-                break
-            }
-            match failure {
-                Some(e): {
-                    return
-                }
-                None: {}
-            }
-            if f.IsNull() return
+            const f = appcore.ChooseSave(.Some(owner.base().Window), chooser) else { return }
             var failure2 Option<values.Fault> = .None
             while true {
                 var path = f.GetPath()
@@ -314,7 +286,7 @@ struct BookDialog implements cells.Handle<BookDialog> {
                     failure2 = .Some(fault)
                     break
                 }
-                const got = appcore.LaunchUri(unported("output_book_dialog:186", "function GLib.Filename.to_uri")) else fault {
+                const opened = appcore.LaunchUri(cells.OrEmpty(platform.UriOfPath(cells.OrEmpty(path)))) else fault {
                     failure2 = .Some(fault)
                     break
                 }

@@ -1,0 +1,104 @@
+package photos.model
+
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.values
+import std.text as strings
+
+fn samplesFolder() Option<String> { values.EnvironmentText("SINGULARITY_PHOTOS_RAW_SAMPLES") }
+
+fn samplesCheckImage(img rasters.FloatImage) void {
+    var sum = 0.0
+    const n = img.PixelCount()
+    var i u64 = 0
+    while i < n {
+        for c in range(0, 3, 1) {
+            const v = img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))
+            values.Assert(v == v && numeric.Abs(v) < 1.0000000150474662e+30)
+            sum += rasters.LinearToSrgb(numeric.Clamp(v, 0.0, 1.0))
+        }
+        i = values.AddU64(i, 1)
+    }
+    const mean = sum / values.RealOfU64(values.MulU64(n, 3))
+    if mean < 0.03 || mean > 0.97 {
+        panic("mean " + i18n.FormatFixed(mean, 6))
+    }
+}
+
+fn samplesDevelopOne(name String) void {
+    const folder = samplesFolder() else {
+        values.Print("# SINGULARITY_PHOTOS_RAW_SAMPLES is not set; run legacy/tests/fetch-raw-samples.sh DIR\n")
+        return
+    }
+    const file = platform.FileForPath(values.JoinPath([strings.Copy(folder), strings.Copy(name)]))
+    if !file.QueryExists() {
+        values.Print("# sample missing\n")
+        return
+    }
+    const photo = CodecsLoad(file, 1024) else fault {
+        if fault.Matches("GLib.IOError.NOT_SUPPORTED") {
+            values.Print("# LibRaw is not available: " + fault.Message + "\n")
+            return
+        }
+        panic(name + ": " + fault.Message)
+    }
+    values.Assert(photo.IsRaw())
+    values.Assert(photo.FullWidth() > 1000 && photo.FullHeight() > 600)
+    values.Assert(numeric.MaxInt(photo.Image().Width(), photo.Image().Height()) <= 1100)
+    values.Assert(photo.Meta().Make() != "")
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    WhiteBalanceMultipliers(photo, NewEditParams(), &r, &g, &b)
+    values.Assert(r > 0.2 && r < 5.0 && b > 0.2 && b < 5.0)
+    var t = 0.0
+    var ti = 0.0
+    TemperatureFor(photo.Raw(), r, g, b, &t, &ti)
+    values.Assert(t > 2000.0 && t < 15000.0)
+    const plain = DevelopPipelineRender(photo, NewEditParams(), NewRenderOptionsPreview(800), NoDevelopCache())
+    samplesCheckImage(plain)
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Exposure, 0.25)
+    p.SetValue(Adjustment.Highlights, -0.5)
+    p.SetValue(Adjustment.Shadows, 0.4)
+    p.SetValue(Adjustment.Clarity, 0.2)
+    p.SetValue(Adjustment.Sharpness, 0.3)
+    p.Develop().Set("detail.noise.amount", 0.3)
+    p.Develop().Set("detail.color.amount", 0.3)
+    p.Develop().SetString("wb.mode", .Some("custom"))
+    p.Develop().Set("wb.temperature", t * 0.7)
+    p.Develop().Set("wb.tint", ti)
+    const edited = DevelopPipelineRender(photo, p, NewRenderOptionsPreview(800), NoDevelopCache())
+    samplesCheckImage(edited)
+    var cool = 0.0
+    var warm = 0.0
+    var i u64 = 0
+    while i < plain.PixelCount() {
+        warm += values.Single(plain.Data().At(values.IntOfU64(values.MulU64(i, 4))) - plain.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))))
+        cool += values.Single(edited.Data().At(values.IntOfU64(values.MulU64(i, 4))) - edited.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))))
+        i = values.AddU64(i, 7)
+    }
+    values.Assert(cool < warm)
+    const outDir = cells.Or(values.EnvironmentText("SINGULARITY_PHOTOS_RAW_PREVIEWS"), values.TemporaryDirectory())
+    const done = SaveWorking(edited, platform.FileForPath(values.JoinPath([strings.Copy(outDir), name + ".png"]))) else fault { panic(fault.Message) }
+    discard done
+    const done2 = SaveWorking(plain, platform.FileForPath(values.JoinPath([strings.Copy(outDir), name + ".plain.png"]))) else fault { panic(fault.Message) }
+    discard done2
+}
+
+test "/raw-samples/cr2" { samplesDevelopOne("sample.cr2") }
+
+test "/raw-samples/cr3" { samplesDevelopOne("sample.cr3") }
+
+test "/raw-samples/nef" { samplesDevelopOne("sample.nef") }
+
+test "/raw-samples/arw" { samplesDevelopOne("sample.arw") }
+
+test "/raw-samples/raf" { samplesDevelopOne("sample.raf") }
+
+test "/raw-samples/orf" { samplesDevelopOne("sample.orf") }
+
+test "/raw-samples/rw2" { samplesDevelopOne("sample.rw2") }

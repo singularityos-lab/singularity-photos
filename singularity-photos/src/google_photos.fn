@@ -137,7 +137,8 @@ struct GooglePhotosSource implements cells.Handle<GooglePhotosSource> {
         const gen = jsondoc.NewGenerator()
         gen.SetPretty(true)
         gen.SetRoot(b.GetRoot())
-        const got = values.WriteFile(cells.OrEmpty(self.IndexFile().GetPath()), values.OctetsOfText(gen.ToData())) else fault { return .Err(fault) }
+        const target = cells.OrEmpty(self.IndexFile().GetPath())
+        if !sinty.WritePrivateFile(target, gen.ToData()) return .Err(values.NewFault("GLib.FileError.FAILED", "Cannot write " + target))
         .Ok(true)
     }
 

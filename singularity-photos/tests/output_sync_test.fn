@@ -1,0 +1,125 @@
+package photos
+
+import sinty.cells
+import sinty.fibers
+import photos.model
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.sqlite
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+fn syncTmpDir() String { scratchFolder("sync") }
+
+fn syncPng(path String, v f64) void {
+    discard values.MakeDirectories(values.DirectoryName(path))
+    const done = values.WriteFile(path, model.EncodePng(rasters.NewFloatImageFilled(8, 8, v, v, v, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+}
+
+fn syncRun(e SyncEngine) SyncReport {
+    const loop = fibers.NewMainLoop()
+    const report = values.NewVar<SyncReport>(NoSyncReport(), fn(value SyncReport) SyncReport { value.Clone() })
+    const e2 = e.Clone()
+    const report2 = report.Clone()
+    const loop2 = loop.Clone()
+    fibers.Start(fn() void capture($e2, $report2, $loop2) {
+        match e2.Sync(streams.NoCancellable()) {
+            Ok(got): { report2.Set(got.Clone()) }
+            Err(err): { values.PrintError(err.Message + "
+") }
+        }
+        loop2.Quit()
+    })
+    loop.Run()
+    values.Assert(!report.Get().IsNull())
+    for s in report.Get().Errors().Items() {
+        values.PrintError("sync error: " + s + "\n")
+    }
+    values.Assert(report.Get().Errors().Size() == 0)
+    return report.Get()
+}
+
+fn syncEdit(path String, exposure f64) void {
+    const found = model.EditStoreLoad(platform.FileForPath(path), "")
+    const p = found.Clone() if !found.IsNull() else model.NewEditParams()
+    p.SetValue(model.Adjustment.Exposure, exposure)
+    const got = model.EditStoreSave(platform.FileForPath(path), p, "") else fault { panic(fault.Message) }
+}
+
+fn syncExposure(path String) f64 {
+    const p = model.EditStoreLoad(platform.FileForPath(path), "")
+    return p.GetValue(model.Adjustment.Exposure) if !p.IsNull() else 0.0
+}
+
+fn syncSync() void {
+    discard platform.SetEnvironment("SINGULARITY_PHOTOS_SYNC_DIR", values.JoinPath([syncTmpDir(), "state"]), true)
+    const a = values.JoinPath([syncTmpDir(), "deviceA"])
+    const b = values.JoinPath([syncTmpDir(), "deviceB"])
+    const remoteDir = values.JoinPath([syncTmpDir(), "remote"])
+    for root in cells.TextsOf([strings.Copy(a), strings.Copy(b)]).Items() {
+        discard syncPng(values.JoinPath([strings.Copy(root), "2026", "one.png"]), 0.30000001192092896)
+        discard syncPng(values.JoinPath([strings.Copy(root), "2026", "two.png"]), 0.6000000238418579)
+    }
+    discard syncPng(values.JoinPath([strings.Copy(a), "only-a.png"]), 0.8999999761581421)
+    const ea = NewSyncEngine(a, NewFolderRemote(remoteDir).base)
+    const eb = NewSyncEngine(b, NewFolderRemote(remoteDir).base)
+    ea.SetCatalogSnapshot(false)
+    eb.SetCatalogSnapshot(false)
+    syncEdit(values.JoinPath([strings.Copy(a), "2026", "one.png"]), 0.5)
+    var r = syncRun(ea)
+    values.Assert(r.Pushed() == 1)
+    r = syncRun(eb)
+    values.Assert(r.Pulled() == 1)
+    values.Assert(numeric.Abs(syncExposure(values.JoinPath([strings.Copy(b), "2026", "one.png"])) - 0.5) < 1e-9)
+    r = syncRun(eb)
+    values.Assert(r.Pushed() == 0 && r.Pulled() == 0)
+    syncEdit(values.JoinPath([strings.Copy(b), "2026", "one.png"]), 1.25)
+    values.Assert(syncRun(eb).Pushed() == 1)
+    values.Assert(syncRun(ea).Pulled() == 1)
+    values.Assert(numeric.Abs(syncExposure(values.JoinPath([strings.Copy(a), "2026", "one.png"])) - 1.25) < 1e-9)
+    syncEdit(values.JoinPath([strings.Copy(a), "2026", "two.png"]), -0.5)
+    syncEdit(values.JoinPath([strings.Copy(b), "2026", "two.png"]), 0.75)
+    values.Assert(syncRun(ea).Pushed() == 1)
+    r = syncRun(eb)
+    values.Assert(r.Conflicts() == 1)
+    values.Assert(numeric.Abs(syncExposure(values.JoinPath([strings.Copy(b), "2026", "two.png"])) + 0.5) < 1e-9)
+    var kept = false
+    const got = values.OpenFolder(values.JoinPath([strings.Copy(b), "2026"])) else fault { panic(fault.Message) }
+    const d = got.Clone()
+    while true {
+        const n = d.ReadName() else { break }
+        if strings.StartsWith(n, ".two.png.conflict-") { kept = true }
+    }
+    values.Assert(kept)
+    ea.SetOriginals(true)
+    eb.SetOriginals(true)
+    discard syncRun(ea)
+    values.Assert(!values.FileExists(values.JoinPath([strings.Copy(b), "only-a.png"])))
+    discard syncRun(eb)
+    values.Assert(values.FileExists(values.JoinPath([strings.Copy(b), "only-a.png"])))
+    const catalog = values.JoinPath([syncTmpDir(), "catalog.db"])
+    var db = sqlite.NilDatabase()
+    var made = sqlite.NilDatabase()
+    const code = sqlite.Open(catalog, &made)
+    db = made.Clone()
+    discard db.Exec("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (42);")
+    ea.SetCatalogSnapshot(true)
+    ea.SetCatalogPath(strings.Copy(catalog))
+    ea.SetDeviceName("laptop")
+    discard syncRun(ea)
+    var snap = sqlite.NilDatabase()
+    var made2 = sqlite.NilDatabase()
+    const code2 = sqlite.OpenV2(values.JoinPath([strings.Copy(remoteDir), "catalog", "laptop.db"]), &made2, sqlite.OpenReadOnly(), "")
+    snap = made2.Clone()
+    values.Assert(code2 == sqlite.Ok())
+    var st = sqlite.NilStatement()
+    var made3 = sqlite.NilStatement()
+    const code3 = snap.PrepareV2("SELECT x FROM t", &made3)
+    st = made3.Clone()
+    values.Assert(st.Step() == sqlite.Row() && st.ColumnInt(0) == 42)
+}
+
+test "/output/sync/folder" { syncSync() }

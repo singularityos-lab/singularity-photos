@@ -4,7 +4,6 @@ import photos.model
 import sinty
 import sinty.appcore
 import sinty.cells
-import sinty.collections
 import sinty.collections as col
 import sinty.drawing
 import sinty.fibers
@@ -260,11 +259,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
 
     fn LabelFor(self, account sinty.Account, source PhotoSource) String {
         var same = 0
-        const found = self.Manager().GetAccountsFor(sinty.AccountsCapability.Photos)
-        const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() })
-        for at in range(0, found.Len(), 1) {
-            each.Add(col.At(found, at))
-        }
+        const each = photoAccounts(self.Manager())
         for other in each.Items() {
             const s = values.ValueOr<PhotoSource>(self.Sources().Get(other.Id()), NoPhotoSource())
             if !s.IsNull() && s.Title() == source.Title() {
@@ -283,7 +278,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         }
         self.Rows().Clear()
         self.Views().Clear()
-        const accounts = self.Manager().GetAccountsFor(sinty.AccountsCapability.Photos)
+        const accounts = photoAccounts(self.Manager())
         for account in accounts.Items() {
             if !self.Sources().Has(account.Id()) {
                 const s = PhotoSourceForAccount(account)
@@ -345,9 +340,9 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
             self.EmitViewRequested("library")
         } else {
             if self.ActiveView() != "" {
-                const row = self.Rows().At(self.ActiveView())
-                if !row.IsNull() {
-                    row.SetActive(true)
+                match self.Rows().Get(self.ActiveView()) {
+                    Some(row): { row.SetActive(true) }
+                    None: {}
                 }
                 self.UpdateBubbles()
             }
@@ -389,14 +384,14 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         const owner = self.Clone()
         const accountId2 = strings.Copy(accountId)
         fibers.Start(fn() void capture($source2, $owner, $accountId2) {
-            const outcome = source2.Albums(streams.NoCancellable())
-            discard owner.AlbumsLoading().Remove(accountId2)
             var failure Option<values.Fault> = .None
             while true {
-                const got = outcome else fault {
+                const got = source2.Albums(streams.NoCancellable()) else fault {
+                    discard owner.AlbumsLoading().Remove(accountId2)
                     failure = .Some(fault)
                     break
                 }
+                discard owner.AlbumsLoading().Remove(accountId2)
                 owner.Albums().Set(strings.Copy(accountId2), got.Clone())
                 break
             }
@@ -456,12 +451,13 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
     }
 
     fn Fill(self, store sit.ListStore, items cells.List<OnlinePhoto>, query String) void {
-        store.RemoveAll()
+        const shown = cells.Handles<PhotoItem>()
         const q = values.Down(query)
         for p in items.Items() {
             if q != "" && !strings.Contains(values.Down(p.base.Name()), q) continue
-            store.Append(p.Clone())
+            shown.Add(p.base.Clone())
         }
+        FillPhotoStore(store, shown)
     }
 
     fn Load(self, viewValue String, store sit.ListStore, query String) void {
@@ -480,7 +476,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         }
         self.SetGeneration(values.AddU32(self.Generation(), 1))
         const gen = self.Generation()
-        const cached = values.ValueOr<cells.List<OnlinePhoto>>(model.Cache().Get(viewValue), cells.NullList<OnlinePhoto>())
+        const cached = values.ValueOr<cells.List<OnlinePhoto>>(self.Cache().Get(viewValue), cells.NullList<OnlinePhoto>())
         if !cached.IsNull() {
             self.Fill(store, cached, query)
             self.SetState("")
@@ -504,11 +500,10 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         const viewValue2 = strings.Copy(viewValue)
         const query2 = strings.Copy(query)
         fibers.Start(fn() void capture($source2, $v2, $c2, gen, $owner, $viewValue2, store, $query2) {
-            const outcome = source2.List(v2.Album(), c2)
             var items = cells.NullList<OnlinePhoto>()
             var failure Option<values.Fault> = .None
             while true {
-                const got = outcome else fault {
+                const got = source2.List(v2.Album(), c2) else fault {
                     failure = .Some(fault)
                     break
                 }
@@ -528,7 +523,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
             }
             if gen != owner.Generation() return
             items.Sort(fn(value1 OnlinePhoto, value2 OnlinePhoto) i32 { OnlinePhotosNewestFirst(value1, value2) })
-            model.Cache().Set(strings.Copy(viewValue2), items.Clone())
+            owner.Cache().Set(strings.Copy(viewValue2), items.Clone())
             owner.Fill(store, items, query2)
             owner.SetState("")
             owner.ShowState()
@@ -548,10 +543,10 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
     fn Refresh(self) void {
         const source = self.SourceOf(self.ActiveView())
         if source.IsNull() return
-        for key in model.Cache().Keys().Copy().Items() {
+        for key in self.Cache().Keys().Copy().Items() {
             const v = values.ValueOr<ViewRef>(self.Views().Get(key), NoViewRef())
             if !v.IsNull() && v.AccountId() == source.Account().Id() {
-                discard model.Cache().Unset(key)
+                discard self.Cache().Unset(key)
             }
         }
         discard self.Albums().Unset(source.Account().Id())
@@ -560,10 +555,10 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
     }
 
     fn Invalidate(self, source PhotoSource) void {
-        for key in model.Cache().Keys().Copy().Items() {
+        for key in self.Cache().Keys().Copy().Items() {
             const v = values.ValueOr<ViewRef>(self.Views().Get(key), NoViewRef())
             if v.IsNull() || v.AccountId() == source.Account().Id() {
-                discard model.Cache().Unset(key)
+                discard self.Cache().Unset(key)
             }
         }
         if source.HasAlbums() {
@@ -598,7 +593,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         page.SetHexpand(true)
         page.SetVexpand(true)
         self.PageHolder().Append(page)
-        unported("online_online_photos:350", "function Singularity.Motion.cancel")
+        sinty.CancelMotion(sinty.WidgetProperties(self.PageHolder()), "opacity")
         self.PageHolder().SetOpacity(1.0)
         self.PageHolder().SetVisible(true)
     }
@@ -621,7 +616,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         if !child.IsNone() {
             page.SetChild(child)
         }
-        self.SetPage(page.AsWidget())
+        self.SetPage(page.Root.AsWidget())
     }
 
     fn ShowState(self) void {
@@ -629,8 +624,13 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         if self.State() == "" {
             const first = self.PageHolder().GetFirstChild()
             if self.PageHolder().GetVisible() && !first.IsNone() && values.Must(first).HasCssClass("photos-skeleton") {
-                const fade = sinty.Tween(self.PageHolder(), "opacity", 0.0, sinty.Duration.Medium, sinty.Curve.Exit)
-                unported("online_online_photos:379", "signal Singularity.Animation.Playable.done")
+                const fade = sinty.Tween(sinty.WidgetProperties(self.PageHolder()), "opacity", 0.0, sinty.DurationMs(.Medium), sinty.Curve.Exit)
+                const ownerFade = self.Clone()
+                fade.OnDone(fn() void capture($ownerFade) {
+                    if ownerFade.State() != "" return
+                    ownerFade.PageHolder().SetVisible(false)
+                    ownerFade.PageHolder().SetOpacity(1.0)
+                })
                 return
             }
             self.PageHolder().SetVisible(false)
@@ -643,7 +643,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         const account = source.Account()
         const subject = self.State()
         if subject == "loading" {
-            const grid = unported("online_online_photos:397", "function Singularity.Widgets.Skeleton.grid")
+            const grid = sinty.NewSkeletonGrid(12, 150, 150, false)
             grid.AddCssClass("photos-skeleton")
             grid.UpdateProperty(sit.AccessibleProperty.Label, sit.AccessibleString(i18n.Fill1(i18n.TrIn("singularity-photos", "Getting the photos of %s"), account.DisplayName())))
             self.SetPage(grid.AsWidget())
@@ -705,7 +705,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         if source.IsNull() || v.IsNull() return
         const page = sinty.NewWelcomePage("", "", "")
         page.SetSection(true)
-        page.SetAppIconName(source.Account().IconName())
+        page.SetIconName(source.Account().IconName())
         if v.Album() != "" {
             page.SetTitle(i18n.TrIn("singularity-photos", "This Album Is Empty"))
             page.SetSubtitle(i18n.Fill1(i18n.TrIn("singularity-photos", "%s is empty"), v.Title()))
@@ -727,21 +727,19 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         page.AddAction("image-x-generic", i18n.TrIn("singularity-photos", "Browse Library"), i18n.TrIn("singularity-photos", "See the photos on this computer"), fn() void capture($owner2) {
             owner2.EmitViewRequested("library")
         })
-        self.SetPage(page.AsWidget())
+        self.SetPage(page.Root.AsWidget())
     }
 
     fn OpenSettings(self) void {
-        var failure Option<values.Fault> = .None
-        while true {
-            const shell = unported("online_online_photos:478", "function GLib.Bus.get_proxy_sync")
-            unported("online_online_photos:480", "call Singularity.Shell.ShellService.open_settings on Singularity.Shell.ShellService?")
-            break
+        const link = appcore.SessionLink() else fault {
+            self.Toast(i18n.Fill1(i18n.TrIn("singularity-photos", "Settings are not available: %s"), fault.Message))
+            return
         }
-        match failure {
-            Some(e): {
-                self.Toast(i18n.Fill1(i18n.TrIn("singularity-photos", "Settings are not available: %s"), e.Message))
-            }
-            None: {}
+        const args = appcore.NewVariantBuilder("(s)")
+        args.AddValue(appcore.VariantString("accounts"))
+        match link.Call("dev.sinty.desktop", "/dev/sinty/Shell", "dev.sinty.Shell", "OpenSettings", args.End(), "", -1) {
+            Ok(answer): { discard answer }
+            Err(fault): self.Toast(i18n.Fill1(i18n.TrIn("singularity-photos", "Settings are not available: %s"), fault.Message))
         }
     }
 
@@ -762,10 +760,9 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         const owner = self.Clone()
         const previous2 = strings.Copy(previous)
         fibers.Start(fn() void capture($source2, $c2, $owner, $previous2) {
-            const outcome = source2.Pick(c2)
             var failure Option<values.Fault> = .None
             while true {
-                const got = outcome else fault {
+                const got = source2.Pick(c2) else fault {
                     failure = .Some(fault)
                     break
                 }
@@ -803,20 +800,15 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         filter.SetName(i18n.TrIn("singularity-photos", "Image Files"))
         filter.AddMimeType("image/*")
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        dialog.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(dialog)
         const owner2 = self.Clone()
         const source3 = source.Clone()
         fibers.Start(fn() void capture(dialog, $owner2, $source3) {
-            const outcome = dialog.OpenMultiple(.Some(owner2.Window()), .None)
-            var failure Option<values.Fault> = .None
             while true {
-                const modelValue Option<sit.ListModel> = .Some(outcome)
-                const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
-                var i u32 = 0
-                while i < values.Must(modelValue).GetNItems() {
-                    files.Add(unported("online_online_photos:537", "cast from #sit.ModelItem? to GLib.File"))
-                    i = values.AddU32(i, 1)
+                const files = appcore.ChooseSeveral(.Some(owner2.Window().Window), dialog) else fault {
+                    discard fault
+                    break
                 }
                 if files.Size() > 0 {
                     const owner = owner2.Clone()
@@ -871,11 +863,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
 
     fn AddUploadItems(self, menu sinty.ContextMenu, file platform.File) void {
         var first = true
-        const found = self.Manager().GetAccountsFor(sinty.AccountsCapability.Photos)
-        const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() })
-        for at in range(0, found.Len(), 1) {
-            each.Add(col.At(found, at))
-        }
+        const each = photoAccounts(self.Manager())
         for account in each.Items() {
             const source = values.ValueOr<PhotoSource>(self.Sources().Get(account.Id()), NoPhotoSource())
             if source.IsNull() continue
@@ -921,15 +909,15 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         const flight2 = cells.CopyOption(flight)
         const key3 = strings.Copy(key)
         fibers.Start(fn() void capture($photo2, $owner, $flight2, img, $key3, spinner, size) {
-            const outcome = photo2.Source().EnsureThumbnail(photo2, 256, streams.NoCancellable())
-            discard owner.InFlight().Remove(cells.OrEmpty(flight2))
             var thumb = platform.NoFile()
             var failure Option<values.Fault> = .None
             while true {
-                const got = outcome else fault {
+                const got = photo2.Source().EnsureThumbnail(photo2, 256, streams.NoCancellable()) else fault {
+                    discard owner.InFlight().Remove(cells.OrEmpty(flight2))
                     failure = .Some(fault)
                     break
                 }
+                discard owner.InFlight().Remove(cells.OrEmpty(flight2))
                 thumb = got.Clone()
                 break
             }
@@ -956,24 +944,22 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
                 var pb = drawing.NoPicture()
                 var failure2 Option<values.Fault> = .None
                 while true {
-                    const got = drawing.OpenPictureFitting(cells.OrEmpty(path2), px, px) else fault {
+                    const got = model.Scaled(cells.OrEmpty(path2), px, px) else fault {
                         failure2 = .Some(fault)
                         break
                     }
                     pb = got.Clone()
                     break
                 }
-                if true {
-                    if cells.IsText(sinty.WidgetData(img, "thumb-for-path"), key2) {
-                        if !pb.IsNull() {
-                            img.SetFromPaintable(rasters.TextureFromPixbuf(pb))
-                        } else {
-                            img.SetFromIconName("image-x-generic-symbolic")
-                        }
-                        if !spinner.IsNone() {
-                            values.Must(spinner).SetSpinning(false)
-                            values.Must(spinner).SetVisible(false)
-                        }
+                if cells.IsText(sinty.WidgetData(img, "thumb-for-path"), key2) {
+                    if !pb.IsNull() {
+                        ShowThumbnail(img, .Some(rasters.TextureFromPixbuf(pb)))
+                    } else {
+                        img.SetFromIconName("image-x-generic-symbolic")
+                    }
+                    if !spinner.IsNone() {
+                        values.Must(spinner).SetSpinning(false)
+                        values.Must(spinner).SetVisible(false)
                     }
                 }
                 return
@@ -986,10 +972,9 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
         const done2 = done.Clone()
         const owner = self.Clone()
         fibers.Start(fn() void capture($photo2, $done2, $owner) {
-            const outcome = photo2.Source().EnsureFull(photo2, streams.NoCancellable())
             var failure Option<values.Fault> = .None
             while true {
-                const got = outcome else fault {
+                const got = photo2.Source().EnsureFull(photo2, streams.NoCancellable()) else fault {
                     failure = .Some(fault)
                     break
                 }
@@ -1013,7 +998,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
 
     fn ShowContextMenu(self, parentWidget sit.WidgetRef, photo OnlinePhoto, x f64, y f64) void {
         const menu = sinty.NewContextMenu(parentWidget)
-        const r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
+        var r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
         r.X = values.IntOfF64(x)
         r.Y = values.IntOfF64(y)
         r.Width = 1
@@ -1222,8 +1207,7 @@ fn NewOnlinePhotos(window sinty.AppWindow, contentOverlay sit.Overlay) OnlinePho
         owner8.Rebuild()
     })
     const owner9 = made.Clone()
-    fibers.Start(fn() void capture($owner9) {
-        unported("online_online_photos:70", "Load wants done fn() void")
+    made.Manager().Load(fn() void capture($owner9) {
         owner9.Rebuild()
     })
     made
@@ -1238,4 +1222,14 @@ fn OnlinePhotosNewestFirst(a OnlinePhoto, b OnlinePhoto) i32 {
     if a.base.Modified().IsNull() return 1
     if b.base.Modified().IsNull() return -1
     return b.base.Modified().Compare(a.base.Modified())
+}
+
+/// The accounts that can hold photos.
+fn photoAccounts(manager sinty.AccountsManager) cells.List<sinty.Account> {
+    const found = manager.GetAccountsFor(sinty.AccountsCapability.Photos)
+    const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() }, fn(left sinty.Account, right sinty.Account) bool { left.Id() == right.Id() })
+    for at in range(0, found.Len(), 1) {
+        each.Add(col.At(found, at))
+    }
+    each
 }

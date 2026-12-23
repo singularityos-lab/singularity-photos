@@ -1,0 +1,63 @@
+package photos
+
+import sinty
+import sinty.cells
+import sit.gio
+
+/// The drawings of the symbolic icons that only Photos uses.
+fn photosIcon(name String) String {
+    if name == "singularity-photos-brush-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" d=\"M13.6 1.1a1.2 1.2 0 0 1 1.3 1.3c-.4 2.3-3.8 6.1-5.6 7.6l-1.9-1.9C9 6.3 11.3 1.5 13.6 1.1ZM6.6 9.2l1.8 1.8C8.3 13.2 6.5 15 3.9 15 2.6 15 1.5 14.6 1 14c1.4-.4 1.5-1.2 1.7-2.4.3-1.6 1.7-2.6 3.9-2.4Z\"/></svg>"
+    if name == "singularity-photos-heal-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" d=\"M10.6 1.3a2 2 0 0 1 2.8 0l1.3 1.3a2 2 0 0 1 0 2.8L5.4 14.7a2 2 0 0 1-2.8 0l-1.3-1.3a2 2 0 0 1 0-2.8Zm-2.1 4.2L5.5 8.5l2 2 3-3ZM6 9l1 1-1 1-1-1Zm1.5-1.5l1 1-1 1-1-1Z\"/></svg>"
+    if name == "singularity-photos-history-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" d=\"M8 1a7 7 0 1 1-6.7 9h1.6A5.5 5.5 0 1 0 3.3 5H5.5v1.5H1V2h1.5v1.8A7 7 0 0 1 8 1Zm-.75 3h1.5v3.7l2.5 1.5-.8 1.3-3.2-1.9Z\"/></svg>"
+    if name == "singularity-photos-invert-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" d=\"M2 2h12v12H2Zm1.5 1.5v9L12.5 3.5Z\"/></svg>"
+    if name == "singularity-photos-linear-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" d=\"M1 2h14v1.5H1Zm0 5.25h14v1.5H1Zm0 5.25h14V14H1Z\" opacity=\".35\"/><path fill=\"#2e3436\" d=\"M1 2h14v1.5H1Zm0 5.25h9v1.5H1Zm0 5.25h4V14H1Z\"/></svg>"
+    if name == "singularity-photos-mask-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" d=\"M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 1.5v11a5.5 5.5 0 0 1 0-11Z\"/></svg>"
+    if name == "singularity-photos-radial-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" d=\"M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2Zm0 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Z\"/><circle cx=\"8\" cy=\"8\" r=\"2\" fill=\"#2e3436\"/></svg>"
+    if name == "singularity-retouch-clone-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" fill-rule=\"nonzero\" d=\"M6 1H10V5H9V7H13.5V10.5H2.5V7H7V5H6ZM2 12H14V14H2Z\"/></svg>"
+    if name == "singularity-retouch-eraser-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" fill-rule=\"nonzero\" d=\"M9.5 2L14 6.5L8 12.5H14V14H4.5L2 11.5ZM6.5 5L4.2 7.3L7.7 10.8L10 8.5Z\"/></svg>"
+    if name == "singularity-retouch-heal-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><g transform=\"rotate(-45 8 8)\"><path fill=\"#2e3436\" fill-rule=\"evenodd\" d=\"M3.5 5H12.5A3 3 0 0 1 12.5 11H3.5A3 3 0 0 1 3.5 5ZM6.8 7.2H7.8V8.2H6.8ZM8.2 7.8H9.2V8.8H8.2Z\"/></g></svg>"
+    if name == "singularity-retouch-layer-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" fill-rule=\"nonzero\" d=\"M8 1L15 5L8 9L1 5ZM1 8L8 12L15 8V10L8 14L1 10Z\"/></svg>"
+    if name == "singularity-retouch-liquify-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" fill-rule=\"nonzero\" d=\"M8 2A6 6 0 1 1 2 8H4A4 4 0 1 0 8 4V6.5L4.5 3L8 -0.5Z\"/></svg>"
+    if name == "singularity-retouch-mask-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" fill-rule=\"evenodd\" d=\"M2 2H14V14H2ZM8 4.5A3.5 3.5 0 1 0 8 11.5A3.5 3.5 0 1 0 8 4.5Z\"/></svg>"
+    if name == "singularity-retouch-patch-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" fill-rule=\"nonzero\" d=\"M1 1H3.5V2.5H2.5V3.5H1ZM5 1H7.5V2.5H5ZM1 5H2.5V7.5H1ZM6 6H15V15H6ZM7.5 7.5V13.5H13.5V7.5Z\"/></svg>"
+    if name == "singularity-retouch-transform-symbolic" return "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path fill=\"#2e3436\" fill-rule=\"nonzero\" d=\"M3 3H13V13H3ZM4.5 4.5V11.5H11.5V4.5ZM1 1H4.5V4.5H1ZM11.5 1H15V4.5H11.5ZM1 11.5H4.5V15H1ZM11.5 11.5H15V15H11.5Z\"/></svg>"
+    ""
+}
+
+fn photosIconNames() cells.List<String> {
+    cells.TextsOf([
+        "singularity-photos-brush-symbolic",
+        "singularity-photos-heal-symbolic",
+        "singularity-photos-history-symbolic",
+        "singularity-photos-invert-symbolic",
+        "singularity-photos-linear-symbolic",
+        "singularity-photos-mask-symbolic",
+        "singularity-photos-radial-symbolic",
+        "singularity-retouch-clone-symbolic",
+        "singularity-retouch-eraser-symbolic",
+        "singularity-retouch-heal-symbolic",
+        "singularity-retouch-layer-symbolic",
+        "singularity-retouch-liquify-symbolic",
+        "singularity-retouch-mask-symbolic",
+        "singularity-retouch-patch-symbolic",
+        "singularity-retouch-transform-symbolic"
+    ])
+}
+
+/// Makes the icons of Photos known, from the installed data or from the program.
+fn InstallPhotosIcons() void {
+    const installed = sinty.FindData("singularity-photos/icons")
+    if installed != "" {
+        sinty.AddIconSearchPath(installed)
+        return
+    }
+    const root = gio.XdgUserRuntimeDir() + "/photos-icons"
+    const folder = root + "/hicolor/scalable/actions"
+    discard sinty.MakePrivateFolder(folder)
+    for name in photosIconNames().Items() {
+        const path = folder + "/" + name + ".svg"
+        const drawing = photosIcon(name)
+        if sinty.ReadTextFile(path) != drawing { discard sinty.WritePrivateFile(path, drawing) }
+    }
+    sinty.AddIconSearchPath(root)
+}

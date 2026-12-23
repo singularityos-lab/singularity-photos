@@ -302,7 +302,7 @@ fn decodeStandard(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
     const texture = sit.NewTextureFromFilename(path) else error {
         return .Err(.Failed(text.Copy(error.Message)))
     }
-    var encoded = imaging.FromTexture(texture, false)
+    var encoded = pixelsOf(texture, false)
     if !wideDepth && mayCarryOrientation(name) {
         const data = ReadHead(path, metadataHeadBytes())
         encoded = ApplyOrientation(encoded, exifOrientationOf(data))

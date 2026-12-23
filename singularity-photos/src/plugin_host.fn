@@ -73,7 +73,7 @@ struct PhotosPluginHost implements cells.Handle<PhotosPluginHost> {
         const names = cells.Texts()
         while true {
             const name = dir.ReadName() else { break }
-            names.Add(name)
+            names.Add(strings.Copy(name))
         }
         for name in names.Items() {
             if strings.EndsWith(name, ".plugin") { self.load(folder, name) }

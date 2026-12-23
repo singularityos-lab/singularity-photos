@@ -133,11 +133,9 @@ fn DisplayFile(original platform.File, variant String) platform.File {
 
 /// Loads the picture that shows a photo with its edits, upright.
 fn LoadDisplayTexture(original platform.File) Result<sit.Texture, values.Fault> {
-    const path = pathOf(DisplayFile(original, ""))
-    match engine.LoadDisplayTexture(path) {
-        Ok(texture): .Ok(texture)
-        Err(error): .Err(FaultOf(error))
-    }
+    const path = pathOf(original)
+    const made = heavy<Result<engine.EditImage, engine.PhotoError>>(fn() Result<engine.EditImage, engine.PhotoError> capture($path) { engine.LoadDisplayImage(path) }) else error { return .Err(FaultOf(error)) }
+    .Ok(sit.NewMemoryTexture(made.Width, made.Height, .R8G8B8A8, bytesOf(made.Data).ToBytes(), values.UlongOfI32(made.Width * 4)))
 }
 
 /// Returns a file to draw on: the photo, its edited picture or an upright copy.

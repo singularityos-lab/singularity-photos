@@ -2,6 +2,7 @@ package photos.engine
 
 import sinty.collections as col
 import sinty.numeric as num
+import std.concurrent
 import texts
 
 extern c fn nativeCameraList() u64 as photos_camera_list

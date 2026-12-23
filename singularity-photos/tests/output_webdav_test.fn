@@ -1,0 +1,572 @@
+package photos
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import photos.model
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.sqlite
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct asyncStepData {
+    run fn(fibers.MainLoop) void
+}
+
+struct AsyncStep implements cells.Handle<AsyncStep> {
+    cell cells.Cell<asyncStepData>
+
+    fn Clone(self) AsyncStep { AsyncStep { cell = self.cell.Clone() } }
+
+    fn Same(self, other AsyncStep) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, loop fibers.MainLoop) void { self.cell.With(fn(data asyncStepData) void capture(loop) { webdavRunAsyncStep(data.run, loop) }) }
+}
+
+fn webdavNoAsyncStep() AsyncStep { AsyncStep { cell = cells.NullCell<asyncStepData>() } }
+
+fn webdavNewAsyncStep($run fn(fibers.MainLoop) void) AsyncStep { AsyncStep { cell = cells.NewCell<asyncStepData>(asyncStepData { run = run }) } }
+
+fn webdavRunAsyncStep(call fn(fibers.MainLoop) void, loop fibers.MainLoop) void { call(loop) }
+
+struct mockDavData {
+    server Option<appcore.HttpServer>
+    files cells.Map<String, values.Octets>
+    etags cells.Map<String, String>
+    collections cells.Set<String>
+    puts i32
+    deletes i32
+    url String
+    counter i32
+}
+
+struct MockDav implements cells.Handle<MockDav> {
+    cell cells.Cell<mockDavData>
+
+    fn Clone(self) MockDav { MockDav { cell = self.cell.Clone() } }
+
+    fn Same(self, other MockDav) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Server(self) appcore.HttpServer { cells.Read(self.cell, fn(data mockDavData) appcore.HttpServer { values.Must(cells.Kept(data.server)) }) }
+
+    fn SetServer(self, value appcore.HttpServer) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.server = .Some(value.Clone()) }) }
+
+    fn Files(self) cells.Map<String, values.Octets> { cells.Read(self.cell, fn(data mockDavData) cells.Map<String, values.Octets> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.Map<String, values.Octets>) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.files = value.Clone() }) }
+
+    fn Etags(self) cells.Map<String, String> { cells.Read(self.cell, fn(data mockDavData) cells.Map<String, String> { data.etags.Clone() }) }
+
+    fn SetEtags(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.etags = value.Clone() }) }
+
+    fn Collections(self) cells.Set<String> { cells.Read(self.cell, fn(data mockDavData) cells.Set<String> { data.collections.Clone() }) }
+
+    fn SetCollections(self, value cells.Set<String>) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.collections = value.Clone() }) }
+
+    fn Puts(self) i32 { cells.Read(self.cell, fn(data mockDavData) i32 { data.puts }) }
+
+    fn SetPuts(self, value i32) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.puts = value }) }
+
+    fn Deletes(self) i32 { cells.Read(self.cell, fn(data mockDavData) i32 { data.deletes }) }
+
+    fn SetDeletes(self, value i32) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.deletes = value }) }
+
+    fn Url(self) String { cells.Read(self.cell, fn(data mockDavData) String { strings.Copy(data.url) }) }
+
+    fn SetUrl(self, value String) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.url = strings.Copy(value) }) }
+
+    fn Counter(self) i32 { cells.Read(self.cell, fn(data mockDavData) i32 { data.counter }) }
+
+    fn SetCounter(self, value i32) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.counter = value }) }
+
+    fn Handle(self, msg appcore.ServerMessage, rawPath String) void {
+        const auth = msg.GetRequestHeaders().GetOne("Authorization")
+        if !cells.IsText(auth, "Basic " + values.EncodeBase64(values.OctetsOfText("ada:secret"))) {
+            msg.SetStatus(401)
+            return
+        }
+        const path = cells.Or(platform.UriUnescape(rawPath, ""), rawPath)
+        const dir = strings.Copy(path) if strings.EndsWith(path, "/") else path + "/"
+        const subject = msg.GetMethod()
+        if subject == "MKCOL" {
+            if self.Collections().Has(dir) || self.Files().Has(path) {
+                msg.SetStatus(405)
+                return
+            }
+            if !self.Collections().Has(webdavMockDavParentOf(dir)) {
+                msg.SetStatus(409)
+                return
+            }
+            discard self.Collections().Add(strings.Copy(dir))
+            msg.SetStatus(201)
+            return
+        }
+        if subject == "PUT" {
+            if !self.Collections().Has(webdavMockDavParentOf(path)) {
+                msg.SetStatus(409)
+                return
+            }
+            if cells.IsText(msg.GetRequestHeaders().GetOne("If-None-Match"), "*") && self.Files().Has(path) {
+                msg.SetStatus(412)
+                return
+            }
+            const existed = self.Files().Has(path)
+            self.Files().Set(strings.Copy(path), msg.GetRequestBody())
+            self.SetCounter(self.Counter() + 1)
+            self.Etags().Set(strings.Copy(path), "\"e" + format.I32(self.Counter()) + "\"")
+            self.SetPuts(self.Puts() + 1)
+            msg.GetResponseHeaders().Replace("ETag", cells.OrEmpty(self.Etags().Get(path)))
+            msg.SetStatus(if existed { 204 } else { 201 })
+            return
+        }
+        if subject == "GET" {
+            if !self.Files().Has(path) {
+                msg.SetStatus(404)
+                return
+            }
+            msg.SetResponse("application/octet-stream", self.Files().At(path))
+            msg.SetStatus(200)
+            return
+        }
+        if subject == "DELETE" {
+            if !self.Files().Has(path) {
+                msg.SetStatus(404)
+                return
+            }
+            discard self.Files().Unset(path)
+            self.SetDeletes(self.Deletes() + 1)
+            msg.SetStatus(204)
+            return
+        }
+        if subject == "PROPFIND" {
+            if !self.Collections().Has(dir) {
+                msg.SetStatus(404)
+                return
+            }
+            const b = cells.NewWriterWith("<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">")
+            for c in self.Collections().Keys().Items() {
+                if !strings.StartsWith(c, dir) continue
+                b.Append("<d:response><d:href>" + webdavMockDavEscape(c) + "</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
+            }
+            const table = self.Files()
+            for key in table.Keys().Items() {
+                const entry = table.At(key)
+                if !strings.StartsWith(key, dir) continue
+                b.Append("<d:response><d:href>" + webdavMockDavEscape(key) + "</d:href><d:propstat><d:prop><d:resourcetype/><d:getetag>" + cells.EscapeMarkup(cells.OrEmpty(self.Etags().Get(key))) + "</d:getetag><d:getcontentlength>" + format.I32(entry.Size()) + "</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
+            }
+            b.Append("</d:multistatus>")
+            msg.SetResponse("application/xml", values.OctetsOfText(b.Text()))
+            msg.SetStatus(207)
+            return
+        }
+        msg.SetStatus(405)
+    }
+
+    fn CountUnder(self, prefix String) i32 {
+        var n = 0
+        for k in self.Files().Keys().Items() {
+            if strings.StartsWith(k, prefix) {
+                n += 1
+            }
+        }
+        return n
+    }
+}
+
+fn webdavNoMockDav() MockDav { MockDav { cell = cells.NullCell<mockDavData>() } }
+
+fn webdavMockDavFields() mockDavData {
+
+    mockDavData {
+        server = .None
+        files = cells.TextMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
+        etags = cells.TextTable()
+        collections = cells.TextSet()
+        puts = 0
+        deletes = 0
+        url = ""
+        counter = 0
+    }
+}
+
+fn webdavFreshMockDav() MockDav {
+
+    MockDav { cell = cells.NewCell(webdavMockDavFields()) }
+}
+
+fn webdavNewMockDav() Result<MockDav, values.Fault> {
+    const made = webdavFreshMockDav()
+    made.SetServer(appcore.NewHttpServer("mock-dav"))
+    discard made.Collections().Add("/")
+    const answering = made.Clone()
+    made.Server().AddHandler("", fn(msg appcore.ServerMessage, rawPath String, _query cells.Map<String, String>) void capture($answering) { answering.Handle(msg, rawPath) })
+    const listening = made.Server().ListenLocal(0, false) else fault { return .Err(fault) }
+    discard listening
+    for u in made.Server().GetUris().Items() {
+        made.SetUrl("http://127.0.0.1:" + format.I32(u.GetPort()) + "/")
+    }
+    .Ok(made)
+}
+
+fn webdavMockDavParentOf(path String) String {
+    const p = cells.Substring(path, 0, cells.Length(path) - 1) if strings.EndsWith(path, "/") else strings.Copy(path)
+    const i = values.LastIndexOfChar(p, 47, 0)
+    return "/" if i <= 0 else cells.Substring(p, 0, i + 1)
+}
+
+fn webdavMockDavEscape(path String) String {
+    var parts = cells.Texts()
+    for s in cells.Split(path, "/", 0).Items() {
+        parts.Add(platform.UriEscape(s, "", false))
+    }
+    return cells.Join("/", parts)
+}
+
+fn webdavTmpDir() String { scratchFolder("webdav") }
+
+fn webdavWait(step AsyncStep) void {
+    const loop = fibers.NewMainLoop()
+    step.Call(loop)
+    loop.Run()
+}
+
+fn webdavPng(path String, v f64) String {
+    discard values.MakeDirectories(values.DirectoryName(path))
+    const done = values.WriteFile(path, model.EncodePng(rasters.NewFloatImageFilled(24, 16, v, 0.4000000059604645, 0.20000000298023224, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    return strings.Copy(path)
+}
+
+fn webdavClient() void {
+    var mock = webdavNoMockDav()
+    const got = webdavNewMockDav() else fault { panic(fault.Message) }
+    mock = got.Clone()
+    const dav = NewWebDav(mock.Url() + "Photos Root/sub", NewBasicDavTransport("ada", "secret").base)
+    const dav3 = dav.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($dav3) {
+        const dav2 = dav3.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($dav2, $loop2) {
+            const outcome = dav2.Put("a/b.txt", values.OctetsOfText("hello"), false, streams.NoCancellable())
+            const got3 = outcome else fault { panic(fault.Message) }
+            const tag = strings.Copy(got3)
+            values.Assert(tag != "")
+            loop2.Quit()
+        })
+    }))
+    values.Assert(mock.Files().Has("/Photos Root/sub/a/b.txt"))
+    const dav5 = dav.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($dav5) {
+        const dav4 = dav5.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($dav4, $loop2) {
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const outcome = dav4.Put("a/b.txt", values.OctetsOfText("again"), false, streams.NoCancellable())
+                const got4 = outcome else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                discard got4
+                panic("not reached")
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    values.Assert(e.Matches("GLib.IOError.EXISTS"))
+                }
+                None: {}
+            }
+            loop2.Quit()
+        })
+    }))
+    const dav7 = dav.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($dav7) {
+        const dav6 = dav7.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($dav6, $loop2) {
+            const outcome = dav6.List(streams.NoCancellable())
+            const got5 = outcome else fault { panic(fault.Message) }
+            const map = got5.Clone()
+            values.Assert(map.Size() == 1 && map.Has("a/b.txt") && !cells.IsText(map.Get("a/b.txt"), ""))
+            loop2.Quit()
+        })
+    }))
+    const dav9 = dav.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($dav9) {
+        const dav8 = dav9.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($dav8, $loop2) {
+            const outcome = dav8.Get("a/b.txt", streams.NoCancellable())
+            const got6 = outcome else fault { panic(fault.Message) }
+            const got2 = got6.Clone()
+            values.Assert(got2.Size() == 5 && values.CompareBytes(got2, 0, values.OctetsOfText("hello"), 0, 5) == 0)
+            loop2.Quit()
+        })
+    }))
+    const dav11 = dav.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($dav11) {
+        const dav10 = dav11.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($dav10, $loop2) {
+            const outcome = dav10.Delete("a/b.txt", streams.NoCancellable())
+            const done = outcome else fault { panic(fault.Message) }
+            discard done
+            loop2.Quit()
+        })
+    }))
+    values.Assert(mock.Files().Size() == 0)
+    const bad = NewWebDav(mock.Url() + "x", NewBasicDavTransport("ada", "wrong").base)
+    const bad3 = bad.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($bad3) {
+        const bad2 = bad3.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($bad2, $loop2) {
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const outcome = bad2.List(streams.NoCancellable())
+                const got7 = outcome else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                discard got7
+                panic("not reached")
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    values.Assert(e.Matches("GLib.IOError.PERMISSION_DENIED"))
+                }
+                None: {}
+            }
+            loop2.Quit()
+        })
+    }))
+}
+
+fn webdavPublishAll(session PublishSession, files cells.List<platform.File>) PublishReport {
+    const report = values.NewVar<PublishReport>(NoPublishReport(), fn(value PublishReport) PublishReport { value.Clone() })
+    const session3 = session.Clone()
+    const files3 = files.Clone()
+    const report3 = report.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($session3, $files3, $report3) {
+        const session2 = session3.Clone()
+        const files2 = files3.Clone()
+        const report2 = report3.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($session2, $files2, $report2, $loop2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const outcome = session2.Run(files2, streams.NoCancellable(), NoPublishProgress())
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                report2.Set(got.Clone())
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.PrintError(e.Message + "\n")
+                }
+                None: {}
+            }
+            loop2.Quit()
+        })
+    }))
+    values.Assert(!report.Get().IsNull())
+    for e in report.Get().Errors().Items() {
+        values.PrintError("publish: " + e + "\n")
+    }
+    values.Assert(report.Get().Errors().Size() == 0)
+    return report.Get()
+}
+
+fn webdavPublish() void {
+    discard platform.SetEnvironment("SINGULARITY_PHOTOS_PUBLISH_DIR", values.JoinPath([webdavTmpDir(), "ledger"]), true)
+    var mock = webdavNoMockDav()
+    const got = webdavNewMockDav() else fault { panic(fault.Message) }
+    mock = got.Clone()
+    var files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    for i in range(0, 3, 1) {
+        files.Add(platform.FileForPath(webdavPng(values.JoinPath([webdavTmpDir(), "pub", "p" + format.I32(i) + ".png"]), values.Single(0.20000000298023224 + values.Single(f64.From(i) * 0.20000000298023224)))))
+    }
+    files.Add(platform.FileForPath(webdavPng(values.JoinPath([webdavTmpDir(), "pub", "other", "p0.png"]), 0.8999999761581421)))
+    const dav = NewWebDav(mock.Url() + "Singularity Photos/Published/Holiday", NewBasicDavTransport("ada", "secret").base)
+    const target = NewDavPublishTarget(dav, "mock:Holiday", "Mock")
+    const settings = NewExportSettings()
+    settings.SetFormat("jpeg")
+    const session = NewPublishSession(target.base, settings)
+    var r = webdavPublishAll(session, files)
+    values.Assert(r.Published() == 4 && r.Replaced() == 0)
+    values.Assert(mock.CountUnder("/Singularity Photos/Published/Holiday/") == 4)
+    values.Assert(mock.Files().Has("/Singularity Photos/Published/Holiday/p0.jpg"))
+    values.Assert(mock.Files().Has("/Singularity Photos/Published/Holiday/p0-2.jpg"))
+    r = webdavPublishAll(NewPublishSession(target.base, settings), files)
+    values.Assert(r.Unchanged() == 4 && r.Published() == 0)
+    const before = values.ValueOr<values.Octets>(mock.Files().Get("/Singularity Photos/Published/Holiday/p1.jpg"), values.NoOctets())
+    const p = model.NewEditParams()
+    p.SetValue(model.Adjustment.Exposure, 1.0)
+    const got2 = model.EditStoreSave(files.At(1), p, "") else fault { panic(fault.Message) }
+    const puts = mock.Puts()
+    r = webdavPublishAll(NewPublishSession(target.base, settings), files)
+    values.Assert(r.Replaced() == 1 && r.Published() == 0 && r.Unchanged() == 3)
+    values.Assert(mock.Puts() == puts + 1)
+    values.Assert(mock.CountUnder("/Singularity Photos/Published/Holiday/") == 4)
+    values.Assert(values.ValueOr<values.Octets>(mock.Files().Get("/Singularity Photos/Published/Holiday/p1.jpg"), values.NoOctets()).Compare(before) != 0)
+    const shrink = NewPublishSession(target.base, settings)
+    shrink.SetRemoveMissing(true)
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(files.At(0))
+    items.Add(files.At(1))
+    r = webdavPublishAll(shrink, items)
+    values.Assert(r.Removed() == 2 && r.Unchanged() == 2)
+    values.Assert(mock.Deletes() == 2)
+    values.Assert(mock.CountUnder("/Singularity Photos/Published/Holiday/") == 2)
+}
+
+fn webdavSyncOnce(e SyncEngine) SyncReport {
+    const report = values.NewVar<SyncReport>(NoSyncReport(), fn(value SyncReport) SyncReport { value.Clone() })
+    const e3 = e.Clone()
+    const report3 = report.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($e3, $report3) {
+        const e2 = e3.Clone()
+        const report2 = report3.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($e2, $report2, $loop2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const outcome = e2.Sync(streams.NoCancellable())
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                report2.Set(got.Clone())
+                break
+            }
+            match failure {
+                Some(err): {
+                    values.PrintError(err.Message + "\n")
+                }
+                None: {}
+            }
+            loop2.Quit()
+        })
+    }))
+    values.Assert(!report.Get().IsNull())
+    for s in report.Get().Errors().Items() {
+        values.PrintError("sync: " + s + "\n")
+    }
+    values.Assert(report.Get().Errors().Size() == 0)
+    return report.Get()
+}
+
+fn webdavSync() void {
+    discard platform.SetEnvironment("SINGULARITY_PHOTOS_SYNC_DIR", values.JoinPath([webdavTmpDir(), "syncstate"]), true)
+    var mock = webdavNoMockDav()
+    const got = webdavNewMockDav() else fault { panic(fault.Message) }
+    mock = got.Clone()
+    const a = values.JoinPath([webdavTmpDir(), "devA"])
+    const b = values.JoinPath([webdavTmpDir(), "devB"])
+    for root in cells.TextsOf([strings.Copy(a), strings.Copy(b)]).Items() {
+        discard webdavPng(values.JoinPath([strings.Copy(root), "trip", "x.png"]), 0.5)
+    }
+    const ra = NewDavRemote(NewWebDav(mock.Url() + "Singularity Photos/Sync", NewBasicDavTransport("ada", "secret").base), "mock-sync")
+    const rb = NewDavRemote(NewWebDav(mock.Url() + "Singularity Photos/Sync", NewBasicDavTransport("ada", "secret").base), "mock-sync")
+    const ea = NewSyncEngine(a, ra.base)
+    const eb = NewSyncEngine(b, rb.base)
+    const catalog = values.JoinPath([webdavTmpDir(), "cat.db"])
+    var db = sqlite.NilDatabase()
+    var made = sqlite.NilDatabase()
+    const code = sqlite.Open(catalog, &made)
+    db = made.Clone()
+    discard db.Exec("CREATE TABLE photos (rating INTEGER); INSERT INTO photos VALUES (5);")
+    ea.SetCatalogPath(strings.Copy(catalog))
+    ea.SetDeviceName("studio")
+    eb.SetCatalogSnapshot(false)
+    const photoA = platform.FileForPath(values.JoinPath([strings.Copy(a), "trip", "x.png"]))
+    const p = model.NewEditParams()
+    p.SetValue(model.Adjustment.Contrast, 0.3)
+    const xmp = model.NewXmpPacket()
+    xmp.ApplySimple(model.XmpPacketNsXmp(), "xmp", "Rating", "4")
+    const got3 = model.EditStoreSave(photoA, p, "") else fault { panic(fault.Message) }
+    const got2 = model.XmpSidecarSave(photoA, xmp, true) else fault { panic(fault.Message) }
+    var r = webdavSyncOnce(ea)
+    values.Assert(r.Pushed() >= 2)
+    values.Assert(mock.Files().Has("/Singularity Photos/Sync/catalog/studio.db"))
+    r = webdavSyncOnce(eb)
+    values.Assert(r.Pulled() >= 2)
+    const photoB = platform.FileForPath(values.JoinPath([strings.Copy(b), "trip", "x.png"]))
+    const pb = model.EditStoreLoad(photoB, "")
+    values.Assert(!pb.IsNull() && numeric.Abs(pb.GetValue(model.Adjustment.Contrast) - 0.3) < 1e-9)
+    values.Assert(cells.IsText(model.XmpSidecarLoad(photoB).GetSimple(model.XmpPacketNsXmp(), "Rating"), "4"))
+    r = webdavSyncOnce(eb)
+    values.Assert(r.Pushed() == 0 && r.Pulled() == 0 && r.Conflicts() == 0)
+    const pa2 = model.EditStoreLoad(photoA, "")
+    pa2.SetValue(model.Adjustment.Contrast, -0.2)
+    const pb2 = model.EditStoreLoad(photoB, "")
+    pb2.SetValue(model.Adjustment.Contrast, 0.8)
+    const got4 = model.EditStoreSave(photoA, pa2, "") else fault { panic(fault.Message) }
+    const got5 = model.EditStoreSave(photoB, pb2, "") else fault { panic(fault.Message) }
+    values.Assert(webdavSyncOnce(ea).Pushed() >= 1)
+    r = webdavSyncOnce(eb)
+    values.Assert(r.Conflicts() == 1)
+    values.Assert(numeric.Abs(model.EditStoreLoad(photoB, "").GetValue(model.Adjustment.Contrast) + 0.2) < 1e-9)
+    const devices = values.NewVar<cells.List<String>>(cells.NullList<String>(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
+    const eb3 = eb.Clone()
+    const devices3 = devices.Clone()
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($eb3, $devices3) {
+        const eb2 = eb3.Clone()
+        const devices2 = devices3.Clone()
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($eb2, $devices2, $loop2) {
+            const outcome = eb2.CatalogBackups(streams.NoCancellable())
+            const got6 = outcome else fault { panic(fault.Message) }
+            devices2.Set(got6.Clone())
+            loop2.Quit()
+        })
+    }))
+    values.Assert(devices.Get().Size() == 1 && devices.Get().At(0) == "studio")
+    const restored = values.JoinPath([webdavTmpDir(), "restored", "catalog.db"])
+    const eb5 = eb.Clone()
+    const restored3 = strings.Copy(restored)
+    webdavWait(webdavNewAsyncStep(fn(loop fibers.MainLoop) void capture($eb5, $restored3) {
+        const eb4 = eb5.Clone()
+        const restored2 = strings.Copy(restored3)
+        const loop2 = loop.Clone()
+        fibers.Start(fn() void capture($eb4, $restored2, $loop2) {
+            const outcome = eb4.RestoreCatalog("studio", restored2, streams.NoCancellable())
+            const done = outcome else fault { panic(fault.Message) }
+            discard done
+            loop2.Quit()
+        })
+    }))
+    var back = sqlite.NilDatabase()
+    var made2 = sqlite.NilDatabase()
+    const code2 = sqlite.OpenV2(restored, &made2, sqlite.OpenReadOnly(), "")
+    back = made2.Clone()
+    values.Assert(code2 == sqlite.Ok())
+    var st = sqlite.NilStatement()
+    var made3 = sqlite.NilStatement()
+    const code3 = back.PrepareV2("SELECT rating FROM photos", &made3)
+    st = made3.Clone()
+    values.Assert(st.Step() == sqlite.Row() && st.ColumnInt(0) == 5)
+}
+
+test "/output/webdav/client" { webdavClient() }
+
+test "/output/webdav/publish" { webdavPublish() }
+
+test "/output/webdav/sync" { webdavSync() }

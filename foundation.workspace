@@ -2,3 +2,6 @@ format foundation.workspace/v1
 member engine engine library
 member model model library
 member singularity-photos singularity-photos
+member photoswidget widget library
+member singularity.plugin.photos_wallpapers wallpapers library
+member photossampletools sampletools library

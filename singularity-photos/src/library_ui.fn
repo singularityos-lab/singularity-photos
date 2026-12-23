@@ -400,8 +400,9 @@ fn Confirm(parent sit.Window, title String, message String, actionLabel String, 
 }
 
 fn StringDropdown(labels cells.List<String>, selected i32) sinty.ChoiceButton {
-    const modelValue = sit.NewStringList(values.PlainTexts(labels))
-    const dd = sinty.NewChoiceButton(sinty.ListModelOf(modelValue))
+    const modelValue = sit.NewStringList([])
+    for label in labels.Items() { modelValue.Append(label) }
+    const dd = sinty.NewChoiceButton(.Some(modelValue.AsListModel()))
     dd.SetSelected(values.UintOfI32(numeric.ClampInt(selected, 0, numeric.MaxInt(0, labels.Size() - 1))))
     dd.Button.SetValign(sit.Align.Center)
     return dd

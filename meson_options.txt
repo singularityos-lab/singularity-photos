@@ -1,2 +1,12 @@
 option('iride', type: 'feature', value: 'disabled',
   description: 'Compile the Iride icon next to its SVG')
+option('foundation_binary', type: 'string', value: '',
+  description: 'Install this Foundation build of Photos')
+option('foundation_widget', type: 'string', value: '',
+  description: 'Install this Foundation build of the overview widget')
+option('foundation_wallpapers', type: 'string', value: '',
+  description: 'Install this Foundation build of the wallpaper plugin')
+option('foundation_sample_tools', type: 'string', value: '',
+  description: 'Install this Foundation build of the sample tools plugin')
+option('legacy_vala', type: 'boolean', value: false,
+  description: 'Build the legacy Vala implementation for comparison')

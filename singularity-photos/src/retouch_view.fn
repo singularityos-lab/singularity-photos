@@ -215,6 +215,8 @@ struct RetouchView implements cells.Handle<RetouchView> {
 
     fn SetPalette(self, value sinty.ToolPalette) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.palette = .Some(value) }) }
 
+    fn HasPanel(self) bool { cells.Read(self.cell, fn(data retouchViewData) bool { data.panel.IsSome() }) }
+
     fn Panel(self) sinty.InspectorPanel { cells.Read(self.cell, fn(data retouchViewData) sinty.InspectorPanel { values.Must(data.panel) }) }
 
     fn SetPanel(self, value sinty.InspectorPanel) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.panel = .Some(value) }) }
@@ -254,6 +256,8 @@ struct RetouchView implements cells.Handle<RetouchView> {
     fn ContentGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.contentGroup) }) }
 
     fn SetContentGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.contentGroup = .Some(value) }) }
+
+    fn HasToolGroup(self) bool { cells.Read(self.cell, fn(data retouchViewData) bool { data.toolGroup.IsSome() }) }
 
     fn ToolGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.toolGroup) }) }
 
@@ -385,17 +389,23 @@ struct RetouchView implements cells.Handle<RetouchView> {
     }
 
     fn WindowAction(self, win sit.ApplicationWindow, name String, typeValue String, func WindowActionFunc) void {
-        const act = sit.NewSimpleAction(name, .Some(typeValue))
+        const act = sit.NewSimpleAction(name, .Some(strings.Copy(typeValue)))
         const func2 = func.Clone()
         const chosen = fn(p appcore.Variant) void capture($func2) {
             func2.Call(p)
         }
-        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
+        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantSeen(value)) })
         win.AddAction(act)
     }
 
+    fn hostWindow(self) Option<sit.ApplicationWindow> {
+        const root = self.base().GetRoot() else { return .None }
+        const window = root.AsWindow() else { return .None }
+        window.AsApplicationWindow()
+    }
+
     fn InstallWindowActions(self) void {
-        const win = unported("retouch_retouch_view:184", "cast from Sit.Root? to Sit.ApplicationWindow?")
+        const win = self.hostWindow()
         if win.IsNone() return
         if self.WindowKeys().IsNone() {
             self.SetWindowKeys(.Some(sit.NewEventControllerKey()))
@@ -481,7 +491,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
     }
 
     fn RemoveWindowActions(self) void {
-        const win = unported("retouch_retouch_view:221", "cast from Sit.Root? to Sit.ApplicationWindow?")
+        const win = self.hostWindow()
         if win.IsNone() return
         if !self.WindowKeys().IsNone() {
             values.Must(win).AsWidget().RemoveController(values.Must(self.WindowKeys()))
@@ -519,7 +529,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
         discard b.OnToggled(fn() void capture(b, $owner, $id2) {
             if b.GetActive() && !owner.Syncing() {
                 owner.SelectTool(id2)
-                if !owner.Panel().IsNull() {
+                if owner.HasPanel() {
                     owner.Panel().SetPage("tool")
                 }
             }
@@ -528,7 +538,8 @@ struct RetouchView implements cells.Handle<RetouchView> {
     }
 
     fn ToolButton(self, icon String, tooltip String) sit.Button {
-        return unported("retouch_retouch_view:259", "cast from Sit.Box to Singularity.Widgets.ControlStrip").AddIconButton(icon, tooltip, .None)
+        const strip = sinty.ControlStrip { Box = self.Toolbar() }
+        return strip.AddIconButton(icon, tooltip, .None)
     }
 
     fn Separator(self) void {
@@ -542,7 +553,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
         self.Palette().Box.SetMarginTop(self.Palette().Box.GetMarginBottom())
         const strip = sinty.NewControlStrip(6, 6)
         strip.Box.AddCssClass("photo-edit-strip")
-        self.SetToolbar(strip)
+        self.SetToolbar(strip.Box)
         self.ToolToggle("move", RetouchTool.Move.Icon(), RetouchTool.Move.Label()).SetActive(true)
         discard self.ToolToggle("select", RetouchTool.MarqueeRect.Icon(), i18n.TrIn("singularity-photos", "Selection (M)"))
         discard self.ToolToggle("brush", RetouchTool.Brush.Icon(), i18n.TrIn("singularity-photos", "Brush and Mask (B)"))
@@ -583,11 +594,15 @@ struct RetouchView implements cells.Handle<RetouchView> {
     }
 
     fn SelectTool(self, id String) void {
-        const b = self.ToolButtons().At(id)
-        if !b.IsNull() && !b.GetActive() {
-            self.SetSyncing(true)
-            b.SetActive(true)
-            self.SetSyncing(false)
+        match self.ToolButtons().Get(id) {
+            Some(b): {
+                if !b.GetActive() {
+                    self.SetSyncing(true)
+                    b.SetActive(true)
+                    self.SetSyncing(false)
+                }
+            }
+            None: {}
         }
         if id == "select" {
             self.Controller().SetTool(self.SelectToolFor(self.SelectKind()))
@@ -658,16 +673,14 @@ struct RetouchView implements cells.Handle<RetouchView> {
                 }
                 None: {}
             }
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                if doc.IsNull() {
-                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "This photo cannot be retouched: %s"), cells.Or(error, "")))
-                    owner.EmitFinished(false)
-                    return
-                }
-                owner.InstallDocument(doc)
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            if doc.IsNull() {
+                owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "This photo cannot be retouched: %s"), cells.Or(error, "")))
+                owner.EmitFinished(false)
+                return
             }
+            owner.InstallDocument(doc)
             return
         })
     }
@@ -995,14 +1008,16 @@ struct RetouchView implements cells.Handle<RetouchView> {
         filter.SetName(i18n.TrIn("singularity-photos", "Images"))
         filter.AddMimeType("image/*")
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        dialog.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(dialog)
         const owner = self.Clone()
         fibers.Start(fn() void capture(dialog, $owner) {
-            const outcome = dialog.Open(values.Must(owner.base().GetRoot()).AsWindow(), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const picked = outcome
+                const picked = appcore.ChooseOpen(values.Must(owner.base().GetRoot()).AsWindow(), dialog) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if !picked.IsNull() {
                     owner.PlaceFile(picked)
                 }
@@ -1043,25 +1058,23 @@ struct RetouchView implements cells.Handle<RetouchView> {
                 }
                 None: {}
             }
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                if img.IsNull() {
-                    owner.EmitMessage(i18n.TrIn("singularity-photos", "This photo cannot be placed"))
-                    return
-                }
-                owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Place Photo"))
-                const layer = model.NewRetouchLayer(cells.Or(source2.GetBasename(), i18n.TrIn("singularity-photos", "Photo")), model.RetouchLayerKind.Embedded)
-                layer.SetSourceUri(source2.GetUri())
-                layer.SetSourceEdit(strings.Copy(editValue))
-                const fitScale = numeric.Min(1.0, numeric.Min(f64.From(owner.Document().Width()) / f64.From(img.Width()), f64.From(owner.Document().Height()) / f64.From(img.Height())))
-                layer.SetEmbedScale(fitScale)
-                layer.SetPixels(img.Resized(numeric.MaxInt(1, values.IntOfF64(f64.From(img.Width()) * fitScale)), numeric.MaxInt(1, values.IntOfF64(f64.From(img.Height()) * fitScale))) if fitScale < 1.0 else img.Clone())
-                layer.SetX((owner.Document().Width() - layer.Pixels().Width()) / 2)
-                layer.SetY((owner.Document().Height() - layer.Pixels().Height()) / 2)
-                owner.Document().AddLayer(layer, owner.Controller().Active())
-                owner.AfterStructure(layer)
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            if img.IsNull() {
+                owner.EmitMessage(i18n.TrIn("singularity-photos", "This photo cannot be placed"))
+                return
             }
+            owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Place Photo"))
+            const layer = model.NewRetouchLayer(cells.Or(source2.GetBasename(), i18n.TrIn("singularity-photos", "Photo")), model.RetouchLayerKind.Embedded)
+            layer.SetSourceUri(source2.GetUri())
+            layer.SetSourceEdit(strings.Copy(editValue))
+            const fitScale = numeric.Min(1.0, numeric.Min(f64.From(owner.Document().Width()) / f64.From(img.Width()), f64.From(owner.Document().Height()) / f64.From(img.Height())))
+            layer.SetEmbedScale(fitScale)
+            layer.SetPixels(img.Resized(numeric.MaxInt(1, values.IntOfF64(f64.From(img.Width()) * fitScale)), numeric.MaxInt(1, values.IntOfF64(f64.From(img.Height()) * fitScale))) if fitScale < 1.0 else img.Clone())
+            layer.SetX((owner.Document().Width() - layer.Pixels().Width()) / 2)
+            layer.SetY((owner.Document().Height() - layer.Pixels().Height()) / 2)
+            owner.Document().AddLayer(layer, owner.Controller().Active())
+            owner.AfterStructure(layer)
             return
         })
     }
@@ -1089,12 +1102,10 @@ struct RetouchView implements cells.Handle<RetouchView> {
         scale.SetDrawValue(false)
         scale.SetHexpand(true)
         scale.SetValue(valueValue)
-        const fmt = "%." + format.I32(digits) + "f"
-        val.SetLabel(unported("retouch_retouch_view:691", "format that is not a literal"))
-        const fmt2 = strings.Copy(fmt)
+        val.SetLabel(i18n.FormatFixed(valueValue, values.UintOfI32(digits)))
         const changed2 = changed.Clone()
-        discard scale.OnValueChanged(fn() void capture(val, $fmt2, scale, $changed2) {
-            val.SetLabel(unported("retouch_retouch_view:693", "format that is not a literal"))
+        discard scale.OnValueChanged(fn() void capture(val, digits, scale, $changed2) {
+            val.SetLabel(i18n.FormatFixed(scale.GetValue(), values.UintOfI32(digits)))
             changed2.Call(scale.GetValue())
         })
         content.Append(scale)
@@ -1455,26 +1466,26 @@ struct RetouchView implements cells.Handle<RetouchView> {
         holder.Row.AddCssClass("photo-retouch-static-row")
         holder.Row.SetChild(viewValue)
         self.ContentGroup().AddRow(holder.AsWidget())
-        const fontButton = unported("retouch_retouch_view:974", "NewFontDialogButton takes only nothing")
-        unported("retouch_retouch_view:975", "assignment to Sit.FontDialogButton.font_desc")
+        const fontButton = sit.NewFontDialogButton()
+        fontButton.SetDialog(sit.NewFontDialog())
+        fontButton.SetFontDesc(sit.ParseFontDescription(layer.Text().Font()))
         fontButton.SetValign(sit.Align.Center)
         const owner2 = self.Clone()
         const layer3 = layer.Clone()
         discard fontButton.OnNotify("font-desc", fn() void capture($owner2, $layer3, fontButton) {
             owner2.Document().RecordStructure(i18n.TrIn("singularity-photos", "Font"))
             const t = layer3.Text().Copy()
-            t.SetFont(unported("retouch_retouch_view:980", "member Sit.FontDialogButton.font_desc of Sit.FontDialogButton").Text())
+            match fontButton.GetFontDesc() {
+                Some(chosen): t.SetFont(chosen.ToString())
+                None: {}
+            }
             layer3.SetText(t.Clone())
             owner2.Document().Recomposite()
         })
         const fontRow = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Font"), "")
         fontRow.AddSuffix(fontButton)
         self.ContentGroup().AddRow(fontRow.AsWidget())
-        const rgba = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
-        rgba.Red = layer.Text().R()
-        rgba.Green = layer.Text().G()
-        rgba.Blue = layer.Text().B()
-        rgba.Alpha = layer.Text().A()
+        const rgba = sinty.Rgba(layer.Text().R(), layer.Text().G(), layer.Text().B(), layer.Text().A())
         const colorButton = sinty.NewColorPickerButton(rgba)
         colorButton.Button.SetValign(sit.Align.Center)
         const owner3 = self.Clone()
@@ -1539,7 +1550,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
     }
 
     fn RebuildToolOptions(self) void {
-        if self.ToolGroup().IsNull() return
+        if !self.HasToolGroup() return
         self.ToolGroup().Clear()
         self.ToolGroup().SetDescription("")
         const tool = self.Controller().Tool()
@@ -1736,11 +1747,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
     }
 
     fn AddColorRow(self) void {
-        const rgba = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
-        rgba.Red = self.Controller().FgR()
-        rgba.Green = self.Controller().FgG()
-        rgba.Blue = self.Controller().FgB()
-        rgba.Alpha = 1.0
+        const rgba = sinty.Rgba(self.Controller().FgR(), self.Controller().FgG(), self.Controller().FgB(), 1.0)
         self.SetColorButton(.Some(sinty.NewColorPickerButton(rgba)))
         values.Must(self.ColorButton()).Button.SetValign(sit.Align.Center)
         const owner = self.Clone()
@@ -1750,11 +1757,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
         const owner2 = self.Clone()
         discard self.Controller().OnColorPicked(fn() void capture($owner2) {
             if owner2.ColorButton().IsNone() return
-            const c = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
-            c.Red = owner2.Controller().FgR()
-            c.Green = owner2.Controller().FgG()
-            c.Blue = owner2.Controller().FgB()
-            c.Alpha = 1.0
+            const c = sinty.Rgba(owner2.Controller().FgR(), owner2.Controller().FgG(), owner2.Controller().FgB(), 1.0)
             values.Must(owner2.ColorButton()).SetColor(c)
         })
         const row = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Color"), "")
@@ -1912,11 +1915,9 @@ struct RetouchView implements cells.Handle<RetouchView> {
         const done2 = done.Clone()
         fibers.Start(fn() void capture($work2, $owner, $done2) {
             work2.Call()
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                done2.Call()
-            }
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            done2.Call()
             return
         })
     }
@@ -2398,21 +2399,12 @@ struct RetouchView implements cells.Handle<RetouchView> {
             while true {
                 const tex = model.ToTexture8(comp2)
                 if jpeg {
-                    const bytes = unported("retouch_retouch_view:1672", "SaveToPngBytes returns Result<own bytes.Bytes, sit.TextureError>")
-                    const loader = drawing.NewPictureLoader()
-                    loader.Write(bytes)
-                    const done = loader.Close() else fault {
+                    const data = drawing.PictureOfTexture(tex).Jpeg(95)
+                    const done = values.WriteFile(cells.OrEmpty(target2.GetPath()), data) else fault {
                         failure = .Some(fault)
                         break
                     }
                     discard done
-                    var pb = loader.Picture()
-                    if true {
-                        pb = unported("retouch_retouch_view:1677", "call Gdk.Pixbuf.add_alpha on Gdk.Pixbuf?")
-                    }
-                    const flat = unported("retouch_retouch_view:1678", "new Gdk.Pixbuf (Gdk.Pixbuf)")
-                    unported("retouch_retouch_view:1679", "call Gdk.Pixbuf.copy_area on Gdk.Pixbuf?")
-                    unported("retouch_retouch_view:1680", "call Gdk.Pixbuf.savev on Gdk.Pixbuf")
                 } else {
                     discard tex.SaveToPng(cells.OrEmpty(target2.GetPath()))
                 }
@@ -2697,7 +2689,7 @@ fn NewRetouchView(file platform.File) RetouchView {
     stageColumn.Append(stage)
     stageColumn.Append(made.ToolbarBin().Widget)
     made.base().Append(stageColumn)
-    made.SetPanel(unported("retouch_retouch_view:133", "NewInspectorPanel wants width i32, insetHeader bool"))
+    made.SetPanel(sinty.NewInspectorPanel(340, true))
     const owner4 = made.Clone()
     discard made.Panel().OnPageChosen(fn(name String) void capture($owner4) {
         owner4.Panel().SetPage(name)
@@ -2747,7 +2739,7 @@ fn SetRetouchViewStyled(fresh bool) void {
 fn RetouchViewInstallStyle() void {
     if RetouchViewStyled() return
     SetRetouchViewStyled(true)
-    sit.IconThemeGetForDisplay(values.Must(sit.DisplayGetDefault())).AddResourcePath("/dev/sinty/photos/retouch/icons")
+    InstallPhotosIcons()
     sinty.AddAppCss(RetouchViewRetouchCss())
 }
 

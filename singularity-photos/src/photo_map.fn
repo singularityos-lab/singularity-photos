@@ -3,6 +3,7 @@ package photos
 import photos.model
 import sinty.appcore
 import sinty.cells
+import sinty.drawing
 import sinty.fibers
 import sinty.numeric
 import sinty.platform
@@ -86,23 +87,23 @@ struct MapTiles implements cells.Handle<MapTiles> {
         }
         if self.Pending().Has(key) || self.Pending().Size() > 24 return .None
         discard self.Pending().Add(strings.Copy(key))
-        const msg = appcore.NewHttpMessage("GET", unported("library_photo_map:38", "format that is not a literal"))
+        const msg = appcore.NewHttpMessage("GET", MapTilesUrl(z, x, y))
         const owner = self.Clone()
         const msg2 = msg.Clone()
         const key2 = strings.Copy(key)
         const path2 = strings.Copy(path)
         fibers.Start(fn() void capture($owner, $msg2, $key2, $path2) {
-            const outcome = owner.Session().SendAndRead(msg2, streams.NoCancellable())
-            discard owner.Pending().Remove(key2)
             var failure Option<values.Fault> = .None
             while true {
-                const got = outcome else fault {
+                const got = owner.Session().SendAndRead(msg2, streams.NoCancellable()) else fault {
+                    discard owner.Pending().Remove(key2)
                     failure = .Some(fault)
                     break
                 }
+                discard owner.Pending().Remove(key2)
                 const bytes = got.Clone()
                 if msg2.StatusCode() != 200 return
-                const texture = values.OrFault(sit.NewTextureFromBytes(bytes))
+                const texture = textureOf(bytes)
                 const got2 = texture else fault {
                     failure = .Some(fault)
                     break
@@ -121,6 +122,12 @@ struct MapTiles implements cells.Handle<MapTiles> {
         })
         return .None
     }
+}
+
+/// Reads a picture out of the bytes of a file.
+fn textureOf(data values.Octets) Result<sit.Texture, values.Fault> {
+    const made = sit.NewTextureFromBytes(data.ToBytes()) else problem { return .Err(values.NewFault("GLib.IOError.INVALID_DATA", problem.Message)) }
+    .Ok(made)
 }
 
 fn NoMapTiles() MapTiles { MapTiles { cell = cells.NullCell<mapTilesData>() } }
@@ -143,12 +150,14 @@ fn freshMapTiles() MapTiles {
 
 fn NewMapTiles() MapTiles {
     const made = freshMapTiles()
-    made.SetSession(unported("library_photo_map:17", "cast from GLib.Object to Soup.Session"))
+    const session = appcore.NewHttpSession()
+    session.SetUserAgent("SingularityPhotos/0.1 (+https://github.com/singularityos-lab)")
+    made.SetSession(session)
     made.SetCacheDir(values.JoinPath([values.UserCacheDirectory(), "singularity-photos", "tiles"]))
     made
 }
 
-fn MapTilesUrl() String { "https://tile.openstreetmap.org/%d/%d/%d.png" }
+fn MapTilesUrl(z i32, x i32, y i32) String { "https://tile.openstreetmap.org/" + format.I32(z) + "/" + format.I32(x) + "/" + format.I32(y) + ".png" }
 
 fn MapTilesAttribution() String { "© OpenStreetMap contributors" }
 
@@ -460,13 +469,11 @@ struct PhotoMap implements cells.Handle<PhotoMap> {
                 tex = .Some(rasters.TextureFromPixbuf(pb))
                 break
             }
-            if true {
-                discard owner.ThumbPending().Remove(path2)
-                if !tex.IsNone() {
-                    owner.Thumbs().Set(strings.Copy(path2), values.Must(tex))
-                }
-                owner.base.QueueDraw()
+            discard owner.ThumbPending().Remove(path2)
+            if !tex.IsNone() {
+                owner.Thumbs().Set(strings.Copy(path2), values.Must(tex))
             }
+            owner.base.QueueDraw()
             return
         })
         return .None
@@ -508,7 +515,7 @@ struct PhotoMap implements cells.Handle<PhotoMap> {
             }
         }
         if !self.Track().IsNull() && self.Track().Points().Size() > 1 {
-            const builder = sit.NewPathBuilder()
+            var builder = sit.NewPathBuilder()
             var first = true
             for p in self.Track().Points().Items() {
                 var sx = 0.0
@@ -580,7 +587,7 @@ struct PhotoMap implements cells.Handle<PhotoMap> {
             }
             s.Pop()
             if c.Records().Size() > 1 {
-                const layout = self.base.CreatePangoLayout(format.I32(c.Records().Size()))
+                const layout = drawing.WidgetTextLayout(self.base, format.I32(c.Records().Size()))
                 var lw = 0
                 var lh = 0
                 const size = layout.PixelSize()
@@ -596,13 +603,12 @@ struct PhotoMap implements cells.Handle<PhotoMap> {
                 s.AppendColor(accent, badge.X, badge.Y, badge.Width, badge.Height)
                 s.Pop()
                 s.Save()
-                const p = unported("library_photo_map:352", "initializer list for Graphene.Point")
-                s.Translate(p.X, p.Y)
-                s.AppendLayout(layout, white)
+                s.Translate(badge.X + (bw - f64.From(lw)) / 2.0, badge.Y + 1.0)
+                layout.AppendTo(s, white)
                 s.Restore()
             }
         }
-        const attr = self.base.CreatePangoLayout(MapTilesAttribution())
+        const attr = drawing.WidgetTextLayout(self.base, MapTilesAttribution())
         var aw = 0
         var ah = 0
         const size = attr.PixelSize()
@@ -619,8 +625,7 @@ struct PhotoMap implements cells.Handle<PhotoMap> {
         discard parsed5.IsSome()
         s.AppendColor(abg, ab.X, ab.Y, ab.Width, ab.Height)
         s.Save()
-        const ap = unported("library_photo_map:367", "initializer list for Graphene.Point")
-        s.Translate(ap.X, ap.Y)
+        s.Translate(f64.From(w - aw - 8), f64.From(h - ah - 5))
         var dark = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
         const parsed6 = sit.ParseRgba("#333333")
         match parsed6 {
@@ -628,7 +633,7 @@ struct PhotoMap implements cells.Handle<PhotoMap> {
             None: {}
         }
         discard parsed6.IsSome()
-        s.AppendLayout(attr, dark)
+        attr.AppendTo(s, dark)
         s.Restore()
     }
 }
@@ -724,10 +729,8 @@ fn NewPhotoMap() PhotoMap {
     const drop = sit.NewDropTarget(sit.ContentTypeFileList(), sit.DragActionCopy() | sit.DragActionMove())
     const owner7 = made.Clone()
     discard drop.OnDrop(fn(valueValue sit.ContentValue, x f64, y f64) bool capture($owner7) {
-        const list = valueValue
-        if list.IsNull() return false
         var files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
-        for f in appcore.FilesOf(list).Items() {
+        for f in appcore.FilesOf(valueValue).Items() {
             files.Add(f.Clone())
         }
         var lat = 0.0

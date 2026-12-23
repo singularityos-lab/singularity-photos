@@ -2,6 +2,7 @@ package photos
 
 import photos.model
 import sinty
+import sinty.appcore
 import sinty.cells
 import sinty.fibers
 import sinty.i18n
@@ -65,6 +66,8 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
     fn Library(self) platform.File { cells.Read(self.cell, fn(data importDialogData) platform.File { data.library.Clone() }) }
 
     fn SetLibrary(self, value platform.File) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.library = value.Clone() }) }
+
+    fn HasDlg(self) bool { cells.Read(self.cell, fn(data importDialogData) bool { data.dlg.IsSome() }) }
 
     fn Dlg(self) sinty.AppDialog { cells.Read(self.cell, fn(data importDialogData) sinty.AppDialog { values.Must(data.dlg) }) }
 
@@ -308,7 +311,7 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
 
     fn LoadSources(self, initial platform.File) void {
         self.Sources().Clear()
-        const labels = sit.NewStringList(texts.NewList())
+        const labels = sit.NewStringList([])
         for f in PhotoImporterRemovableSources().Items() {
             self.Sources().Add(f.Clone())
             const parentDir = f.GetParent()
@@ -317,7 +320,7 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
         }
         if !initial.IsNull() {
             self.Sources().Insert(0, initial.Clone())
-            labels.Splice(0, 0, cells.TextsOf([cells.OrEmpty(initial.GetBasename())]))
+            labels.Splice(0, 0, [cells.OrEmpty(initial.GetBasename())])
         }
         if self.Sources().Size() == 0 {
             const home = platform.FileForPath(values.HomeDirectory())
@@ -326,7 +329,7 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
             self.Sources().Add(f2.Clone())
             labels.Append(cells.OrEmpty(f2.GetBasename()))
         }
-        self.SourceDd().SetModel(.Some(labels))
+        self.SourceDd().SetModel(.Some(labels.AsListModel()))
         self.SourceDd().SetSelected(0)
         self.Scan(self.Sources().At(0))
     }
@@ -336,16 +339,19 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
         fd.SetTitle(i18n.TrIn("singularity-photos", "Import From"))
         const owner = self.Clone()
         fibers.Start(fn() void capture(fd, $owner) {
-            const outcome = fd.SelectFolder(.Some(owner.Dlg()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseFolder(.Some(owner.Dlg().Window), fd) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 owner.Sources().Insert(0, f.Clone())
-                const labels = sit.NewStringList(texts.NewList())
+                const labels = sit.NewStringList([])
                 labels.Append(cells.OrEmpty(f.GetBasename()))
-                owner.SourceDd().Labels().Each(fn(_index i32, label String) void capture(labels) { labels.Append(label) })
-                owner.SourceDd().SetModel(.Some(labels))
+                const known = owner.SourceDd().Labels()
+                for at in range(0, known.Len(), 1) { labels.Append(known.At(at)) }
+                owner.SourceDd().SetModel(.Some(labels.AsListModel()))
                 owner.SourceDd().SetSelected(0)
                 owner.Scan(f)
                 break
@@ -356,13 +362,15 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
     fn PickDestination(self) void {
         const fd = sit.NewFileDialog()
         fd.SetTitle(i18n.TrIn("singularity-photos", "Import Into"))
-        fd.SetInitialFolder(self.Destination())
+        fd.SetInitialFolder(cells.OrEmpty(self.Destination().GetPath()))
         const owner = self.Clone()
         fibers.Start(fn() void capture(fd, $owner) {
-            const outcome = fd.SelectFolder(.Some(owner.Dlg()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseFolder(.Some(owner.Dlg().Window), fd) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 owner.SetDestination(f.Clone())
                 owner.DestRow().SetSubtitle(cells.OrEmpty(f.GetPath()))
@@ -433,18 +441,16 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
             for cand in found.Items() {
                 cand.SetHash(cells.Or(CatalogFileHash(cells.OrEmpty(cand.File().GetPath())), ""))
             }
-            if true {
-                if serial != owner.ScanSerial() || owner.Dlg().IsNull() return
-                owner.Spinner().SetSpinning(false)
-                for cand2 in found.Items() {
-                    cand2.SetDuplicate(cand2.Hash() != "" && !owner.Catalog().FindDuplicate(cand2.Hash(), cand2.Size()).IsNull())
-                    cand2.SetSelected(!cand2.Duplicate())
-                    owner.Candidates().Add(cand2.Clone())
-                    owner.Tiles().Append(owner.TileFor(cand2))
-                }
-                owner.UpdateCount()
-                owner.UpdatePreview()
+            if serial != owner.ScanSerial() || !owner.HasDlg() return
+            owner.Spinner().SetSpinning(false)
+            for cand2 in found.Items() {
+                cand2.SetDuplicate(cand2.Hash() != "" && !owner.Catalog().FindDuplicate(cand2.Hash(), cand2.Size()).IsNull())
+                cand2.SetSelected(!cand2.Duplicate())
+                owner.Candidates().Add(cand2.Clone())
+                owner.Tiles().Append(owner.TileFor(cand2))
             }
+            owner.UpdateCount()
+            owner.UpdatePreview()
             return
         })
     }
@@ -505,10 +511,8 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
                 break
             }
             background.Finish()
-            if true {
-                if !tex.IsNone() {
-                    pic.SetPaintable(values.Must(tex))
-                }
+            if !tex.IsNone() {
+                ShowTexture(pic, tex)
             }
             return
         })

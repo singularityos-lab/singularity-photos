@@ -1,0 +1,455 @@
+package photos.model
+
+import sinty.cells
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import std.format
+import std.text as strings
+
+fn editSolid(w i32, h i32, r u8, g u8, b u8) EditImage {
+    const img = NewEditImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            img.SetPixel(x, y, r, g, b, 255)
+        }
+    }
+    return img
+}
+
+fn editGradient(w i32, h i32) EditImage {
+    const img = NewEditImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            img.SetPixel(x, y, values.ByteOfI32((x * 37 + y * 11) % 256), values.ByteOfI32((x * 5 + y * 53) % 256), values.ByteOfI32((x * 71 + y * 3) % 256), 255)
+        }
+    }
+    return img
+}
+
+fn editPixel(img EditImage, x i32, y i32, &r i32, &g i32, &b i32) void {
+    var rr u8 = 0
+    var gg u8 = 0
+    var bb u8 = 0
+    var aa u8 = 0
+    img.GetPixel(x, y, &rr, &gg, &bb, &aa)
+    r = i32.From(rr)
+    g = i32.From(gg)
+    b = i32.From(bb)
+}
+
+fn editAssertNear(got i32, want i32, tolerance i32) void {
+    if values.AbsI32(got - want) > tolerance {
+        panic("got " + format.I32(got) + " want " + format.I32(want))
+    }
+}
+
+fn editOne(r u8, g u8, b u8, p EditParams) EditImage {
+    return EditPipelineRender(editSolid(4, 4, r, g, b), p, true)
+}
+
+fn editCheckOne(p EditParams, r u8, g u8, b u8, er i32, eg i32, eb i32) void {
+    var rr = 0
+    var gg = 0
+    var bb = 0
+    editPixel(editOne(r, g, b, p), 1, 1, &rr, &gg, &bb)
+    editAssertNear(rr, er, 1)
+    editAssertNear(gg, eg, 1)
+    editAssertNear(bb, eb, 1)
+}
+
+fn editIdentity() void {
+    const src = editGradient(37, 23)
+    const outImg = EditPipelineRender(src, NewEditParams(), true)
+    values.Assert(outImg.Width() == 37 && outImg.Height() == 23)
+    for i in range(0, src.Data().Size(), 1) {
+        values.Assert(i32.From(outImg.Data().At(i)) == i32.From(src.Data().At(i)))
+    }
+    values.Assert(NewEditParams().IsIdentity())
+}
+
+fn editExposure() void {
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Exposure, 0.5)
+    editCheckOne(p, 50, 100, 20, 100, 200, 40)
+    p.SetValue(Adjustment.Exposure, -0.5)
+    editCheckOne(p, 200, 100, 40, 100, 50, 20)
+}
+
+fn editBrightness() void {
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Brightness, 0.5)
+    const v = 1.0 - numeric.Pow(1.0 - 100.0 / 255.0, 1.75)
+    var want = values.IntOfF64(v * 255.0 + 0.5)
+    editCheckOne(p, 100, 100, 100, want, want, want)
+    editCheckOne(p, 0, 255, 0, 0, 255, 0)
+    p.SetValue(Adjustment.Brightness, -0.5)
+    want = values.IntOfF64(numeric.Pow(100.0 / 255.0, 1.75) * 255.0 + 0.5)
+    editCheckOne(p, 100, 100, 100, want, want, want)
+}
+
+fn editContrast() void {
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Contrast, 1.0)
+    editCheckOne(p, 64, 128, 191, 1, 128, 255)
+    p.SetValue(Adjustment.Contrast, -1.0)
+    editCheckOne(p, 10, 200, 90, 128, 128, 128)
+}
+
+fn editHighlightsShadows() void {
+    var p = NewEditParams()
+    p.SetValue(Adjustment.Highlights, -1.0)
+    editCheckOne(p, 255, 255, 255, 166, 166, 166)
+    editCheckOne(p, 20, 20, 20, 20, 20, 20)
+    p = NewEditParams()
+    p.SetValue(Adjustment.Shadows, 1.0)
+    editCheckOne(p, 0, 0, 0, 89, 89, 89)
+    editCheckOne(p, 240, 240, 240, 240, 240, 240)
+}
+
+fn editSaturationAndVibrance() void {
+    var p = NewEditParams()
+    p.SetValue(Adjustment.Saturation, -1.0)
+    const l = values.IntOfF64(0.2126 * 200.0 + 0.7152 * 100.0 + 0.0722 * 50.0 + 0.5)
+    editCheckOne(p, 200, 100, 50, l, l, l)
+    p = NewEditParams()
+    p.SetValue(Adjustment.Saturation, 1.0)
+    editCheckOne(p, 128, 128, 128, 128, 128, 128)
+    p = NewEditParams()
+    p.SetValue(Adjustment.Vibrance, 1.0)
+    editCheckOne(p, 255, 0, 0, 255, 0, 0)
+    var rr = 0
+    var gg = 0
+    var bb = 0
+    editPixel(editOne(140, 120, 120, p), 0, 0, &rr, &gg, &bb)
+    values.Assert(rr > 140 + 10 && gg < 120)
+}
+
+fn editWarmthTint() void {
+    var p = NewEditParams()
+    p.SetValue(Adjustment.Warmth, 1.0)
+    editCheckOne(p, 100, 100, 100, 131, 100, 69)
+    p = NewEditParams()
+    p.SetValue(Adjustment.Tint, 1.0)
+    editCheckOne(p, 100, 100, 100, 110, 69, 110)
+}
+
+fn editLevels() void {
+    const p = NewEditParams()
+    p.SetBlackPoint(64.0 / 255.0)
+    p.SetWhitePoint(192.0 / 255.0)
+    editCheckOne(p, 64, 128, 192, 0, 128, 255)
+}
+
+fn editFilters() void {
+    const p = NewEditParams()
+    p.SetFilter("mono")
+    const l = values.IntOfF64(0.2126 * 10.0 + 0.7152 * 200.0 + 0.0722 * 90.0 + 0.5)
+    editCheckOne(p, 10, 200, 90, l, l, l)
+    p.SetFilter("sepia")
+    const r = 100.0 / 255.0
+    editCheckOne(p, 100, 100, 100, values.IntOfF64(numeric.Clamp((0.393 + 0.769 + 0.189) * r * 255.0 + 0.5, 0.0, 255.0)), values.IntOfF64((0.349 + 0.686 + 0.168) * r * 255.0 + 0.5), values.IntOfF64((0.272 + 0.534 + 0.131) * r * 255.0 + 0.5))
+    p.SetFilter("warm")
+    values.Assert(numeric.Abs(Effective(p, Adjustment.Warmth) - 0.45) < 1e-9)
+    p.SetValue(Adjustment.Warmth, 0.8)
+    values.Assert(Effective(p, Adjustment.Warmth) == 1.0)
+    for f in FilterPresetAll().Items() {
+        values.Assert(FilterPresetFind(f.IdValue()).Same(f))
+    }
+}
+
+fn editSharpness() void {
+    const img = editSolid(5, 5, 100, 100, 100)
+    img.SetPixel(2, 2, 200, 200, 200, 255)
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Sharpness, 1.0)
+    ApplyColor(img, p)
+    var r = 0
+    var g = 0
+    var b = 0
+    editPixel(img, 2, 2, &r, &g, &b)
+    editAssertNear(r, 255, 1)
+    editPixel(img, 1, 2, &r, &g, &b)
+    editAssertNear(r, 83, 1)
+    editPixel(img, 4, 4, &r, &g, &b)
+    editAssertNear(r, 100, 1)
+    const flat = editSolid(5, 5, 90, 90, 90)
+    ApplyColor(flat, p)
+    editPixel(flat, 2, 2, &r, &g, &b)
+    values.Assert(r == 90)
+}
+
+fn editVignette() void {
+    const img = editSolid(101, 101, 200, 200, 200)
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Vignette, 1.0)
+    ApplyColor(img, p)
+    var r = 0
+    var g = 0
+    var b = 0
+    editPixel(img, 50, 50, &r, &g, &b)
+    values.Assert(r == 200)
+    editPixel(img, 0, 0, &r, &g, &b)
+    values.Assert(r < 80)
+    values.Assert(VignetteFactor(0.5, 0.5) == 0.0)
+    values.Assert(numeric.Abs(VignetteFactor(0.0, 0.0) - 1.0) < 1e-9)
+}
+
+fn editCrop() void {
+    const src = editGradient(40, 20)
+    const p = NewEditParams()
+    p.SetCrop(0.25, 0.5, 0.5, 0.5)
+    const outImg = EditPipelineRender(src, p, true)
+    values.Assert(outImg.Width() == 20 && outImg.Height() == 10)
+    for y in range(0, 10, 1) {
+        for x in range(0, 20, 1) {
+            var a = 0
+            var b = 0
+            var c = 0
+            var d = 0
+            var e = 0
+            var f = 0
+            editPixel(outImg, x, y, &a, &b, &c)
+            editPixel(src, x + 10, y + 10, &d, &e, &f)
+            values.Assert(a == d && b == e && c == f)
+        }
+    }
+}
+
+fn editRotate() void {
+    const src = editGradient(6, 4)
+    const p = NewEditParams()
+    p.Rotate(1)
+    const cw = EditPipelineRender(src, p, true)
+    values.Assert(cw.Width() == 4 && cw.Height() == 6)
+    var a = 0
+    var b = 0
+    var c = 0
+    var d = 0
+    var e = 0
+    var f = 0
+    editPixel(cw, 0, 0, &a, &b, &c)
+    editPixel(src, 0, 3, &d, &e, &f)
+    values.Assert(a == d && b == e && c == f)
+    editPixel(cw, 3, 0, &a, &b, &c)
+    editPixel(src, 0, 0, &d, &e, &f)
+    values.Assert(a == d && b == e && c == f)
+    p.Rotate(1)
+    const half = EditPipelineRender(src, p, true)
+    editPixel(half, 0, 0, &a, &b, &c)
+    editPixel(src, 5, 3, &d, &e, &f)
+    values.Assert(a == d && b == e && c == f)
+    p.Rotate(2)
+    values.Assert(p.QuarterTurns() == 0)
+    p.Rotate(-1)
+    values.Assert(p.QuarterTurns() == 3)
+    const ccw = EditPipelineRender(src, p, true)
+    editPixel(ccw, 0, 0, &a, &b, &c)
+    editPixel(src, 5, 0, &d, &e, &f)
+    values.Assert(a == d && b == e && c == f)
+    const q = NewEditParams()
+    q.SetCrop(0.0, 0.0, 0.5, 0.25)
+    q.Rotate(1)
+    values.Assert(numeric.Abs(q.CropX() - 0.75) < 1e-9 && numeric.Abs(q.CropY()) < 1e-9)
+    values.Assert(numeric.Abs(q.CropW() - 0.25) < 1e-9 && numeric.Abs(q.CropH() - 0.5) < 1e-9)
+}
+
+fn editFlip() void {
+    const src = editGradient(6, 4)
+    const p = NewEditParams()
+    p.ToggleFlip()
+    const outImg = EditPipelineRender(src, p, true)
+    var a = 0
+    var b = 0
+    var c = 0
+    var d = 0
+    var e = 0
+    var f = 0
+    editPixel(outImg, 0, 1, &a, &b, &c)
+    editPixel(src, 5, 1, &d, &e, &f)
+    values.Assert(a == d && b == e && c == f)
+}
+
+fn editStraighten() void {
+    values.Assert(numeric.Abs(StraightenScale(100.0, 100.0, 0.0) - 1.0) < 1e-12)
+    const t = 10.0 * numeric.Pi() / 180.0
+    values.Assert(numeric.Abs(StraightenScale(200.0, 100.0, 10.0) - (numeric.Cos(t) + 2.0 * numeric.Sin(t))) < 1e-12)
+    values.Assert(StraightenScale(200.0, 100.0, -10.0) == StraightenScale(200.0, 100.0, 10.0))
+    const p = NewEditParams()
+    p.SetStraighten(10.0)
+    const s = StraightenScale(200.0, 100.0, 10.0)
+    var sx = 0.0
+    var sy = 0.0
+    MapPoint(p, 200, 100, 100.0, 50.0, &sx, &sy)
+    values.Assert(numeric.Abs(sx - 100.0) < 1e-9 && numeric.Abs(sy - 50.0) < 1e-9)
+    const corners = values.GridOf<f64>(cells.RealsOf([0.0, 0.0, 200.0, 0.0, 0.0, 100.0, 200.0, 100.0]), 2)
+    var touching = 0
+    for i in range(0, 4, 1) {
+        MapPoint(p, 200, 100, corners.At(i, 0), corners.At(i, 1), &sx, &sy)
+        values.Assert(sx >= -1e-6 && sx <= 200.0 + 1e-6 && sy >= -1e-6 && sy <= 100.0 + 1e-6)
+        if numeric.Abs(sx) < 1e-6 || numeric.Abs(sy) < 1e-6 || numeric.Abs(sx - 200.0) < 1e-6 || numeric.Abs(sy - 100.0) < 1e-6 {
+            touching += 1
+        }
+    }
+    values.Assert(touching == 2)
+    MapPoint(p, 200, 100, 200.0, 50.0, &sx, &sy)
+    const a = -10.0 * numeric.Pi() / 180.0
+    values.Assert(numeric.Abs(sx - (100.0 + 100.0 * numeric.Cos(a) / s)) < 1e-9)
+    values.Assert(numeric.Abs(sy - (50.0 + 100.0 * numeric.Sin(a) / s)) < 1e-9)
+    const img = EditPipelineRender(editSolid(60, 40, 10, 20, 30), p, true)
+    values.Assert(img.Width() == 60 && img.Height() == 40)
+    var r = 0
+    var g = 0
+    var b = 0
+    editPixel(img, 0, 0, &r, &g, &b)
+    values.Assert(r == 10 && g == 20 && b == 30)
+}
+
+fn editAutoEnhance() void {
+    const img = NewEditImage(128, 2)
+    for x in range(0, 128, 1) {
+        img.SetPixel(x, 0, values.ByteOfI32(64 + x), values.ByteOfI32(64 + x), values.ByteOfI32(64 + x), 255)
+        img.SetPixel(x, 1, values.ByteOfI32(64 + x), values.ByteOfI32(64 + x), values.ByteOfI32(64 + x), 255)
+    }
+    const p = AutoEnhance(img, NewEditParams())
+    values.Assert(numeric.Abs(p.BlackPoint() * 255.0 - 64.0) < 1.5)
+    values.Assert(numeric.Abs(p.WhitePoint() * 255.0 - 191.0) < 1.5)
+    values.Assert(p.GetValue(Adjustment.Vibrance) > 0.0)
+    const outImg = EditPipelineRender(img, p, true)
+    var r = 0
+    var g = 0
+    var b = 0
+    editPixel(outImg, 0, 0, &r, &g, &b)
+    values.Assert(r <= 1)
+    editPixel(outImg, 127, 0, &r, &g, &b)
+    values.Assert(r >= 254)
+    const full = NewEditImage(256, 1)
+    for x in range(0, 256, 1) {
+        full.SetPixel(x, 0, values.ByteOfI32(x), values.ByteOfI32(x), values.ByteOfI32(x), 255)
+    }
+    const q = AutoEnhance(full, NewEditParams())
+    values.Assert(q.BlackPoint() == 0.0 && q.WhitePoint() == 1.0)
+    const dark = editSolid(16, 16, 20, 20, 20)
+    for x in range(0, 16, 1) {
+        dark.SetPixel(x, 0, 200, 200, 200, 255)
+    }
+    const d = AutoEnhance(dark, NewEditParams())
+    values.Assert(d.GetValue(Adjustment.Shadows) > 0.0)
+}
+
+fn editSidecarRoundtrip() void {
+    const done = editSidecarRoundtrip() else fault { panic(fault.Message) }
+    discard done
+}
+
+fn editSidecarRoundtrip() Result<bool, values.Fault> {
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Exposure, 0.25)
+    p.SetValue(Adjustment.Vignette, -0.5)
+    p.SetValue(Adjustment.Sharpness, 0.7)
+    p.Rotate(3)
+    p.ToggleFlip()
+    p.SetStraighten(-4.5)
+    p.SetCrop(0.1, 0.2, 0.5, 0.6)
+    p.SetBlackPoint(0.05)
+    p.SetWhitePoint(0.9)
+    p.SetFilter("noir")
+    const got = EditParamsFromJson(p.ToJson(false)) else fault { return .Err(fault) }
+    const back = got.Clone()
+    values.Assert(back.Equals(p))
+    values.Assert(!back.IsIdentity())
+    const got2 = EditParamsFromJson("{\"version\":1}") else fault { return .Err(fault) }
+    const id = got2.Clone()
+    values.Assert(id.IsIdentity())
+    const got3 = EditParamsFromJson("{\"version\":1,\"adjust\":{\"exposure\":7,\"bogus\":1,\"sharpness\":-3},\"filter\":\"nope\",\"rotation\":450}") else fault { return .Err(fault) }
+    const clamp = got3.Clone()
+    values.Assert(clamp.GetValue(Adjustment.Exposure) == Adjustment.Exposure.MaxValue())
+    values.Assert(clamp.GetValue(Adjustment.Sharpness) == 0.0)
+    values.Assert(clamp.Filter() == "none")
+    values.Assert(clamp.QuarterTurns() == 1)
+    match EditParamsFromJson("{\"version\":99}") {
+        Ok(_): { panic("the call should fail") }
+        Err(_): {}
+    }
+    match EditParamsFromJson("[1,2]") {
+        Ok(_): { panic("the call should fail") }
+        Err(_): {}
+    }
+    .Ok(true)
+}
+
+fn editStore() Result<bool, values.Fault> {
+    const got = platform.MakeTemporaryFolder("photos-edit-XXXXXX") else fault { return .Err(fault) }
+    const dir = strings.Copy(got)
+    const file = platform.FileForPath(values.JoinPath([strings.Copy(dir), "a.png"]))
+    const done = values.WriteFile(cells.OrEmpty(file.GetPath()), values.OctetsOfText("x")) else fault { return .Err(fault) }
+    discard done
+    values.Assert(!EditStoreHasEdits(file, ""))
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Contrast, 0.3)
+    const got2 = EditStoreSave(file, p, "") else fault { return .Err(fault) }
+    const sidecar = got2.Clone()
+    values.Assert(cells.IsText(sidecar.GetBasename(), ".a.png.edit.json"))
+    values.Assert(EditStoreHasEdits(file, ""))
+    values.Assert(EditStoreLoad(file, "").Equals(p))
+    const copy = EditStoreCopyTarget(file, ".png")
+    values.Assert(cells.IsText(copy.GetBasename(), "a (Edited).png"))
+    EditStoreRevert(file, "")
+    values.Assert(!EditStoreHasEdits(file, ""))
+    discard values.RemoveFile(cells.OrEmpty(file.GetPath()))
+    discard values.RemoveFile(dir)
+    .Ok(true)
+}
+
+fn editScaledToFit() void {
+    const img = editSolid(400, 200, 30, 60, 90)
+    const small = img.ScaledToFit(100)
+    values.Assert(small.Width() == 100 && small.Height() == 50)
+    var r = 0
+    var g = 0
+    var b = 0
+    editPixel(small, 10, 10, &r, &g, &b)
+    values.Assert(r == 30 && g == 60 && b == 90)
+    values.Assert(img.ScaledToFit(1000).Same(img))
+}
+
+test "/edit/identity" { editIdentity() }
+
+test "/edit/exposure" { editExposure() }
+
+test "/edit/brightness" { editBrightness() }
+
+test "/edit/contrast" { editContrast() }
+
+test "/edit/highlights-shadows" { editHighlightsShadows() }
+
+test "/edit/saturation-vibrance" { editSaturationAndVibrance() }
+
+test "/edit/warmth-tint" { editWarmthTint() }
+
+test "/edit/levels" { editLevels() }
+
+test "/edit/filters" { editFilters() }
+
+test "/edit/sharpness" { editSharpness() }
+
+test "/edit/vignette" { editVignette() }
+
+test "/edit/crop" { editCrop() }
+
+test "/edit/rotate" { editRotate() }
+
+test "/edit/flip" { editFlip() }
+
+test "/edit/straighten" { editStraighten() }
+
+test "/edit/auto-enhance" { editAutoEnhance() }
+
+test "/edit/sidecar-roundtrip" { editSidecarRoundtrip() }
+
+test "/edit/store" {
+    const done = editStore() else fault { panic(fault.Message) }
+    values.Assert(done)
+}
+
+test "/edit/scaled-to-fit" { editScaledToFit() }

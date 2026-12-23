@@ -100,7 +100,10 @@ struct RetouchCanvas implements cells.Handle<RetouchCanvas> {
 
     fn ViewTexture(self) Option<sit.Texture> { cells.Read(self.cell, fn(data retouchCanvasData) Option<sit.Texture> { data.viewTexture }) }
 
-    fn SetViewTexture(self, value Option<sit.Texture>) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewTexture = value }) }
+    fn SetViewTexture(self, value Option<sit.Texture>) void {
+        FreeTexture(self.ViewTexture())
+        self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewTexture = value })
+    }
 
     fn ViewDirty(self) bool { cells.Read(self.cell, fn(data retouchCanvasData) bool { data.viewDirty }) }
 
@@ -301,7 +304,6 @@ struct RetouchCanvas implements cells.Handle<RetouchCanvas> {
     }
 
     fn SizeAllocate(self, width i32, height i32, baseline i32) void {
-        unported("retouch_retouch_canvas:215", "SizeAllocate wants x i32, y i32, width i32, height i32, baseline i32")
         if self.Fitted() {
             const before = self.Zoom()
             self.ApplyFit()

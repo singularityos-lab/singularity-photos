@@ -2,6 +2,7 @@ package photos
 
 import photos.model
 import sinty
+import sinty.appcore
 import sinty.cells
 import sinty.fibers
 import sinty.i18n
@@ -231,19 +232,17 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
         const owner = self.Clone()
         fibers.Start(fn() void capture($owner) {
             const found = model.DetectCameras()
-            if true {
-                owner.SetCameras(found.Clone())
-                var names = cells.Texts()
-                for c in owner.Cameras().Items() {
-                    names.Add(c.Model())
-                }
-                owner.CameraDd().ApplyLabels(names)
-                owner.Stack().SetVisibleChildName("session" if owner.Cameras().Size() > 0 else "empty")
-                owner.CaptureButton().SetVisible(owner.Cameras().Size() > 0)
-                owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Ready"))
-                if owner.Cameras().Size() > 0 {
-                    owner.Probe()
-                }
+            owner.SetCameras(found.Clone())
+            var names = cells.Texts()
+            for c in owner.Cameras().Items() {
+                names.Add(c.Model())
+            }
+            owner.CameraDd().ApplyLabels(names)
+            owner.Stack().SetVisibleChildName("session" if owner.Cameras().Size() > 0 else "empty")
+            owner.CaptureButton().SetVisible(owner.Cameras().Size() > 0)
+            owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Ready"))
+            if owner.Cameras().Size() > 0 {
+                owner.Probe()
             }
             return
         })
@@ -285,15 +284,13 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
                 }
                 None: {}
             }
-            if true {
-                owner.CaptureButton().SetVisible(captureValue)
-                owner.LiveRow().Action.Row.SetVisible(preview)
-                if !error.IsNone() {
-                    owner.Status().SetLabel(cells.OrEmpty(error))
-                } else {
-                    if !captureValue {
-                        owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Remote shooting unsupported. Importing works."))
-                    }
+            owner.CaptureButton().SetVisible(captureValue)
+            owner.LiveRow().Action.Row.SetVisible(preview)
+            if !error.IsNone() {
+                owner.Status().SetLabel(cells.OrEmpty(error))
+            } else {
+                if !captureValue {
+                    owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Remote shooting unsupported. Importing works."))
                 }
             }
             return
@@ -326,7 +323,7 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
                         failure = .Some(fault)
                         break
                     }
-                    const texture = values.OrFault(sit.NewTextureFromBytes(got))
+                    const texture = textureOf(got)
                     const got2 = texture else fault {
                         failure = .Some(fault)
                         break
@@ -340,15 +337,13 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
                     }
                     None: {}
                 }
-                if true {
-                    owner.SetLiveBusy(false)
-                    if !frame.IsNone() {
-                        owner.LastShot().SetPaintable(values.Must(frame))
-                    } else {
-                        if !error.IsNone() {
-                            owner.Status().SetLabel(cells.OrEmpty(error))
-                            owner.LiveRow().SetActive(false)
-                        }
+                owner.SetLiveBusy(false)
+                if !frame.IsNone() {
+                    ShowTexture(owner.LastShot(), frame)
+                } else {
+                    if !error.IsNone() {
+                        owner.Status().SetLabel(cells.OrEmpty(error))
+                        owner.LiveRow().SetActive(false)
                     }
                 }
                 return
@@ -386,17 +381,15 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
                 }
                 None: {}
             }
-            if true {
-                owner.SetBusy(false)
-                if !error.IsNone() {
-                    owner.Status().SetLabel(cells.OrEmpty(error))
+            owner.SetBusy(false)
+            if !error.IsNone() {
+                owner.Status().SetLabel(cells.OrEmpty(error))
+            } else {
+                if got.Size() == 0 {
+                    owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Every photo on the camera is already in Photos"))
                 } else {
-                    if got.Size() == 0 {
-                        owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Every photo on the camera is already in Photos"))
-                    } else {
-                        for f in got.Items() {
-                            owner.Imported(f)
-                        }
+                    for f in got.Items() {
+                        owner.Imported(f)
                     }
                 }
             }
@@ -414,10 +407,12 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
         chooser.SetTitle(i18n.TrIn("singularity-photos", "Save Captures To"))
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.SelectFolder(.Some(owner.Clone()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseFolder(.Some(owner.base().Window), chooser) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 owner.SetFolder(f.Clone())
                 owner.FolderRow().SetSubtitle(cells.OrEmpty(f.GetPath()))
@@ -442,10 +437,8 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
                 tex = .Some(got)
                 break
             }
-            if true {
-                if !tex.IsNone() {
-                    owner.LastShot().SetPaintable(values.Must(tex))
-                }
+            if !tex.IsNone() {
+                ShowTexture(owner.LastShot(), tex)
             }
             return
         })
@@ -486,14 +479,12 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
                 }
                 None: {}
             }
-            if true {
-                owner.SetBusy(false)
-                owner.CaptureButton().SetSensitive(true)
-                if !error.IsNone() {
-                    owner.Status().SetLabel(cells.OrEmpty(error))
-                } else {
-                    owner.Imported(shot)
-                }
+            owner.SetBusy(false)
+            owner.CaptureButton().SetSensitive(true)
+            if !error.IsNone() {
+                owner.Status().SetLabel(cells.OrEmpty(error))
+            } else {
+                owner.Imported(shot)
             }
             return
         })

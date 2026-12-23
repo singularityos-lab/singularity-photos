@@ -1,0 +1,850 @@
+package photos
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import photos.engine
+import photos.model
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct retouchCheckData {
+    run fn() bool
+}
+
+struct RetouchCheck implements cells.Handle<RetouchCheck> {
+    cell cells.Cell<retouchCheckData>
+
+    fn Clone(self) RetouchCheck { RetouchCheck { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchCheck) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) bool { cells.Read(self.cell, fn(data retouchCheckData) bool { retouchRunSourceFunc(data.run) }) }
+}
+
+fn retouchNoSourceFunc() RetouchCheck { RetouchCheck { cell = cells.NullCell<retouchCheckData>() } }
+
+fn retouchNewSourceFunc($run fn() bool) RetouchCheck { RetouchCheck { cell = cells.NewCell<retouchCheckData>(retouchCheckData { run = run }) } }
+
+fn retouchRunSourceFunc(call fn() bool) bool { call() }
+
+fn retouchFixtures() String { testFixtures() }
+
+fn retouchNear(got f64, want f64, tolerance f64, what String) void {
+    if numeric.Abs(got - want) > tolerance {
+        panic(what + ": got " + i18n.FormatFixed(got, 6) + " want " + i18n.FormatFixed(want, 6))
+    }
+}
+
+fn retouchEncodedImage(w i32, h i32, r f64, g f64, b f64, a f64) rasters.FloatImage {
+    const img = rasters.NewFloatImageFilled(w, h, r, g, b, a)
+    model.EncodedToWorking(img, 0, 0, -1, -1)
+    return img
+}
+
+fn retouchEncodedAt(img rasters.FloatImage, x i32, y i32, &r f64, &g f64, &b f64, &a f64) void {
+    var wr = 0.0
+    var wg = 0.0
+    var wb = 0.0
+    img.GetPixel(x, y, &wr, &wg, &wb, &a)
+    model.PixelToEncoded(wr, wg, wb, &r, &g, &b)
+}
+
+fn retouchNoiseImage(w i32, h i32, seed u32) rasters.FloatImage {
+    const img = rasters.NewFloatImage(w, h)
+    const rand = platform.NewRandWithSeed(seed)
+    var i u64 = 0
+    while i < img.PixelCount() {
+        img.Data().Set(values.IntOfU64(values.MulU64(i, 4)), values.Single(rand.NextDouble()))
+        img.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1)), values.Single(rand.NextDouble()))
+        img.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2)), values.Single(rand.NextDouble()))
+        img.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), 1.0)
+        i = values.AddU64(i, 1)
+    }
+    model.EncodedToWorking(img, 0, 0, -1, -1)
+    return img
+}
+
+fn retouchSampleDocument() model.RetouchDocument {
+    const doc = model.NewRetouchDocument(48, 32)
+    const baseLayer = model.NewRetouchLayer("Base", model.RetouchLayerKind.Raster)
+    baseLayer.SetPixels(retouchNoiseImage(48, 32, 7))
+    doc.Layers().Add(baseLayer.Clone())
+    const group = model.NewRetouchLayer("Group", model.RetouchLayerKind.Group)
+    group.SetOpacity(0.800000011920929)
+    const child = model.NewRetouchLayer("Child", model.RetouchLayerKind.Raster)
+    child.SetPixels(retouchEncodedImage(20, 10, 0.20000000298023224, 0.6000000238418579, 0.8999999761581421, 0.75))
+    child.SetX(5)
+    child.SetY(7)
+    child.SetMode(rasters.BlendMode.Multiply)
+    child.SetMask(doc.FullPlane(1.0))
+    for x in range(0, 48, 1) {
+        child.Mask().Set(x, 0.25)
+    }
+    group.Children().Add(child.Clone())
+    doc.Layers().Add(group.Clone())
+    const adj = model.NewRetouchLayer("Levels", model.RetouchLayerKind.Adjustment)
+    adj.SetAdjustment(model.NewRetouchAdjustment("levels"))
+    adj.Adjustment().Put("gamma", 1.4)
+    adj.SetVisible(false)
+    doc.Layers().Add(adj.Clone())
+    const hidden = model.NewRetouchLayer("Hidden", model.RetouchLayerKind.Raster)
+    hidden.SetPixels(retouchEncodedImage(48, 32, 1.0, 1.0, 1.0, 1.0))
+    hidden.SetVisible(false)
+    hidden.SetLocked(true)
+    doc.Layers().Add(hidden.Clone())
+    doc.Recomposite()
+    return doc
+}
+
+fn retouchZip() void {
+    var w = engine.NewZipWriter()
+    w.AddText("mimetype", "image/openraster", false)
+    const big = values.NewOctets(50000)
+    for i in range(0, big.Size(), 1) {
+        big.Set(i, values.ByteOfI32(i % 7))
+    }
+    w.Add("data/big.bin", engineOctets(big), true)
+    const data = appOctets(w.Finish())
+    const r = engine.OpenZip(engineOctets(data)) else error { panic(error.Message()) }
+    const got2 = r.ReadText("mimetype") else error { panic(error.Message()) }
+    values.Assert(got2 == "image/openraster")
+    const got3 = r.Read("data/big.bin") else error { panic(error.Message()) }
+    const back = appOctets(got3)
+    values.Assert(back.Size() == big.Size())
+    for i in range(0, big.Size(), 1) {
+        values.Assert(i32.From(back.At(i)) == i32.From(big.At(i)))
+    }
+    values.Assert(i32.From(data.At(30)) == 109)
+}
+
+fn retouchZipCorrupt() void {
+    var data = values.NoOctets()
+    var w = engine.NewZipWriter()
+    w.AddText("mimetype", "image/openraster", false)
+    const big = values.NewOctets(5000)
+    for i in range(0, big.Size(), 1) {
+        big.Set(i, values.ByteOfI32(i % 7))
+    }
+    w.Add("data/big.bin", engineOctets(big), true)
+    data = appOctets(w.Finish())
+    const rand = platform.NewRandWithSeed(11)
+    for round in range(0, 600, 1) {
+        const copy = data.Copy()
+        const flips = 1 + rand.IntRange(0, 6)
+        for i in range(0, flips, 1) {
+            const at = copy.Size() - 1 - rand.IntRange(0, numeric.MinInt(copy.Size(), 120)) if round % 2 == 0 else rand.IntRange(0, copy.Size())
+            copy.Set(at, values.ByteOfI32(rand.IntRange(0, 256)))
+        }
+        const r = engine.OpenZip(engineOctets(copy)) else { continue }
+        const names = r.Names()
+        for i in range(0, names.Len(), 1) {
+            const got = r.Read(names.At(i)) else { break }
+        }
+    }
+}
+
+fn retouchComposite() void {
+    const doc = model.NewRetouchDocument(4, 4)
+    const a = model.NewRetouchLayer("a", model.RetouchLayerKind.Raster)
+    a.SetPixels(retouchEncodedImage(4, 4, 0.800000011920929, 0.20000000298023224, 0.4000000059604645, 1.0))
+    const b = model.NewRetouchLayer("b", model.RetouchLayerKind.Raster)
+    b.SetPixels(retouchEncodedImage(2, 2, 0.20000000298023224, 0.6000000238418579, 1.0, 1.0))
+    b.SetX(1)
+    b.SetY(1)
+    b.SetOpacity(0.5)
+    doc.Layers().Add(a.Clone())
+    doc.Layers().Add(b.Clone())
+    doc.Recomposite()
+    var r = 0.0
+    var g = 0.0
+    var bb = 0.0
+    var al = 0.0
+    retouchEncodedAt(doc.Composite(), 1, 1, &r, &g, &bb, &al)
+    retouchNear(r, 0.5, 2e-3, "normal r")
+    retouchNear(g, 0.4, 2e-3, "normal g")
+    retouchNear(bb, 0.7, 2e-3, "normal b")
+    retouchEncodedAt(doc.Composite(), 0, 0, &r, &g, &bb, &al)
+    retouchNear(r, 0.8, 2e-3, "outside")
+    b.SetOpacity(1.0)
+    b.SetMode(rasters.BlendMode.Multiply)
+    doc.Recomposite()
+    retouchEncodedAt(doc.Composite(), 2, 2, &r, &g, &bb, &al)
+    retouchNear(r, 0.16, 2e-3, "multiply r")
+    retouchNear(g, 0.12, 2e-3, "multiply g")
+    retouchNear(bb, 0.4, 2e-3, "multiply b")
+    const adj = model.NewRetouchLayer("inv", model.RetouchLayerKind.Adjustment)
+    adj.SetAdjustment(model.NewRetouchAdjustment("invert"))
+    adj.SetMask(doc.FullPlane(0.0))
+    adj.Mask().Set(0, 1.0)
+    doc.Layers().Add(adj.Clone())
+    doc.Recomposite()
+    retouchEncodedAt(doc.Composite(), 0, 0, &r, &g, &bb, &al)
+    retouchNear(r, 0.2, 2e-3, "invert masked in")
+    retouchEncodedAt(doc.Composite(), 3, 0, &r, &g, &bb, &al)
+    retouchNear(r, 0.8, 2e-3, "invert masked out")
+    doc.UpdateRect(0, 0, 2, 2)
+    retouchEncodedAt(doc.Composite(), 0, 0, &r, &g, &bb, &al)
+    retouchNear(r, 0.2, 2e-3, "rect recomposite")
+}
+
+fn retouchUndo() void {
+    const doc = retouchSampleDocument()
+    const layer = doc.Layers().At(0)
+    const before = layer.Pixels().Data().At(values.IntOfU64(layer.Pixels().Offset(3, 3)))
+    doc.RecordPixels(layer, 0, 0, 10, 10)
+    layer.Pixels().SetPixel(3, 3, 5.0, 5.0, 5.0, 1.0)
+    doc.Undo()
+    retouchNear(layer.Pixels().Data().At(values.IntOfU64(layer.Pixels().Offset(3, 3))), before, 1e-7, "pixel undo")
+    doc.Redo()
+    retouchNear(layer.Pixels().Data().At(values.IntOfU64(layer.Pixels().Offset(3, 3))), 5.0, 1e-7, "pixel redo")
+    const count = doc.Layers().Size()
+    doc.RecordStructure("delete")
+    doc.RemoveLayer(doc.Layers().At(1))
+    values.Assert(doc.Layers().Size() == count - 1)
+    doc.Undo()
+    values.Assert(doc.Layers().Size() == count)
+    values.Assert(doc.Layers().At(1).Name() == "Group")
+}
+
+fn retouchCompareLayers(a model.RetouchLayer, b model.RetouchLayer, tolerance f64) void {
+    values.Assert(a.Name() == b.Name())
+    values.Assert(a.Kind() == b.Kind())
+    values.Assert(a.Visible() == b.Visible())
+    values.Assert(a.Locked() == b.Locked())
+    values.Assert(a.Mode() == b.Mode())
+    retouchNear(a.Opacity(), b.Opacity(), 1.0 / 250.0, "opacity " + a.Name())
+    values.Assert(a.Mask().IsNull() == b.Mask().IsNull())
+    if !a.Mask().IsNull() {
+        for i in range(0, a.Mask().Size(), 37) {
+            retouchNear(a.Mask().At(i), b.Mask().At(i), 1.0 / 250.0, "mask " + a.Name())
+        }
+    }
+    values.Assert(a.Children().Size() == b.Children().Size())
+    for i in range(0, a.Children().Size(), 1) {
+        retouchCompareLayers(a.Children().At(i), b.Children().At(i), tolerance)
+    }
+    if a.Kind() == model.RetouchLayerKind.Raster {
+        values.Assert(a.X() == b.X() && a.Y() == b.Y())
+        values.Assert(a.Pixels().Width() == b.Pixels().Width() && a.Pixels().Height() == b.Pixels().Height())
+        var y = 0
+        while y < a.Pixels().Height() {
+            var x = 0
+            while x < a.Pixels().Width() {
+                var ar = 0.0
+                var ag = 0.0
+                var ab = 0.0
+                var aa = 0.0
+                var br = 0.0
+                var bg = 0.0
+                var bb = 0.0
+                var ba = 0.0
+                retouchEncodedAt(a.Pixels(), x, y, &ar, &ag, &ab, &aa)
+                retouchEncodedAt(b.Pixels(), x, y, &br, &bg, &bb, &ba)
+                retouchNear(ar, br, tolerance, "r " + a.Name())
+                retouchNear(ag, bg, tolerance, "g " + a.Name())
+                retouchNear(ab, bb, tolerance, "b " + a.Name())
+                retouchNear(aa, ba, tolerance, "a " + a.Name())
+                x += 3
+            }
+            y += 3
+        }
+    }
+}
+
+fn retouchOraRoundtrip() void {
+    const doc = retouchSampleDocument()
+    const text = model.NewRetouchLayer("Caption", model.RetouchLayerKind.Text)
+    text.SetText(model.NewRetouchText())
+    text.Text().SetText("Hello")
+    text.Text().SetFont("Sans Bold 12")
+    text.Text().SetX(2)
+    text.Text().SetY(2)
+    doc.Layers().Add(text.Clone())
+    doc.Recomposite()
+    const got = model.RetouchOraSave(doc) else fault { panic(fault.Message) }
+    const data = got.Clone()
+    const path = values.JoinPath([values.TemporaryDirectory(), "retouch-roundtrip.ora"])
+    const done = values.WriteFile(path, data) else fault { panic(fault.Message) }
+    discard done
+    var readBack = values.NoOctets()
+    const got2 = values.ReadFile(path) else fault { panic(fault.Message) }
+    readBack = got2.Clone()
+    const zip = engine.OpenZip(engineOctets(readBack)) else error { panic(error.Message()) }
+    const got4 = zip.ReadText("mimetype") else error { panic(error.Message()) }
+    values.Assert(got4 == "image/openraster")
+    values.Assert(zip.Has("mergedimage.png") && zip.Has("Thumbnails/thumbnail.png"))
+    const got5 = zip.ReadText("stack.xml") else error { panic(error.Message()) }
+    const stack = strings.Copy(got5)
+    values.Assert(strings.Contains(stack, "composite-op=\"svg:multiply\""))
+    const got6 = model.RetouchOraLoad(readBack) else fault { panic(fault.Message) }
+    const doc2 = got6.Clone()
+    values.Assert(doc2.Width() == 48 && doc2.Height() == 32)
+    values.Assert(doc2.Layers().Size() == doc.Layers().Size())
+    for i in range(0, 4, 1) {
+        retouchCompareLayers(doc.Layers().At(i), doc2.Layers().At(i), 1.0 / 4000.0)
+    }
+    values.Assert(!doc2.Layers().At(2).Adjustment().IsNull())
+    retouchNear(doc2.Layers().At(2).Adjustment().ValueOf("gamma"), 1.4, 1e-6, "gamma")
+    values.Assert(doc2.Layers().At(4).Kind() == model.RetouchLayerKind.Text && doc2.Layers().At(4).Text().Text() == "Hello")
+    for y in range(0, 32, 5) {
+        for x in range(0, 48, 5) {
+            var ar = 0.0
+            var ag = 0.0
+            var ab = 0.0
+            var aa = 0.0
+            var br = 0.0
+            var bg = 0.0
+            var bb = 0.0
+            var ba = 0.0
+            retouchEncodedAt(doc.Composite(), x, y, &ar, &ag, &ab, &aa)
+            retouchEncodedAt(doc2.Composite(), x, y, &br, &bg, &bb, &ba)
+            retouchNear(ar, br, 2e-3, "composite r")
+            retouchNear(ab, bb, 2e-3, "composite b")
+        }
+    }
+    const got7 = model.CodecsLoad(platform.FileForPath(path), 0) else fault { panic(fault.Message) }
+    const decoded = got7.Clone()
+    values.Assert(decoded.Image().Width() == 48 && !decoded.Layers().IsNull() && decoded.Layers().Size() > 0)
+}
+
+fn retouchPsdCorrupt() void {
+    const doc = retouchSampleDocument()
+    discard doc.Layers().RemoveAt(2)
+    doc.Recomposite()
+    var data = values.NoOctets()
+    data = model.RetouchPsdWrite(doc, 8)
+    const rand = platform.NewRandWithSeed(7)
+    for round in range(0, 400, 1) {
+        const copy = data.Copy()
+        if round < 200 {
+            copy.Resize(values.IntOfF64(f64.From(copy.Size() * round) / 200.0))
+        } else {
+            const flips = 1 + rand.IntRange(0, 8)
+            for i in range(0, flips, 1) {
+                copy.Set(rand.IntRange(0, copy.Size()), values.ByteOfI32(rand.IntRange(0, 256)))
+            }
+        }
+        match model.RetouchPsdRead(copy) {
+            Ok(_): {}
+            Err(_): {}
+        }
+        match readPsdMerged(copy) {
+            Ok(_): {}
+            Err(_): {}
+        }
+    }
+}
+
+fn retouchPsdRoundtrip(depth i32) void {
+    const doc = retouchSampleDocument()
+    discard doc.Layers().RemoveAt(2)
+    doc.Recomposite()
+    const data = model.RetouchPsdWrite(doc, depth)
+    const path = values.JoinPath([values.TemporaryDirectory(), "retouch-roundtrip-" + format.I32(depth) + ".psd"])
+    const done = values.WriteFile(path, data) else fault { panic(fault.Message) }
+    discard done
+    const got = model.RetouchPsdRead(data) else fault { panic(fault.Message) }
+    const doc2 = got.Clone()
+    values.Assert(doc2.Width() == 48 && doc2.Height() == 32)
+    values.Assert(doc2.Layers().Size() == doc.Layers().Size())
+    const tol = 1.0 / 250.0 if depth == 8 else 1.0 / 3000.0
+    for i in range(0, doc.Layers().Size(), 1) {
+        retouchCompareLayers(doc.Layers().At(i), doc2.Layers().At(i), tol)
+    }
+    const got2 = readPsdMerged(data) else fault { panic(fault.Message) }
+    const merged = got2.Clone()
+    for y in range(0, 32, 4) {
+        for x in range(0, 48, 4) {
+            var ar = 0.0
+            var ag = 0.0
+            var ab = 0.0
+            var aa = 0.0
+            var br = 0.0
+            var bg = 0.0
+            var bb = 0.0
+            var ba = 0.0
+            retouchEncodedAt(doc.Composite(), x, y, &ar, &ag, &ab, &aa)
+            retouchEncodedAt(merged, x, y, &br, &bg, &bb, &ba)
+            retouchNear(ar, br, tol * 2.0, "merged r")
+            retouchNear(ag, bg, tol * 2.0, "merged g")
+        }
+    }
+    const got3 = model.CodecsLoad(platform.FileForPath(path), 0) else fault { panic(fault.Message) }
+    const decoded = got3.Clone()
+    values.Assert(decoded.Format() == "psd" && decoded.Image().Width() == 48)
+}
+
+fn retouchPsd8() void {
+    retouchPsdRoundtrip(8)
+}
+
+fn retouchPsd16() void {
+    retouchPsdRoundtrip(16)
+}
+
+fn retouchCheckMagick(name String, tol f64, alpha f64) void {
+    var data = values.NoOctets()
+    const got = values.ReadFile(values.JoinPath([retouchFixtures(), "retouch", strings.Copy(name)])) else fault { panic(fault.Message) }
+    data = got.Clone()
+    const got2 = model.RetouchPsdRead(data) else fault { panic(fault.Message) }
+    const doc = got2.Clone()
+    values.Assert(doc.Width() == 64 && doc.Height() == 48)
+    values.Assert(doc.Layers().Size() == 2)
+    values.Assert(doc.Layers().At(0).Name() == "Base" && doc.Layers().At(1).Name() == "Blue")
+    values.Assert(doc.Layers().At(1).X() == 10 && doc.Layers().At(1).Y() == 8)
+    values.Assert(doc.Layers().At(1).Pixels().Width() == 20 && doc.Layers().At(1).Pixels().Height() == 16)
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var a = 0.0
+    retouchEncodedAt(doc.Layers().At(1).Pixels(), 3, 3, &r, &g, &b, &a)
+    retouchNear(values.Single(r * 255.0), 20.0, 255.0 * tol, "blue r")
+    retouchNear(values.Single(b * 255.0), 220.0, 255.0 * tol, "blue b")
+    retouchNear(a, alpha, 0.002, "blue alpha")
+    if alpha > 0.1 {
+        retouchEncodedAt(doc.Composite(), 15, 12, &r, &g, &b, &a)
+        retouchNear(values.Single(r * 255.0), 110.0, 2.0, "merged r")
+        retouchNear(values.Single(g * 255.0), 35.0, 2.0, "merged g")
+        retouchNear(values.Single(b * 255.0), 130.0, 2.0, "merged b")
+    }
+    const got3 = readPsdMerged(data) else fault { panic(fault.Message) }
+    const merged = got3.Clone()
+    retouchEncodedAt(merged, 15, 12, &r, &g, &b, &a)
+    retouchNear(values.Single(r * 255.0), 110.0, 2.0, "stored merged r")
+}
+
+fn retouchPsdMagick() void {
+    retouchCheckMagick("magick-layers8.psd", 1.0 / 250.0, 127.0 / 255.0)
+    retouchCheckMagick("magick-layers16.psd", 1.0 / 2000.0, 128.0 / 65535.0)
+}
+
+fn retouchArea(plane samples.Singles) f64 {
+    var s = 0.0
+    for v in plane.Items() {
+        s += v
+    }
+    return s
+}
+
+fn retouchSelection() void {
+    const w = 100
+    const h = 80
+    const rect = Rect(w, h, 10.5, 10.0, 20.0, 30.0)
+    retouchNear(retouchArea(rect), 600.0, 1e-3, "rect area")
+    const ell = Ellipse(w, h, 20.0, 20.0, 40.0, 40.0)
+    retouchNear(retouchArea(ell), numeric.Pi() * 400.0, 15.0, "ellipse area")
+    const tri = Polygon(w, h, samples.DoublesOf([0.0, 0.0, 60.0, 0.0, 0.0, 40.0]))
+    retouchNear(retouchArea(tri), 1200.0, 6.0, "triangle area")
+    const inv = Invert(rect, w, h)
+    retouchNear(retouchArea(inv), f64.From(w * h - 600), 1e-3, "invert")
+    const add = Combine(rect, Rect(w, h, 20.5, 10.0, 20.0, 30.0), SelectionOp.Add)
+    retouchNear(retouchArea(add), 900.0, 1e-3, "add")
+    const inter = Combine(rect, Rect(w, h, 20.5, 10.0, 20.0, 30.0), SelectionOp.Intersect)
+    retouchNear(retouchArea(inter), 300.0, 1e-3, "intersect")
+    const sub = Combine(rect, Rect(w, h, 20.5, 10.0, 20.0, 30.0), SelectionOp.Subtract)
+    retouchNear(retouchArea(sub), 300.0, 1e-3, "subtract")
+    const square = Rect(w, h, 30.0, 30.0, 20.0, 20.0)
+    const grown = Expand(square, w, h, 5.0)
+    retouchNear(retouchArea(grown), 900.0 - (4.0 - numeric.Pi()) * 25.0, 40.0, "expand")
+    const shrunk = Expand(square, w, h, -5.0)
+    retouchNear(retouchArea(shrunk), 100.0, 15.0, "contract")
+    const img = retouchEncodedImage(w, h, 0.10000000149011612, 0.10000000149011612, 0.10000000149011612, 1.0)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const left = x < 30
+            const right = x >= 70
+            if left || right {
+                var r = 0.0
+                var g = 0.0
+                var b = 0.0
+                model.PixelToWorking(0.8999999761581421, 0.20000000298023224, 0.20000000298023224, &r, &g, &b)
+                img.SetPixel(x, y, r, g, b, 1.0)
+            }
+        }
+    }
+    const wand = MagicWand(img, 5, 5, 0.1, true)
+    retouchNear(retouchArea(wand), f64.From(30 * h), 1e-3, "wand contiguous")
+    const global = MagicWand(img, 5, 5, 0.1, false)
+    retouchNear(retouchArea(global), f64.From(60 * h), 1e-3, "wand global")
+    const quick = QuickSelect(img, samples.NoSingles(), samples.DoublesOf([50.0, 40.0, 52.0, 40.0]), 4.0, false)
+    var inside = 0.0
+    var outside = 0.0
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            if x >= 32 && x < 68 {
+                inside += quick.At(y * w + x)
+            }
+            if x < 28 || x >= 72 {
+                outside += quick.At(y * w + x)
+            }
+        }
+    }
+    values.Assert(inside > f64.From(36 * h) * 0.95)
+    values.Assert(outside < 10.0)
+    const feathered = Feather(rect, w, h, 3.0)
+    retouchNear(retouchArea(feathered), 600.0, 5.0, "feather preserves area")
+    const lum = LuminanceRange(img, 0.5, 1.0, 0.0)
+    retouchNear(retouchArea(lum), 0.0, 1e-3, "luminance range")
+}
+
+fn retouchLiquify() void {
+    const src = retouchNoiseImage(64, 40, 3)
+    const liq = NewRetouchLiquify(src)
+    values.Assert(liq.IsIdentity())
+    const outImg = liq.Render()
+    var i u64 = 0
+    while i < values.UlongOfI32(src.Data().Size()) {
+        values.Assert(outImg.Data().At(values.IntOfU64(i)) == src.Data().At(values.IntOfU64(i)))
+        i = values.AddU64(i, 1)
+    }
+    liq.ApplyBrush(LiquifyBrush.Bloat, 32.0, 20.0, 0.0, 0.0, 15.0, 1.0)
+    values.Assert(!liq.IsIdentity())
+    const bloated = liq.Render()
+    var changed = false
+    var i2 u64 = 0
+    while i2 < values.UlongOfI32(src.Data().Size()) {
+        if numeric.Abs(values.Single(bloated.Data().At(values.IntOfU64(i2)) - src.Data().At(values.IntOfU64(i2)))) > 1e-4 {
+            changed = true
+        }
+        i2 = values.AddU64(i2, 1)
+    }
+    values.Assert(changed)
+    retouchNear(bloated.Data().At(values.IntOfU64(bloated.Offset(32, 20))), src.Data().At(values.IntOfU64(src.Offset(32, 20))), 1e-5, "center fixed")
+    for k in range(0, 60, 1) {
+        liq.ApplyBrush(LiquifyBrush.Reconstruct, 32.0, 20.0, 0.0, 0.0, 40.0, 1.0)
+    }
+    var maxD = 0.0
+    var i3 u64 = 0
+    while i3 < values.UlongOfI32(liq.Dx().Size()) {
+        maxD = numeric.Max(maxD, numeric.Max(numeric.Abs(liq.Dx().At(values.IntOfU64(i3))), numeric.Abs(liq.Dy().At(values.IntOfU64(i3)))))
+        i3 = values.AddU64(i3, 1)
+    }
+    values.Assert(maxD < 0.05)
+    liq.Reset()
+    liq.Freeze().Set(20 * liq.GridW() + 32, 1.0)
+    liq.ApplyBrush(LiquifyBrush.Forward, 32.0, 20.0, 5.0, 0.0, 10.0, 1.0)
+    retouchNear(liq.Dx().At(20 * liq.GridW() + 32), 0.0, 1e-6, "frozen")
+}
+
+fn retouchMesh() void {
+    const src = retouchNoiseImage(30, 20, 11)
+    const corners = samples.DoublesOf([0.0, 0.0, 30.0, 0.0, 30.0, 20.0, 0.0, 20.0])
+    const mesh = MeshFromQuad(corners, 8)
+    const outImg = RetouchMeshRender(src, mesh, 8, 30, 20)
+    for y in range(1, 19, 1) {
+        for x in range(1, 29, 1) {
+            for c in range(0, 4, 1) {
+                retouchNear(outImg.Data().At(values.IntOfU64(values.AddU64(outImg.Offset(x, y), values.UlongOfI32(c)))), src.Data().At(values.IntOfU64(values.AddU64(src.Offset(x, y), values.UlongOfI32(c)))), 1e-4, "mesh identity")
+            }
+        }
+    }
+    const shifted = samples.DoublesOf([5.0, 3.0, 35.0, 3.0, 35.0, 23.0, 5.0, 23.0])
+    const moved = RetouchMeshRender(src, MeshFromQuad(shifted, 8), 8, 40, 30)
+    for c in range(0, 3, 1) {
+        retouchNear(moved.Data().At(values.IntOfU64(values.AddU64(moved.Offset(15, 13), values.UlongOfI32(c)))), src.Data().At(values.IntOfU64(values.AddU64(src.Offset(10, 10), values.UlongOfI32(c)))), 1e-4, "mesh translate")
+    }
+    const hm = Homography(samples.DoublesOf([0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]), samples.DoublesOf([0.0, 0.0, 2.0, 0.0, 2.0, 1.0, 0.0, 1.0]))
+    var u = 0.0
+    var v = 0.0
+    Project(hm, 0.5, 0.5, &u, &v)
+    retouchNear(u, 1.0, 1e-9, "homography u")
+    retouchNear(v, 0.5, 1e-9, "homography v")
+}
+
+fn retouchFrequencySeparation() void {
+    const doc = model.NewRetouchDocument(40, 30)
+    const layer = model.NewRetouchLayer("Photo", model.RetouchLayerKind.Raster)
+    layer.SetPixels(retouchNoiseImage(40, 30, 21))
+    doc.Layers().Add(layer.Clone())
+    doc.Recomposite()
+    const original = doc.Composite().Copy()
+    const made = FrequencySeparation(doc, layer, 3.0)
+    layer.SetVisible(false)
+    doc.Layers().Add(made.At(0))
+    doc.Layers().Add(made.At(1))
+    doc.Recomposite()
+    values.Assert(made.At(1).Mode() == rasters.BlendMode.LinearLight)
+    for y in range(0, 30, 1) {
+        for x in range(0, 40, 1) {
+            var ar = 0.0
+            var ag = 0.0
+            var ab = 0.0
+            var aa = 0.0
+            var br = 0.0
+            var bg = 0.0
+            var bb = 0.0
+            var ba = 0.0
+            retouchEncodedAt(original, x, y, &ar, &ag, &ab, &aa)
+            retouchEncodedAt(doc.Composite(), x, y, &br, &bg, &bb, &ba)
+            retouchNear(ar, br, 2e-3, "freq r")
+            retouchNear(ag, bg, 2e-3, "freq g")
+            retouchNear(ab, bb, 2e-3, "freq b")
+        }
+    }
+}
+
+fn retouchAdjustments() void {
+    const a = model.NewRetouchAdjustment("black-white")
+    var r = 0.5
+    var g = 0.5
+    var b = 0.5
+    a.Pixel(&r, &g, &b)
+    retouchNear(r, 0.5, 1e-6, "bw gray")
+    r = 1.0
+    g = 0.0
+    b = 0.0
+    a.Pixel(&r, &g, &b)
+    retouchNear(r, 0.4, 1e-6, "bw red")
+    values.Assert(r == g && g == b)
+    const lv = model.NewRetouchAdjustment("levels")
+    lv.Put("input-black", 0.2)
+    lv.Put("input-white", 0.8)
+    r = 0.5
+    g = 0.20000000298023224
+    b = 0.800000011920929
+    lv.Pixel(&r, &g, &b)
+    retouchNear(r, 0.5, 1e-5, "levels mid")
+    retouchNear(g, 0.0, 1e-5, "levels black")
+    retouchNear(b, 1.0, 1e-5, "levels white")
+    const hs = model.NewRetouchAdjustment("hue-saturation")
+    hs.Put("saturation", -1.0)
+    r = 0.8999999761581421
+    g = 0.10000000149011612
+    b = 0.30000001192092896
+    hs.Pixel(&r, &g, &b)
+    retouchNear(r, g, 1e-5, "desaturate")
+    const got = model.RetouchAdjustmentFromJson(lv.ToJson()) else fault { panic(fault.Message) }
+    const back = got.Clone()
+    retouchNear(back.ValueOf("input-white"), 0.8, 1e-9, "json")
+    const packed = engine.PackBits(engineOctets(values.OctetsOfInts([1, 1, 1, 1, 2, 3, 4, 4, 5])), 0, 9)
+    values.Assert(packed.Len() < 9)
+}
+
+fn retouchBrushAndHealFallback() void {
+    const img = retouchEncodedImage(20, 20, 0.5, 0.5, 0.5, 1.0)
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    model.PixelToWorking(1.0, 0.0, 0.0, &r, &g, &b)
+    PaintDab(img, 0, 0, 10.0, 10.0, 4.0, 1.0, r, g, b, 1.0, samples.NoSingles(), 20, false)
+    var er = 0.0
+    var eg = 0.0
+    var eb = 0.0
+    var ea = 0.0
+    retouchEncodedAt(img, 10, 10, &er, &eg, &eb, &ea)
+    retouchNear(er, 1.0, 1e-3, "paint")
+    retouchEncodedAt(img, 0, 0, &er, &eg, &eb, &ea)
+    retouchNear(er, 0.5, 1e-3, "paint outside")
+    const src = retouchNoiseImage(20, 20, 5)
+    const dst = retouchEncodedImage(20, 20, 0.0, 0.0, 0.0, 1.0)
+    CloneDab(dst, 0, 0, src, 10.0, 10.0, 3.0, 2.0, 3.0, 1.0, 1.0, samples.NoSingles(), 20, samples.NoSingles())
+    for c in range(0, 3, 1) {
+        retouchNear(dst.Data().At(values.IntOfU64(values.AddU64(dst.Offset(10, 10), values.UlongOfI32(c)))), src.Data().At(values.IntOfU64(values.AddU64(src.Offset(13, 12), values.UlongOfI32(c)))), 1e-5, "clone")
+    }
+}
+
+fn retouchSvgExport() void {
+    const got = RetouchExternalSvgWithImage(retouchEncodedImage(8, 6, 1.0, 0.0, 0.0, 1.0), "a<b") else fault { panic(fault.Message) }
+    const svg = strings.Copy(got)
+    values.Assert(strings.Contains(svg, "viewBox=\"0 0 8 6\""))
+    values.Assert(strings.Contains(svg, "data:image/png;base64,"))
+    values.Assert(strings.Contains(svg, "a&lt;b"))
+}
+
+fn retouchFillVariants() void {
+    const w = 80
+    const h = 60
+    const img = rasters.NewFloatImage(w, h)
+    const rand = platform.NewRandWithSeed(17)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const v = values.Single(0.20000000298023224 + values.Single(0.5 * values.Single(rand.NextDouble())))
+            img.SetPixel(x, y, v, values.Single(v * 0.8999999761581421), values.Single(v * 0.5), 1.0)
+        }
+    }
+    const mask = Rect(w, h, 30.0, 22.0, 14.0, 12.0)
+    const original = img.Copy()
+    const results = cells.Handles<rasters.FloatImage>()
+    for variant in range(0, 3, 1) {
+        var ox = 0
+        var oy = 0
+        const piece = FillVariant(img, mask, variant, &ox, &oy)
+        var i u64 = 0
+        while i < values.UlongOfI32(img.Data().Size()) {
+            values.Assert(img.Data().At(values.IntOfU64(i)) == original.Data().At(values.IntOfU64(i)))
+            i = values.AddU64(i, 1)
+        }
+        const outImg = original.Copy()
+        ApplyVariant(outImg, mask, piece, ox, oy)
+        for y in range(0, h, 1) {
+            for x in range(0, w, 1) {
+                const inside = mask.At(y * w + x) > 0.0
+                const o = outImg.Offset(x, y)
+                if !inside {
+                    values.Assert(outImg.Data().At(values.IntOfU64(o)) == original.Data().At(values.IntOfU64(o)))
+                } else {
+                    values.Assert(outImg.Data().At(values.IntOfU64(o)) >= 0.1899999976158142 && outImg.Data().At(values.IntOfU64(o)) <= 0.7099999785423279)
+                }
+            }
+        }
+        results.Add(outImg.Clone())
+    }
+    var differing = 0
+    for i in range(1, results.Size(), 1) {
+        var diff = 0.0
+        var k u64 = 0
+        while k < values.UlongOfI32(results.At(0).Data().Size()) {
+            diff += numeric.Abs(values.Single(results.At(i).Data().At(values.IntOfU64(k)) - results.At(0).Data().At(values.IntOfU64(k))))
+            k = values.AddU64(k, 1)
+        }
+        if diff > 0.5 {
+            differing += 1
+        }
+    }
+    values.Assert(differing >= 1)
+}
+
+fn retouchWaitFor(done RetouchCheck, seconds i32) bool {
+    const loop = fibers.NewMainLoop()
+    const ok = values.NewFlagVar(false)
+    const loop2 = loop.Clone()
+    const timeoutValue = sit.AddTimeoutSeconds(0, values.UintOfI32(seconds), fn() bool capture($loop2) {
+        loop2.Quit()
+        return false
+    })
+    const done2 = done.Clone()
+    const ok2 = ok.Clone()
+    const loop3 = loop.Clone()
+    const poll = sit.AddTimeout(0, 50, fn() bool capture($done2, $ok2, $loop3) {
+        if done2.Call() {
+            ok2.Set(true)
+            loop3.Quit()
+            return false
+        }
+        return true
+    })
+    loop.Run()
+    discard sit.RemoveSource(timeoutValue)
+    if !ok.Get() {
+        discard sit.RemoveSource(poll)
+    }
+    return ok.Get()
+}
+
+fn retouchExternalRoundtrip() void {
+    const dir = values.JoinPath([values.TemporaryDirectory(), "retouch-external-" + values.NewUuid()])
+    const doc = model.RetouchDocumentFromImage(retouchEncodedImage(40, 30, 0.20000000298023224, 0.4000000059604645, 0.6000000238418579, 1.0), "Base")
+    const ext = NewRetouchExternal()
+    const got = values.NewVar<rasters.FloatImage>(rasters.NoFloatImage(), fn(value rasters.FloatImage) rasters.FloatImage { value.Clone() })
+    const got2 = got.Clone()
+    discard ext.OnReturned(fn(img rasters.FloatImage) void capture($got2) {
+        got2.Set(img.Clone())
+    })
+    const got3 = ext.Prepare(doc, RetouchExternalDrawId(), "photo", .Some(strings.Copy(dir))) else fault { panic(fault.Message) }
+    const file = got3.Clone()
+    values.Assert(cells.IsText(file.GetBasename(), "photo.ora"))
+    var exported = values.NoOctets()
+    const got4 = values.ReadFile(cells.OrEmpty(file.GetPath())) else fault { panic(fault.Message) }
+    exported = got4.Clone()
+    const got5 = model.RetouchOraLoad(exported) else fault { panic(fault.Message) }
+    const roundtrip = got5.Clone()
+    values.Assert(roundtrip.Width() == 40 && roundtrip.Layers().Size() == 1)
+    const edited = model.RetouchDocumentFromImage(retouchEncodedImage(40, 30, 0.8999999761581421, 0.10000000149011612, 0.10000000149011612, 1.0), "Painted")
+    const extra = model.NewRetouchLayer("Stroke", model.RetouchLayerKind.Raster)
+    extra.SetPixels(retouchEncodedImage(10, 10, 0.0, 1.0, 0.0, 1.0))
+    extra.SetX(5)
+    extra.SetY(5)
+    edited.Layers().Add(extra.Clone())
+    edited.Recomposite()
+    const partial = cells.OrEmpty(file.GetPath()) + ".tmp"
+    const got6 = model.RetouchOraSave(edited) else fault { panic(fault.Message) }
+    const done = values.WriteFile(partial, got6) else fault { panic(fault.Message) }
+    discard done
+    discard values.RenameFile(partial, cells.OrEmpty(file.GetPath()))
+    const got7 = got.Clone()
+    values.Assert(retouchWaitFor(retouchNewSourceFunc(fn() bool capture($got7) {
+        !got7.Get().IsNull()
+    }), 10))
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var a = 0.0
+    retouchEncodedAt(got.Get(), 20, 20, &r, &g, &b, &a)
+    retouchNear(r, 0.9, 5e-3, "draw return r")
+    retouchEncodedAt(got.Get(), 8, 8, &r, &g, &b, &a)
+    retouchNear(g, 1.0, 5e-3, "draw return stroke")
+    ext.Stop()
+}
+
+fn retouchOpenDocumentColors() void {
+    retouchCheckOpenColors("colors.png", 1.5)
+    retouchCheckOpenColors("colors.jpg", 4.0)
+}
+
+fn retouchCheckOpenColors(name String, tol f64) void {
+    const file = platform.FileForPath(values.JoinPath([retouchFixtures(), "retouch", strings.Copy(name)]))
+    const got = model.RetouchDocumentOpen(file) else fault { panic(fault.Message) }
+    const doc = got.Clone()
+    values.Assert(doc.Width() == 64 && doc.Height() == 40)
+    for y in range(0, 40, 7) {
+        for x in range(0, 64, 9) {
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var a = 0.0
+            retouchEncodedAt(doc.Composite(), x, y, &r, &g, &b, &a)
+            retouchNear(values.Single(r * 255.0), f64.From(numeric.MinInt(255, x * 4)), tol, "open r " + name)
+            retouchNear(values.Single(g * 255.0), f64.From(numeric.MinInt(255, y * 6)), tol, "open g " + name)
+            retouchNear(values.Single(b * 255.0), f64.From(x * y % 256), tol * 3.0, "open b " + name)
+        }
+    }
+}
+
+test "/retouch/zip" { retouchZip() }
+
+test "/retouch/zip-corrupt" { retouchZipCorrupt() }
+
+test "/retouch/composite" { retouchComposite() }
+
+test "/retouch/undo" { retouchUndo() }
+
+test "/retouch/ora" { retouchOraRoundtrip() }
+
+test "/retouch/psd8" { retouchPsd8() }
+
+test "/retouch/psd16" { retouchPsd16() }
+
+test "/retouch/psd-imagemagick" { retouchPsdMagick() }
+
+test "/retouch/psd-corrupt" { retouchPsdCorrupt() }
+
+test "/retouch/selection" { retouchSelection() }
+
+test "/retouch/liquify" { retouchLiquify() }
+
+test "/retouch/mesh" { retouchMesh() }
+
+test "/retouch/frequency" { retouchFrequencySeparation() }
+
+test "/retouch/adjustments" { retouchAdjustments() }
+
+test "/retouch/brush" { retouchBrushAndHealFallback() }
+
+test "/retouch/svg" { retouchSvgExport() }
+
+test "/retouch/fill-variants" { retouchFillVariants() }
+
+test "/retouch/open-colors" { retouchOpenDocumentColors() }
+
+test "/retouch/external-roundtrip" { retouchExternalRoundtrip() }

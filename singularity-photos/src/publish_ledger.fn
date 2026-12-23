@@ -83,7 +83,7 @@ struct PublishLedger implements cells.Handle<PublishLedger> {
 
     fn Save(self) Result<bool, values.Fault> {
         discard values.MakeDirectories(PublishLedgerDir())
-        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Object)
         node.SetObject(self.Entries())
         const gen = jsondoc.NewGenerator()
         gen.SetPretty(true)

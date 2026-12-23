@@ -1,0 +1,87 @@
+package photos
+
+import photos.model
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.platform
+import sinty.rasters
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+fn pluginsTmpDir() String { scratchFolder("plugins") }
+
+fn pluginsPlugins() void {
+    if values.EnvironmentText("SINGULARITY_PHOTOS_PLUGIN_PATH").IsNone() {
+        values.Print("# the sample plugin is not built
+")
+        return
+    }
+    discard platform.SetEnvironment("PHOTOS_SAMPLE_EXPORT_DIR", values.JoinPath([pluginsTmpDir(), "delivered"]), true)
+    const host = PhotosPluginHostGetDefault()
+    values.Assert(host.LoadedModules().Contains("sample-tools"))
+    values.Assert(host.Filters().Size() >= 1)
+    values.Assert(host.ExportDestinations().Size() >= 1)
+    values.Assert(host.MetadataProviders().Size() >= 1)
+    const img = rasters.NewFloatImageFilled(4, 4, 0.20000000298023224, 0.5, 0.800000011920929, 1.0)
+    host.ApplyFilter("sample-warm-film", img, 1.0)
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var a = 0.0
+    img.GetPixel(1, 1, &r, &g, &b, &a)
+    values.Assert(r > 0.20000000298023224 && b < 0.800000011920929)
+    const p = values.JoinPath([pluginsTmpDir(), "x.png"])
+    const done = values.WriteFile(p, model.EncodePng(img, 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    const dest = host.FindDestination("sample-copy-folder")
+    values.Assert(!dest.IsNull())
+    const loop = fibers.NewMainLoop()
+    const dest2 = dest.Clone()
+    const p2 = strings.Copy(p)
+    const loop2 = loop.Clone()
+    fibers.Start(fn() void capture($dest2, $p2, $loop2) {
+        const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        items.Add(platform.FileForPath(p2))
+        const outcome = dest2.Deliver(items, streams.NoCancellable())
+        const done2 = outcome else fault { panic(fault.Message) }
+        discard done2
+        loop2.Quit()
+    })
+    loop.Run()
+    values.Assert(values.FileExists(values.JoinPath([pluginsTmpDir(), "delivered", "x.png"])))
+    const facts = host.MetadataProviders().At(0)
+    values.Assert(cells.IsText(facts.Read(platform.FileForPath(p), "extension"), "png"))
+    const s = NewExportSettings()
+    s.SetFilter("sample-warm-film")
+    s.SetFilterAmount(1.0)
+    s.SetFormat("png")
+    s.SetDestination("folder")
+    s.SetFolder(values.JoinPath([pluginsTmpDir(), "out"]))
+    const srcImg = rasters.NewFloatImageFilled(4, 4, 0.20000000298023224, 0.5, 0.800000011920929, 1.0)
+    const src = values.JoinPath([pluginsTmpDir(), "src.png"])
+    const done3 = values.WriteFile(src, model.EncodePng(srcImg, 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done3
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(platform.FileForPath(src))
+    const results = ExportEngineRun(items, s, streams.NoCancellable(), NoExportProgress())
+    values.Assert(results.At(0).Ok())
+    const got = appcore.ReadTexture(cells.OrEmpty(results.At(0).Target().GetPath())) else fault { panic(fault.Message) }
+    const outImg = rasters.FloatImageFromTexture(got, false)
+    const got2 = appcore.ReadTexture(src) else fault { panic(fault.Message) }
+    const inImg = rasters.FloatImageFromTexture(got2, false)
+    var r1 = 0.0
+    var g1 = 0.0
+    var b1 = 0.0
+    var a1 = 0.0
+    var r0 = 0.0
+    var g0 = 0.0
+    var b0 = 0.0
+    var a0 = 0.0
+    outImg.GetPixel(1, 1, &r1, &g1, &b1, &a1)
+    inImg.GetPixel(1, 1, &r0, &g0, &b0, &a0)
+    values.Assert(b1 < values.Single(b0 - 0.019999999552965164))
+}
+
+test "/output/plugins/sample" { pluginsPlugins() }

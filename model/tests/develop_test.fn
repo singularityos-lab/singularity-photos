@@ -1,0 +1,577 @@
+package photos.model
+
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import std.format
+
+fn developNear(got f64, want f64, tolerance f64) void {
+    if numeric.Abs(got - want) > tolerance {
+        values.PrintError("got " + i18n.FormatFixed(got, 6) + " want " + i18n.FormatFixed(want, 6) + " (tolerance " + i18n.FormatFixed(tolerance, 6) + ")\n")
+        panic("not reached")
+    }
+}
+
+fn developPhotoFromSrgb(w i32, h i32, r u8, g u8, b u8) DecodedPhoto {
+    const px = values.NewOctets(w * h * 4)
+    for i in range(0, w * h, 1) {
+        px.Set(i * 4, r)
+        px.Set(i * 4 + 1, g)
+        px.Set(i * 4 + 2, b)
+        px.Set(i * 4 + 3, 255)
+    }
+    return NewDecodedPhoto(FromSrgb8(px, w, h, w * 4, true))
+}
+
+fn developGradientPhoto(w i32, h i32) DecodedPhoto {
+    const px = values.NewOctets(w * h * 4)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const i = (y * w + x) * 4
+            px.Set(i, values.ByteOfI32(x * 255 / numeric.MaxInt(1, w - 1)))
+            px.Set(i + 1, values.ByteOfI32(y * 255 / numeric.MaxInt(1, h - 1)))
+            px.Set(i + 2, values.ByteOfI32((x + y) * 97 % 256))
+            px.Set(i + 3, 255)
+        }
+    }
+    return NewDecodedPhoto(FromSrgb8(px, w, h, w * 4, true))
+}
+
+fn developSrgbAt(working rasters.FloatImage, x i32, y i32, &r i32, &g i32, &b i32) void {
+    const enc = ToSrgbEncoded(working.Cropped(x, y, 1, 1))
+    r = values.IntOfF64(numeric.Round(values.Single(numeric.Clamp(enc.Data().At(0), 0.0, 1.0) * 255.0)))
+    g = values.IntOfF64(numeric.Round(values.Single(numeric.Clamp(enc.Data().At(1), 0.0, 1.0) * 255.0)))
+    b = values.IntOfF64(numeric.Round(values.Single(numeric.Clamp(enc.Data().At(2), 0.0, 1.0) * 255.0)))
+}
+
+fn developIdentity() void {
+    const src = developGradientPhoto(37, 23)
+    const outImg = DevelopPipelineRender(src, NewEditParams(), NewRenderOptions(), NoDevelopCache())
+    values.Assert(outImg.Width() == 37 && outImg.Height() == 23)
+    for y in range(0, 23, 3) {
+        for x in range(0, 37, 5) {
+            var r = 0
+            var g = 0
+            var b = 0
+            var r0 = 0
+            var g0 = 0
+            var b0 = 0
+            developSrgbAt(outImg, x, y, &r, &g, &b)
+            developSrgbAt(src.Image(), x, y, &r0, &g0, &b0)
+            developNear(f64.From(r), f64.From(r0), 1.0, "")
+            developNear(f64.From(g), f64.From(g0), 1.0, "")
+            developNear(f64.From(b), f64.From(b0), 1.0, "")
+        }
+    }
+}
+
+fn developExposureLinear() void {
+    const src = developPhotoFromSrgb(4, 4, 100, 60, 30)
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Exposure, 0.5)
+    const outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    for c in range(0, 3, 1) {
+        developNear(outImg.Data().At(c), src.Image().Data().At(c) * 2.0, 1e-4, "")
+    }
+    p.SetValue(Adjustment.Exposure, 2.5)
+    values.Assert(p.GetValue(Adjustment.Exposure) == 2.5)
+    p.SetValue(Adjustment.Exposure, 9.0)
+    values.Assert(p.GetValue(Adjustment.Exposure) == 2.5)
+}
+
+fn developGeometry() void {
+    const src = developGradientPhoto(40, 20)
+    var p = NewEditParams()
+    p.Rotate(1)
+    var outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    values.Assert(outImg.Width() == 20 && outImg.Height() == 40)
+    const oldImg = NewEditImage(40, 20)
+    for y in range(0, 20, 1) {
+        for x in range(0, 40, 1) {
+            oldImg.SetPixel(x, y, values.ByteOfI32(x), values.ByteOfI32(y), 0, 255)
+        }
+    }
+    var sx = 0.0
+    var sy = 0.0
+    const g = NewGeometryMap(p, 40, 20, 0, true)
+    g.Map(3.5, 7.5, &sx, &sy)
+    var ox = 0.0
+    var oy = 0.0
+    MapPoint(p, 40, 20, 3.5, 7.5, &ox, &oy)
+    developNear(sx, ox, 1e-9, "")
+    developNear(sy, oy, 1e-9, "")
+    var bx = 0.0
+    var by = 0.0
+    g.SourceToOutput(sx, sy, &bx, &by)
+    developNear(bx, 3.5, 1e-6, "")
+    developNear(by, 7.5, 1e-6, "")
+    p = NewEditParams()
+    p.SetCrop(0.25, 0.5, 0.5, 0.5)
+    p.SetStraighten(5.0)
+    outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    values.Assert(outImg.Width() == 20 && outImg.Height() == 10)
+    const preview = DevelopPipelineRender(src, p, NewRenderOptionsPreview(8), NoDevelopCache())
+    values.Assert(preview.Width() == 8 && preview.Height() == 4)
+    const g2 = NewGeometryMap(p, 40, 20, 0, true)
+    g2.Map(4.2, 3.3, &sx, &sy)
+    g2.SourceToOutput(sx, sy, &bx, &by)
+    developNear(bx, 4.2, 1e-6, "")
+    developNear(by, 3.3, 1e-6, "")
+}
+
+fn developTransformHomography() void {
+    const d = NewDevelopSettings()
+    values.Assert(IsIdentity(TransformHomography(d, 100, 50)))
+    d.Set("transform.vertical", 0.5)
+    const hm = TransformHomography(d, 100, 50)
+    values.Assert(!IsIdentity(hm))
+    const fw = Forward(0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 100, 50)
+    const px = 30.0
+    const py = 10.0
+    const fz = fw.At(6) * px + fw.At(7) * py + fw.At(8)
+    const ox = (fw.At(0) * px + fw.At(1) * py + fw.At(2)) / fz
+    const oy = (fw.At(3) * px + fw.At(4) * py + fw.At(5)) / fz
+    const bz = hm.At(6) * ox + hm.At(7) * oy + hm.At(8)
+    developNear((hm.At(0) * ox + hm.At(1) * oy + hm.At(2)) / bz, px, 1e-6, "")
+    developNear((hm.At(3) * ox + hm.At(4) * oy + hm.At(5)) / bz, py, 1e-6, "")
+    const wt = hm.At(6) * 0.0 + hm.At(7) * 0.0 + hm.At(8)
+    const wb = hm.At(6) * 0.0 + hm.At(7) * 50.0 + hm.At(8)
+    values.Assert(wt != wb)
+    const p = NewEditParams()
+    p.Develop().Set("transform.rotate", 3.0)
+    values.Assert(p.HasGeometry())
+    const src = developGradientPhoto(30, 20)
+    const outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    values.Assert(outImg.Width() == 30 && outImg.Height() == 20)
+}
+
+fn developCurves() void {
+    const c = NewCurvePoints()
+    values.Assert(c.IsIdentity())
+    var lut = c.Lut(256)
+    developNear(lut.At(128), 128.0 / 255.0, 1e-6, "")
+    c.Add(0.25, 0.15)
+    c.Add(0.75, 0.85)
+    lut = c.Lut(1024)
+    developNear(lut.At(values.IntOfF64(0.25 * 1023.0)), 0.15, 0.01, "")
+    developNear(lut.At(values.IntOfF64(0.75 * 1023.0)), 0.85, 0.01, "")
+    for i in range(1, 1024, 1) {
+        values.Assert(lut.At(i) >= lut.At(i - 1) - 1e-6)
+    }
+    const d = NewDevelopSettings()
+    d.Set("tone.shadows", 1.0)
+    const pl = ParametricLut(d)
+    values.Assert(pl.At(100) > values.Single(100.0 / 1023.0))
+    developNear(pl.At(0), 0.0, 1e-6, "")
+    developNear(pl.At(1023), 1.0, 1e-6, "")
+    for i in range(1, 1024, 1) {
+        values.Assert(pl.At(i) >= pl.At(i - 1))
+    }
+    for i in range(1, 100, 1) {
+        const e = values.Single(f64.From(i) / 100.0)
+        values.Assert(ContrastCurve(e, 1.0) >= ContrastCurve(values.Single(f64.From(i - 1) / 100.0), 1.0))
+        values.Assert(ContrastCurve(e, -1.0) >= ContrastCurve(values.Single(f64.From(i - 1) / 100.0), -1.0))
+    }
+    developNear(ContrastCurve(0.5, 1.0), 0.5, 1e-6, "")
+    values.Assert(ContrastCurve(0.20000000298023224, 1.0) < 0.20000000298023224)
+    values.Assert(ContrastCurve(0.20000000298023224, -1.0) > 0.20000000298023224)
+}
+
+fn developHsl() void {
+    var h = 0.0
+    var s = 0.0
+    var l = 0.0
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    ToneRgbToHsl(1.0, 0.5, 0.0, &h, &s, &l)
+    developNear(h, 30.0, 1e-4, "")
+    ToneHslToRgb(h, s, l, &r, &g, &b)
+    developNear(r, 1.0, 1e-5, "")
+    developNear(g, 0.5, 1e-5, "")
+    developNear(b, 0.0, 1e-5, "")
+    const weights = samples.NewSingles(8)
+    BandWeights(0.0, weights)
+    developNear(weights.At(0), 1.0, 1e-5, "")
+    BandWeights(15.0, weights)
+    developNear(values.Single(weights.At(0) + weights.At(1)), 1.0, 1e-5, "")
+    developNear(weights.At(0), 0.5, 1e-5, "")
+    const src = developPhotoFromSrgb(2, 2, 220, 40, 40)
+    var p = NewEditParams()
+    p.Develop().Set("hsl.hue.red", 1.0)
+    var outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    var rr = 0
+    var gg = 0
+    var bb = 0
+    developSrgbAt(outImg, 0, 0, &rr, &gg, &bb)
+    var oh = 0.0
+    var os = 0.0
+    var ol = 0.0
+    ToneRgbToHsl(values.Single(f64.From(rr) / 255.0), values.Single(f64.From(gg) / 255.0), values.Single(f64.From(bb) / 255.0), &oh, &os, &ol)
+    values.Assert(oh > 15.0 && oh < 45.0)
+    p = NewEditParams()
+    p.Develop().Set("hsl.sat.red", -1.0)
+    outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    developSrgbAt(outImg, 0, 0, &rr, &gg, &bb)
+    values.Assert(values.AbsI32(rr - gg) < (220 - 40) / 3)
+    const gray = developPhotoFromSrgb(2, 2, 128, 128, 128)
+    p = NewEditParams()
+    p.Develop().Set("hsl.lum.red", 1.0)
+    outImg = DevelopPipelineRender(gray, p, NewRenderOptions(), NoDevelopCache())
+    developSrgbAt(outImg, 0, 0, &rr, &gg, &bb)
+    developNear(f64.From(rr), 128.0, 1.0, "")
+}
+
+fn developWhiteBalanceAndGrading() void {
+    const src = developPhotoFromSrgb(2, 2, 128, 128, 128)
+    var p = NewEditParams()
+    p.SetValue(Adjustment.Warmth, 0.6)
+    var outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    var r = 0
+    var g = 0
+    var b = 0
+    developSrgbAt(outImg, 0, 0, &r, &g, &b)
+    values.Assert(r > g && g > b)
+    p = NewEditParams()
+    p.Develop().Set("grading.shadows.hue", 220.0)
+    p.Develop().Set("grading.shadows.sat", 1.0)
+    const dark = developPhotoFromSrgb(2, 2, 40, 40, 40)
+    outImg = DevelopPipelineRender(dark, p, NewRenderOptions(), NoDevelopCache())
+    developSrgbAt(outImg, 0, 0, &r, &g, &b)
+    values.Assert(b > r)
+    const bright = developPhotoFromSrgb(2, 2, 240, 240, 240)
+    outImg = DevelopPipelineRender(bright, p, NewRenderOptions(), NoDevelopCache())
+    developSrgbAt(outImg, 0, 0, &r, &g, &b)
+    developNear(f64.From(b), f64.From(r), 3.0, "")
+}
+
+fn developMasks() void {
+    const src = developGradientPhoto(64, 32)
+    const p = NewEditParams()
+    const result = RenderFull(src, p, NewRenderOptions(), NoDevelopCache())
+    const cache = NewDevelopCache()
+    const lin = NewMaskComponent("linear")
+    lin.S("x0", 0.0)
+    lin.S("y0", 0.5)
+    lin.S("x1", 1.0)
+    lin.S("y1", 0.5)
+    var m = Component(lin, result.Image(), result.Coords(), result.Geometry(), cache)
+    values.Assert(m.At(16 * 64 + 1) > 0.949999988079071)
+    values.Assert(m.At(16 * 64 + 62) < 0.05000000074505806)
+    developNear(m.At(16 * 64 + 32), 0.5, 0.06, "")
+    const rad = NewMaskComponent("radial")
+    rad.S("cx", 0.5)
+    rad.S("cy", 0.5)
+    rad.S("rx", 0.25)
+    rad.S("ry", 0.25)
+    rad.S("feather", 0.2)
+    m = Component(rad, result.Image(), result.Coords(), result.Geometry(), cache)
+    values.Assert(m.At(16 * 64 + 32) > 0.9900000095367432)
+    values.Assert(m.At(0) < 0.009999999776482582)
+    rad.SetInvert(true)
+    m = Component(rad, result.Image(), result.Coords(), result.Geometry(), cache)
+    values.Assert(m.At(16 * 64 + 32) < 0.009999999776482582)
+    const brush = NewMaskComponent("brush")
+    const st = NewBrushStroke()
+    st.SetRadius(0.05)
+    st.SetFeather(0.0)
+    st.AddPoint(0.1, 0.5)
+    st.AddPoint(0.9, 0.5)
+    brush.Strokes().Add(st.Clone())
+    m = Component(brush, result.Image(), result.Coords(), result.Geometry(), cache)
+    values.Assert(m.At(16 * 64 + 32) > 0.8999999761581421)
+    values.Assert(m.At(2 * 64 + 32) < 0.10000000149011612)
+    const lum = NewMaskComponent("luminance")
+    lum.S("low", 0.6)
+    lum.S("high", 1.0)
+    lum.S("feather", 0.05)
+    m = Component(lum, result.Image(), result.Coords(), result.Geometry(), cache)
+    values.Assert(m.At(0) < 0.05000000074505806)
+    const local = NewLocalAdjustment()
+    local.Components().Add(rad.Copy())
+    local.Components().At(0).SetInvert(false)
+    local.Set("exposure", 1.0)
+    p.Locals().Add(local.Clone())
+    var outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    const center = outImg.Offset(32, 16)
+    const corner = outImg.Offset(0, 0)
+    developNear(values.Single(outImg.Data().At(values.IntOfU64(center)) / src.Image().Data().At(values.IntOfU64(center))), 2.0, 0.05, "")
+    developNear(outImg.Data().At(values.IntOfU64(values.AddU64(corner, 1))), src.Image().Data().At(values.IntOfU64(values.AddU64(corner, 1))), 1e-5, "")
+    const sub = NewMaskComponent("all")
+    sub.SetMode("subtract")
+    local.Components().Add(sub.Clone())
+    outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    developNear(outImg.Data().At(values.IntOfU64(center)), src.Image().Data().At(values.IntOfU64(center)), 1e-5, "")
+}
+
+fn developRotatedMaskFollowsImage() void {
+    const src = developGradientPhoto(60, 40)
+    const p = NewEditParams()
+    const local = NewLocalAdjustment()
+    const rad = NewMaskComponent("radial")
+    rad.S("cx", 0.25)
+    rad.S("cy", 0.25)
+    rad.S("rx", 0.08)
+    rad.S("ry", 0.08)
+    rad.S("feather", 0.1)
+    local.Components().Add(rad.Clone())
+    local.Set("exposure", 1.0)
+    p.Locals().Add(local.Clone())
+    p.Rotate(1)
+    const res = RenderFull(src, p, NewRenderOptions(), NoDevelopCache())
+    var ox = 0.0
+    var oy = 0.0
+    res.Geometry().SourceToOutput(0.25 * 60.0, 0.25 * 40.0, &ox, &oy)
+    const x = values.IntOfF64(ox)
+    const y = values.IntOfF64(oy)
+    const plain = DevelopPipelineRender(src, developRotatedOnly(), NewRenderOptions(), NoDevelopCache())
+    const i = res.Image().Offset(x, y)
+    developNear(values.Single(res.Image().Data().At(values.IntOfU64(values.AddU64(i, 1))) / plain.Data().At(values.IntOfU64(values.AddU64(i, 1)))), 2.0, 0.08, "")
+}
+
+fn developRotatedOnly() EditParams {
+    const p = NewEditParams()
+    p.Rotate(1)
+    return p
+}
+
+fn developJsonV2() void {
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Clarity, 0.4)
+    p.Develop().Set("hsl.sat.blue", -0.3)
+    p.Develop().SetString("treatment", .Some("bw"))
+    p.Develop().Curve("master").Add(0.3, 0.2)
+    const l = NewLocalAdjustment()
+    l.SetName("Sky")
+    l.Set("exposure", -0.7)
+    const c = NewMaskComponent("linear")
+    c.S("x0", 0.1)
+    l.Components().Add(c.Clone())
+    const bc = NewMaskComponent("brush")
+    const st = NewBrushStroke()
+    st.AddPoint(0.2, 0.3)
+    bc.Strokes().Add(st.Clone())
+    l.Components().Add(bc.Clone())
+    p.Locals().Add(l.Clone())
+    const sp = NewSpotEdit()
+    sp.SetX(0.3)
+    sp.SetMode("clone")
+    p.Spots().Add(sp.Clone())
+    p.Snapshots().Add(NewEditSnapshot("Before sky", p))
+    const jsonValue = p.ToJson(true)
+    var q = NoEditParams()
+    const got = EditParamsFromJson(jsonValue) else fault { panic(fault.Message) }
+    q = got.Clone()
+    values.Assert(q.Equals(p))
+    values.Assert(q.Snapshots().Size() == 1 && q.Snapshots().At(0).Name() == "Before sky")
+    values.Assert(!q.Snapshots().At(0).Restore().IsNull())
+    values.Assert(q.Locals().At(0).Components().At(1).Strokes().At(0).Points().Size() == 2)
+    values.Assert(q.Develop().GetString("treatment", "") == "bw")
+    q.Develop().Set("hsl.sat.blue", 0.0)
+    values.Assert(!q.Equals(p))
+    const got2 = EditParamsFromJson("{\"version\":1,\"rotation\":90,\"adjust\":{\"exposure\":0.25},\"filter\":\"vivid\"}") else fault { panic(fault.Message) }
+    const v1 = got2.Clone()
+    values.Assert(v1.QuarterTurns() == 1)
+    developNear(v1.GetValue(Adjustment.Exposure), 0.25, 1e-9, "")
+    values.Assert(v1.Filter() == "vivid")
+    match EditParamsFromJson("{\"version\":99}") {
+        Ok(_): { panic("the call should fail") }
+        Err(_): {}
+    }
+}
+
+fn developLut3d() void {
+    const sb = cells.NewWriterWith("TITLE \"identity\"\nLUT_3D_SIZE 2\n")
+    for b in range(0, 2, 1) {
+        for g in range(0, 2, 1) {
+            for r in range(0, 2, 1) {
+                sb.Append(format.I32(r) + " " + format.I32(g) + " " + format.I32(b) + "\n")
+            }
+        }
+    }
+    const lut = ParsedLut(sb.Text()) else fault { panic(fault.Message) }
+    const mapped = lut.Apply(0.30000001192092896, 0.6000000238418579, 0.8999999761581421)
+    const r = mapped.R
+    const g = mapped.G
+    const b = mapped.B
+    developNear(r, 0.3, 1e-5, "")
+    developNear(g, 0.6, 1e-5, "")
+    developNear(b, 0.9, 1e-5, "")
+    values.Assert(lut.Title == "identity")
+    match ParsedLut("LUT_3D_SIZE 3\n0 0 0\n") {
+        Ok(_): { panic("the call should fail") }
+        Err(_): {}
+    }
+}
+
+fn developDetailEffects() void {
+    const w = 40
+    const h = 20
+    const px = values.NewOctets(w * h * 4)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const i = (y * w + x) * 4
+            const v u8 = 80 if x < w / 2 else 170
+            px.Set(i + 2, v)
+            px.Set(i + 1, px.At(i + 2))
+            px.Set(i, px.At(i + 1))
+            px.Set(i + 3, 255)
+        }
+    }
+    const src = NewDecodedPhoto(FromSrgb8(px, w, h, w * 4, true))
+    var p = NewEditParams()
+    p.SetValue(Adjustment.Sharpness, 1.0)
+    var outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    var r1 = 0
+    var g1 = 0
+    var b1 = 0
+    var r2 = 0
+    var g2 = 0
+    var b2 = 0
+    developSrgbAt(outImg, w / 2 - 1, 10, &r1, &g1, &b1)
+    developSrgbAt(outImg, w / 2, 10, &r2, &g2, &b2)
+    values.Assert(r1 < 80 && r2 > 170)
+    developSrgbAt(outImg, 2, 10, &r1, &g1, &b1)
+    developNear(f64.From(r1), 80.0, 1.0, "")
+    const flat = developPhotoFromSrgb(40, 30, 150, 150, 150)
+    p = NewEditParams()
+    p.SetValue(Adjustment.Vignette, 1.0)
+    outImg = DevelopPipelineRender(flat, p, NewRenderOptions(), NoDevelopCache())
+    developSrgbAt(outImg, 0, 0, &r1, &g1, &b1)
+    developSrgbAt(outImg, 20, 15, &r2, &g2, &b2)
+    values.Assert(r1 < r2 - 20)
+    developNear(f64.From(r2), 150.0, 1.0, "")
+    p = NewEditParams()
+    p.Develop().Set("effects.grain.amount", 1.0)
+    outImg = DevelopPipelineRender(flat, p, NewRenderOptions(), NoDevelopCache())
+    var varSum = 0.0
+    for i in range(0, 40 * 30, 1) {
+        const d = values.Single(outImg.Data().At(i * 4) - flat.Image().Data().At(i * 4))
+        varSum += d * d
+    }
+    values.Assert(varSum > 1e-4)
+    const again = DevelopPipelineRender(flat, p, NewRenderOptions(), NoDevelopCache())
+    for i in range(0, again.Data().Size(), 1) {
+        values.Assert(again.Data().At(i) == outImg.Data().At(i))
+    }
+}
+
+fn developLocalTone() void {
+    const w = 64
+    const h = 64
+    const px = values.NewOctets(w * h * 4)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const i = (y * w + x) * 4
+            const v = values.ByteOfI32(x * 4)
+            px.Set(i + 2, v)
+            px.Set(i + 1, px.At(i + 2))
+            px.Set(i, px.At(i + 1))
+            px.Set(i + 3, 255)
+        }
+    }
+    const src = NewDecodedPhoto(FromSrgb8(px, w, h, w * 4, true))
+    var p = NewEditParams()
+    p.SetValue(Adjustment.Shadows, 1.0)
+    var outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    var rDark = 0
+    var g0 = 0
+    var b0 = 0
+    var rBright = 0
+    var g1 = 0
+    var b1 = 0
+    developSrgbAt(outImg, 6, 32, &rDark, &g0, &b0)
+    developSrgbAt(outImg, 60, 32, &rBright, &g1, &b1)
+    values.Assert(rDark > 24 + 10)
+    developNear(f64.From(rBright), 240.0, 6.0, "")
+    p = NewEditParams()
+    p.SetValue(Adjustment.Highlights, -1.0)
+    outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
+    developSrgbAt(outImg, 60, 32, &rBright, &g1, &b1)
+    values.Assert(rBright < 230)
+    p = NewEditParams()
+    p.SetValue(Adjustment.Dehaze, 1.0)
+    const hazy = developPhotoFromSrgb(32, 32, 180, 185, 190)
+    const hz = hazy.Image()
+    for y in range(0, 32, 1) {
+        for x in range(16, 32, 1) {
+            const i = hz.Offset(x, y)
+            hz.Data().Set(values.IntOfU64(i), values.Single(hz.Data().At(values.IntOfU64(i)) * 0.6000000238418579))
+            hz.Data().Set(values.IntOfU64(values.AddU64(i, 1)), values.Single(hz.Data().At(values.IntOfU64(values.AddU64(i, 1))) * 0.6000000238418579))
+            hz.Data().Set(values.IntOfU64(values.AddU64(i, 2)), values.Single(hz.Data().At(values.IntOfU64(values.AddU64(i, 2))) * 0.6000000238418579))
+        }
+    }
+    outImg = DevelopPipelineRender(hazy, p, NewRenderOptions(), NoDevelopCache())
+    const before = values.Single(hz.Data().At(values.IntOfU64(hz.Offset(2, 2))) / hz.Data().At(values.IntOfU64(hz.Offset(28, 2))))
+    const after = outImg.Data().At(values.IntOfU64(outImg.Offset(2, 2))) / numeric.Max(1e-6, outImg.Data().At(values.IntOfU64(outImg.Offset(28, 2))))
+    values.Assert(after > before)
+}
+
+fn developSettingsKeys() void {
+    const d = NewDevelopSettings()
+    values.Assert(!DevelopSettingsFindKey("hsl.hue.aqua").IsNone())
+    d.Set("detail.sharpen.radius", 99.0)
+    developNear(d.Get("detail.sharpen.radius"), 3.0, 1e-9, "")
+    d.Set("detail.sharpen.radius", 1.0)
+    values.Assert(d.IsDefault())
+    developNear(d.Get("wb.temperature"), 5500.0, 1e-9, "")
+}
+
+fn developDepthFromDefocus() void {
+    const w = 160
+    const h = 80
+    const img = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const v = 0.800000011920929 if (x / 4 + y / 4) % 2 == 0 else 0.10000000149011612
+            img.SetPixel(x, y, v, v, v, 1.0)
+        }
+    }
+    const right = rasters.Gaussian(img.Cropped(80, 0, 80, 80), 3.0, false)
+    img.Paste(right, 80, 0)
+    const d = FromDefocus(img)
+    var leftSum = 0.0
+    var rightSum = 0.0
+    for y in range(10, 70, 1) {
+        for x in range(10, 60, 1) {
+            leftSum += d.At(y * w + x)
+        }
+        for x in range(100, 150, 1) {
+            rightSum += d.At(y * w + x)
+        }
+    }
+    values.Assert(rightSum > leftSum * 2.0)
+}
+
+test "/develop/identity" { developIdentity() }
+
+test "/develop/exposure" { developExposureLinear() }
+
+test "/develop/geometry" { developGeometry() }
+
+test "/develop/transform" { developTransformHomography() }
+
+test "/develop/curves" { developCurves() }
+
+test "/develop/hsl" { developHsl() }
+
+test "/develop/wb-grading" { developWhiteBalanceAndGrading() }
+
+test "/develop/masks" { developMasks() }
+
+test "/develop/rotated-mask" { developRotatedMaskFollowsImage() }
+
+test "/develop/json" { developJsonV2() }
+
+test "/develop/lut3d" { developLut3d() }
+
+test "/develop/detail-effects" { developDetailEffects() }
+
+test "/develop/local-tone" { developLocalTone() }
+
+test "/develop/settings" { developSettingsKeys() }
+
+test "/develop/depth" { developDepthFromDefocus() }

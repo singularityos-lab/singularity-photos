@@ -12,6 +12,7 @@ import sinty.rasters
 import sinty.samples
 import sinty.values
 import sit
+import sit.gio
 import std.format
 import std.text as strings
 
@@ -470,7 +471,7 @@ struct EditView implements cells.Handle<EditView> {
 
     fn BuildToolbar(self) void {
         const strip = sinty.NewControlStrip(6, 6)
-        self.SetToolbar(strip)
+        self.SetToolbar(strip.Box)
         self.Toolbar().AddCssClass("photo-edit-strip")
         const auto = strip.AddIconButton("singularity-photos-enhance-symbolic", i18n.TrIn("singularity-photos", "Auto Enhance"), .None)
         const owner = self.Clone()
@@ -495,6 +496,23 @@ struct EditView implements cells.Handle<EditView> {
         })
     }
 
+    fn revealPage(self, inner sit.WidgetRef) void {
+        var held = inner
+        match sit.ViewportOf(inner) {
+            Some(viewport): {
+                match viewport.GetChild() {
+                    Some(child): { held = child }
+                    None: {}
+                }
+            }
+            None: {}
+        }
+        match sinty.MotionBinFor(held) {
+            Some(bin): { discard sinty.Reveal(bin.Widget, sinty.Preset.FadeSlide, 0) }
+            None: {}
+        }
+    }
+
     fn ShowPage(self, name String) void {
         if self.Pages().Stack.GetChildByName(name).IsNone() return
         if self.Pages().Page() == name && !(name == "crop" && self.Canvas().Mode() != Mode.Crop) return
@@ -502,10 +520,14 @@ struct EditView implements cells.Handle<EditView> {
         self.Pages().SetPage(name)
         self.SetSyncing(false)
         const pageScroll = values.Must(self.Pages().Stack.GetVisibleChild()).AsScrolledWindow()
-        const viewport = unported("edit_edit_view:308", "cast from Sit.Widget? to Sit.Viewport?") if !pageScroll.IsNone() else .None
-        const bin = unported("edit_edit_view:309", "cast from Sit.Widget? to Singularity.Animation.MotionBin?") if !viewport.IsNone() else .None
-        if !bin.IsNone() {
-            discard sinty.Reveal(values.Must(bin).Widget, sinty.Preset.FadeSlide, 0)
+        match pageScroll {
+            Some(scroll): {
+                match scroll.GetChild() {
+                    Some(inner): self.revealPage(inner)
+                    None: {}
+                }
+            }
+            None: {}
         }
         if name == "crop" {
             self.CompareButton().SetActive(false)
@@ -540,7 +562,7 @@ struct EditView implements cells.Handle<EditView> {
 
     fn CurrentPage(self) String {
         const found = self.Pages().Page()
-        return strings.Copy(found) if !false else "adjust"
+        return found
     }
 
     fn SetCompare(self, on bool) void {
@@ -654,7 +676,7 @@ struct EditView implements cells.Handle<EditView> {
         }), NewValueSetter(fn(v f64) void capture($owner6) {
             owner6.Params().SetStraighten(v)
         }), NewValueFormat(fn(v f64) String {
-            values.Fixed(v, 1) + "°"
+            i18n.FormatFixed(v, 1) + "°"
         }), 0.1).AsWidget())
         box.Append(straighten.AsWidget())
         const upright = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Upright"))
@@ -696,7 +718,7 @@ struct EditView implements cells.Handle<EditView> {
         }), NewValueSetter(fn(v f64) void capture($owner9) {
             owner9.Params().Develop().Set("transform.rotate", v)
         }), NewValueFormat(fn(v f64) String {
-            values.Fixed(v, 1) + "°"
+            i18n.FormatFixed(v, 1) + "°"
         }), 0.1).AsWidget())
         const owner10 = self.Clone()
         const owner11 = self.Clone()
@@ -806,16 +828,14 @@ struct EditView implements cells.Handle<EditView> {
             var h = 0.0
             var r = 0.0
             model.Solve(img, mode2, &v, &h, &r)
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                owner.Params().Develop().Set("transform.vertical", v)
-                owner.Params().Develop().Set("transform.horizontal", h)
-                owner.Params().Develop().Set("transform.rotate", r)
-                owner.Changed()
-                if numeric.Abs(v) < 1e-6 && numeric.Abs(h) < 1e-6 && numeric.Abs(r) < 1e-6 {
-                    owner.EmitMessage(i18n.TrIn("singularity-photos", "No lines to straighten were found"))
-                }
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            owner.Params().Develop().Set("transform.vertical", v)
+            owner.Params().Develop().Set("transform.horizontal", h)
+            owner.Params().Develop().Set("transform.rotate", r)
+            owner.Changed()
+            if numeric.Abs(v) < 1e-6 && numeric.Abs(h) < 1e-6 && numeric.Abs(r) < 1e-6 {
+                owner.EmitMessage(i18n.TrIn("singularity-photos", "No lines to straighten were found"))
             }
             return
         })
@@ -921,9 +941,9 @@ struct EditView implements cells.Handle<EditView> {
         self.MasksPanel().Sync()
         self.HealPanel().Sync()
         self.PresetsPanel().Sync()
-        const fb = self.FilterButtons().At(self.Params().Filter())
-        if !fb.IsNull() {
-            fb.SetActive(true)
+        match self.FilterButtons().Get(self.Params().Filter()) {
+            Some(shown): { shown.SetActive(true) }
+            None: {}
         }
         if !self.UprightSwitcher().IsNull() {
             self.UprightSwitcher().SetActive(self.Params().Develop().GetString("upright", "off"))
@@ -1181,25 +1201,23 @@ struct EditView implements cells.Handle<EditView> {
                 }
                 None: {}
             }
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                if decoded.IsNull() {
-                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "This photo cannot be edited: %s"), cells.Or(error, "")))
-                    owner.EmitFinished(false)
-                    return
-                }
-                owner.SetPhoto(decoded.Clone())
-                if owner.Photo().IsRaw() && model.EditStoreFindSidecar(owner.File(), owner.Variant()).IsNull() && !model.EditStoreHasEdits(owner.File(), owner.Variant()) && owner.Params().IsIdentity() && !owner.Settings().IsNull() && owner.Settings().GetBoolean("raw-sharpening") {
-                    owner.Params().SetValue(model.Adjustment.Sharpness, 0.27)
-                    owner.Params().Develop().Set("detail.color.amount", 0.25)
-                    owner.SetSavedParams(owner.Params().Copy())
-                }
-                owner.DevelopPanel().PhotoLoaded()
-                owner.SyncControls()
-                owner.ScheduleRender()
-                owner.RenderFilterThumbnails()
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            if decoded.IsNull() {
+                owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "This photo cannot be edited: %s"), cells.Or(error, "")))
+                owner.EmitFinished(false)
+                return
             }
+            owner.SetPhoto(decoded.Clone())
+            if owner.Photo().IsRaw() && model.EditStoreFindSidecar(owner.File(), owner.Variant()).IsNull() && !model.EditStoreHasEdits(owner.File(), owner.Variant()) && owner.Params().IsIdentity() && !owner.Settings().IsNull() && owner.Settings().GetBoolean("raw-sharpening") {
+                owner.Params().SetValue(model.Adjustment.Sharpness, 0.27)
+                owner.Params().Develop().Set("detail.color.amount", 0.25)
+                owner.SetSavedParams(owner.Params().Copy())
+            }
+            owner.DevelopPanel().PhotoLoaded()
+            owner.SyncControls()
+            owner.ScheduleRender()
+            owner.RenderFilterThumbnails()
             return
         })
     }
@@ -1221,13 +1239,11 @@ struct EditView implements cells.Handle<EditView> {
                 const img = model.DevelopPipelineRender(src2, p, model.NewRenderOptionsPreview(EditViewThumbSide() * 2), smallCache)
                 results.Set(f.IdValue(), model.ToDisplayTexture(img, rasters.NoColorTransform()))
             }
-            if true {
-                for key in results.Keys().Items() {
-                    const entry = results.At(key)
-                    const pic = owner.FilterPictures().At(key)
-                    if !pic.IsNull() {
-                        pic.SetPaintable(entry)
-                    }
+            for key in results.Keys().Items() {
+                const entry = results.At(key)
+                match owner.FilterPictures().Get(key) {
+                    Some(pic): { ShowTexture(pic, .Some(entry)) }
+                    None: { FreeTexture(.Some(entry)) }
                 }
             }
             return
@@ -1299,7 +1315,7 @@ struct EditView implements cells.Handle<EditView> {
         if self.CurrentPage() == "masks" {
             overlayLocal.Set(self.MasksPanel().ActiveLocal())
         }
-        const c = model.Cache()
+        const c = self.Cache()
         const bc = self.BeforeCache()
         const src2 = src.Clone()
         const p2 = p.Clone()
@@ -1339,26 +1355,28 @@ struct EditView implements cells.Handle<EditView> {
                 }
                 overlay = .Some(sit.NewMemoryTexture(result.Image().Width(), result.Image().Height(), sit.MemoryFormat.R8G8B8A8, ov.Copy().ToBytes(), values.UlongOfI32(result.Image().Width() * 4)))
             }
-            if true {
-                owner.SetRendering(false)
-                if gen == owner.RenderGeneration() {
-                    owner.SetLastResult(result.Clone())
-                    owner.Canvas().SetGeometry(result.Geometry())
-                    if cropMode {
-                        owner.Canvas().SetUncropped(.Some(texture))
-                    } else {
-                        owner.Canvas().SetEdited(.Some(texture))
-                    }
-                    if !before.IsNone() {
-                        owner.Canvas().SetBefore(before)
-                    }
-                    owner.Canvas().SetMaskOverlay(overlay)
-                    owner.Histogram().UpdateFromRgba8(px)
-                    owner.EmitRendered()
+            owner.SetRendering(false)
+            if gen == owner.RenderGeneration() {
+                owner.SetLastResult(result.Clone())
+                owner.Canvas().SetGeometry(result.Geometry())
+                if cropMode {
+                    owner.Canvas().SetUncropped(.Some(texture))
+                } else {
+                    owner.Canvas().SetEdited(.Some(texture))
                 }
-                if owner.RenderPending() {
-                    owner.ScheduleRender()
+                if !before.IsNone() {
+                    owner.Canvas().SetBefore(before)
                 }
+                owner.Canvas().SetMaskOverlay(overlay)
+                owner.Histogram().UpdateFromRgba8(px)
+                owner.EmitRendered()
+            } else {
+                FreeTexture(.Some(texture))
+                FreeTexture(before)
+                FreeTexture(overlay)
+            }
+            if owner.RenderPending() {
+                owner.ScheduleRender()
             }
             return
         })
@@ -1417,11 +1435,9 @@ struct EditView implements cells.Handle<EditView> {
             if !p2.IsIdentity() || model.IsRawName(cells.Or(f2.GetBasename(), "")) {
                 discard model.RenderToCache(f2, p2, v2)
             }
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                owner.EmitFinished(true)
-            }
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            owner.EmitFinished(true)
             return
         })
     }
@@ -1462,14 +1478,12 @@ struct EditView implements cells.Handle<EditView> {
                 }
                 None: {}
             }
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                if !error.IsNone() {
-                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save: %s"), cells.OrEmpty(error)))
-                } else {
-                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(target2.GetBasename())))
-                }
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            if !error.IsNone() {
+                owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save: %s"), cells.OrEmpty(error)))
+            } else {
+                owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(target2.GetBasename())))
             }
             return
         })
@@ -1577,8 +1591,7 @@ fn NewEditView(file platform.File, variant String) EditView {
     made.base().AddCssClass("photo-edit-view")
     made.base().SetHexpand(true)
     made.base().SetVexpand(true)
-    const source = unported("edit_edit_view:142", "function GLib.SettingsSchemaSource.get_default")
-    if !source.IsNone() && !unported("edit_edit_view:143", "call GLib.SettingsSchemaSource.lookup on GLib.SettingsSchemaSource?").IsNone() {
+    if gio.SchemaInstalled("dev.sinty.photos") {
         made.SetSettings(appcore.NewSettings("dev.sinty.photos"))
     }
     const found = model.EditStoreLoad(made.File(), made.Variant())
@@ -1627,7 +1640,7 @@ fn NewEditView(file platform.File, variant String) EditView {
     stageColumn.Append(made.ToolbarBin().Widget)
     made.base().Append(stageColumn)
     made.SetHistogram(NewHistogramView())
-    made.SetPanel(unported("edit_edit_view:182", "NewInspectorPanel wants width i32, insetHeader bool"))
+    made.SetPanel(sinty.NewInspectorPanel(340, true))
     made.Panel().Widget.AddCssClass("photo-edit-panel")
     made.SetPages(made.Panel())
     made.SetDevelopPanel(NewDevelopPanel(made))
@@ -1686,6 +1699,6 @@ fn SetEditViewStyled(fresh bool) void {
 fn EditViewInstallStyle() void {
     if EditViewStyled() return
     SetEditViewStyled(true)
-    sit.IconThemeGetForDisplay(values.Must(sit.DisplayGetDefault())).AddResourcePath("/dev/sinty/photos/icons")
+    InstallPhotosIcons()
     sinty.AddAppCss(EditViewEditCss())
 }

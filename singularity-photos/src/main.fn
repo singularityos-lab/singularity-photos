@@ -1,8 +1,185 @@
 package photos
 
+import sinty
+import sinty.appcore
 import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.values
+import sit
+import std.text as strings
+import texts
 
-fn Main(args cells.List<String>) i32 {
-    const app = NewPhotosApp()
-    return app.base().Native.Run(args.Clone())
+/// The state that RunApp serves.
+struct photosState implements sinty.AppState<photosState> {
+    app PhotosApp
+
+    fn Startup(&self, host sinty.AppHost) void {
+        discard host
+        keepPhotosApp(self.app)
+        self.app.Startup()
+    }
+
+    fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
+        const parsed = photosOptions().Parse(arguments) else problem {
+            values.PrintError(problem + "\n")
+            return .None
+        }
+        if parsed.Has("favorites") {
+            self.app.Ask("show-favorites")
+        } else {
+            if parsed.Has("import") { self.app.Ask("import") }
+        }
+        var files = texts.NewList()
+        files.Append("singularity-photos")
+        files.Append("--")
+        for i in range(0, parsed.Rest.Len(), 1) { files.Append(parsed.Rest.At(i)) }
+        sinty.CommandLineRequest(files, directory)
+    }
+
+    fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<photosState> { photosPlan($request) }
+
+    fn HandleRequest(&self, $request sinty.StartupRequest) void { self.app.HandleRequest(request) }
+
+    fn SaveModel(&self) sinty.Variant { appcore.SintyVariant(self.app.SaveModel()) }
+
+    fn RestoreModel(&self, model sinty.Variant) Result<void, sinty.MigrationError> {
+        discard model
+        .Ok
+    }
+
+    fn PrepareMove(&self) Result<void, sinty.MigrationError> {
+        match self.app.MoveProblem() {
+            Some(problem): .Err(sinty.MigrationError { Failure = .Unsupported Message = strings.Copy(problem) })
+            None: .Ok
+        }
+    }
+
+    fn WindowKind(&self, window sit.Window) String { self.app.WindowKind(window) }
+
+    fn SaveWindow(&self, window sit.Window) sinty.Variant { appcore.SintyVariant(self.app.SaveWindow(window)) }
+
+    fn RebuildWindow(&self, kind String, data sinty.Variant) Option<sit.Window> { self.app.RebuildWindow(kind, appcore.VariantFromSinty(data)) }
+}
+
+fn photosPlan($request sinty.StartupRequest) sinty.StartupPlan<photosState> {
+    var plan = sinty.NewStartupPlan<photosState>(.Structured)
+    plan.Version = "photos-1"
+    const library = sinty.MainTask<photosState>("library", .Prepare, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+        discard context
+        state.app.PrepareLibrary()
+        .Ok
+    })
+    plan.Add($library)
+    const opened = sinty.MainTask<photosState>("catalog-open", .Prepare, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+        discard context
+        state.app.OpenCatalog()
+        .Ok
+    })
+    plan.Add($opened)
+    var read = sinty.MainTask<photosState>("catalog-read", .Content, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+        discard context
+        state.app.ReadCatalog()
+        .Ok
+    })
+    read.DependsOn("catalog-open")
+    read.HeavyIo()
+    if sinty.IsServiceRequest(request) {
+        plan.Add($read)
+        var ready = sinty.MainTask<photosState>("catalog-ready", .Content, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+            discard context
+            state.app.ConnectCatalog()
+            .Ok
+        })
+        ready.DependsOn("library")
+        ready.DependsOn("catalog-read")
+        ready.Reaches(.ShellReady)
+        ready.Reaches(.ContentReady)
+        ready.Reaches(.Interactive)
+        plan.Add($ready)
+        return plan
+    }
+    read.DependsOn("library")
+    plan.Add($read)
+    var window = sinty.MainTask<photosState>("window", .Shell, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+        if state.app.MainWindow().IsNull() { state.app.BuildShell() }
+        context.SetWindow(.Some(state.app.MainWindow().base().Window))
+        state.app.MainWindow().base().Present()
+        .Ok
+    })
+    window.DependsOn("library")
+    window.DependsOn("catalog-open")
+    window.Reaches(.ShellReady)
+    plan.Add($window)
+    var content = sinty.MainTask<photosState>("content", .Content, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+        discard context
+        state.app.ConnectCatalog()
+        state.app.FillContent()
+        state.app.RunAsked()
+        .Ok
+    })
+    content.DependsOn("window")
+    content.DependsOn("catalog-read")
+    content.Reaches(.ContentReady)
+    const files = request.Files()
+    if sinty.IsOpenRequest(request) && files.Len() > 0 {
+        plan.Add($content)
+        var opening = sinty.MainTask<photosState>("open-file", .Content, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> capture($files) {
+            discard context
+            state.app.OpenFiles(filesOfUris(files))
+            .Ok
+        })
+        opening.DependsOn("content")
+        opening.Reaches(.Interactive)
+        plan.Add($opening)
+    } else {
+        content.Reaches(.Interactive)
+        plan.Add($content)
+    }
+    var monitor = sinty.MainTask<photosState>("library-monitor", .Deferred, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+        discard context
+        state.app.SetupLibraryMonitor()
+        .Ok
+    })
+    monitor.DependsOn("content")
+    plan.Add($monitor)
+    var index = sinty.MainTask<photosState>("index", .Deferred, fn(&state photosState, context sinty.StartupContext) Result<void, sinty.StartupError> {
+        discard context
+        state.app.Indexer().Scan(state.app.LibraryRoots())
+        .Ok
+    })
+    index.DependsOn("content")
+    plan.Add($index)
+    plan
+}
+
+fn filesOfUris(uris texts.List) cells.List<platform.File> {
+    const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { left.Equal(right) })
+    for i in range(0, uris.Len(), 1) { files.Add(platform.FileForUri(uris.At(i))) }
+    files
+}
+
+@threadlocal
+var runningApp PhotosApp = NoPhotosApp()
+
+fn keepPhotosApp(app PhotosApp) void { runningApp.Edit(fn(&held PhotosApp) void capture(app) { held = app.Clone() }) }
+
+/// The application that runs.
+fn ThePhotosApp() PhotosApp { runningApp.With(fn(held PhotosApp) PhotosApp { held.Clone() }) }
+
+fn photosOptions() sinty.AppOptions {
+    var options = sinty.NewAppOptions("singularity-photos")
+    options.Add("favorites", "", i18n.TrIn("singularity-photos", "Show your favorite photos"), "")
+    options.Add("import", "", i18n.TrIn("singularity-photos", "Choose photos to import"), "")
+    options
+}
+
+fn main(args [String]) i32 {
+    cells.UseThreads()
+    i18n.SetLocale("singularity-photos", i18n.ProgramLocaleDirectory())
+    match photosOptions().Settle(args) {
+        Some(status): { return status }
+        None: {}
+    }
+    sinty.RunApp<photosState>("dev.sinty.photos", "singularity-photos", "Photos", true, args, fn(host sinty.AppHost) photosState { photosState { app = NewPhotosApp(host) } })
 }

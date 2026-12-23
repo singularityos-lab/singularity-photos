@@ -165,7 +165,7 @@ struct KeywordManager implements cells.Handle<KeywordManager> {
             discard editValue.OnClicked(fn() void capture($owner3, $kw4) {
                 const owner2 = owner3.Clone()
                 const kw3 = kw4.Clone()
-                AskText(owner3.Dlg(), i18n.TrIn("singularity-photos", "Rename Keyword"), i18n.TrIn("singularity-photos", "Name"), kw4.Name(), i18n.TrIn("singularity-photos", "Rename"), NewTextAction(fn(name String) void capture($owner2, $kw3) {
+                AskText(owner3.Dlg().Window, i18n.TrIn("singularity-photos", "Rename Keyword"), i18n.TrIn("singularity-photos", "Name"), kw4.Name(), i18n.TrIn("singularity-photos", "Rename"), NewTextAction(fn(name String) void capture($owner2, $kw3) {
                     owner2.Catalog().RenameKeyword(kw3, name)
                     owner2.Rebuild()
                 }))
@@ -180,7 +180,7 @@ struct KeywordManager implements cells.Handle<KeywordManager> {
             discard syn.OnClicked(fn() void capture($owner5, $kw6) {
                 const owner4 = owner5.Clone()
                 const kw5 = kw6.Clone()
-                AskText(owner5.Dlg(), i18n.TrIn("singularity-photos", "Synonyms"), i18n.TrIn("singularity-photos", "Separate with commas"), kw6.Synonyms(), i18n.TrIn("singularity-photos", "Save"), NewTextAction(fn(text String) void capture($owner4, $kw5) {
+                AskText(owner5.Dlg().Window, i18n.TrIn("singularity-photos", "Synonyms"), i18n.TrIn("singularity-photos", "Separate with commas"), kw6.Synonyms(), i18n.TrIn("singularity-photos", "Save"), NewTextAction(fn(text String) void capture($owner4, $kw5) {
                     owner4.Catalog().SetSynonyms(kw5, text)
                     owner4.Rebuild()
                 }))
@@ -195,7 +195,7 @@ struct KeywordManager implements cells.Handle<KeywordManager> {
             discard del.OnClicked(fn() void capture($owner7, $kw8) {
                 const owner6 = owner7.Clone()
                 const kw7 = kw8.Clone()
-                Confirm(owner7.Dlg(), i18n.TrIn("singularity-photos", "Delete Keyword?"), i18n.Fill1(i18n.TrIn("singularity-photos", "\"%s\" and the keywords inside it are removed from every photo."), kw8.Name()), i18n.TrIn("singularity-photos", "Delete"), NewAction(fn() void capture($owner6, $kw7) {
+                Confirm(owner7.Dlg().Window, i18n.TrIn("singularity-photos", "Delete Keyword?"), i18n.Fill1(i18n.TrIn("singularity-photos", "\"%s\" and the keywords inside it are removed from every photo."), kw8.Name()), i18n.TrIn("singularity-photos", "Delete"), NewAction(fn() void capture($owner6, $kw7) {
                     owner6.Catalog().DeleteKeyword(kw7)
                     owner6.Rebuild()
                 }))

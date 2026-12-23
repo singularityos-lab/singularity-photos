@@ -1,0 +1,209 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.drawing
+import sinty.imaging
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+
+fn fixturesFolder() String { cells.Or(values.EnvironmentText("SINGULARITY_PHOTOS_FIXTURES"), "../engine/tests/fixtures") }
+
+fn temporaryFolder(template String) String {
+    const made = platform.MakeTemporaryFolder(template) else fault { panic(fault.Message) }
+    made
+}
+
+fn secondsSince(started i64) f64 { f64.From(values.MonotonicMicros() - started) / 1000000.0 }
+
+fn Hash(value u32) u32 { values.UintOfI64(engine.HashNumber(i64.From(value))) }
+
+fn Psnr(a rasters.FloatImage, b rasters.FloatImage, border i32) f64 { engine.Psnr(a.Image(), b.Image(), border) }
+
+fn EncodedCopy(img rasters.FloatImage) rasters.FloatImage { rasters.FloatImageOf(engine.EncodedCopy(img.Image())) }
+
+fn PerceptualLuma(img rasters.FloatImage) samples.Singles { rasters.SinglesOf(engine.PerceptualLuma(img.Image())) }
+
+fn LanczosResize(img rasters.FloatImage, w i32, h i32) rasters.FloatImage { rasters.FloatImageOf(engine.LanczosResize(img.Image(), w, h)) }
+
+fn DenoiseLuminance(img rasters.FloatImage, amount f64, detail f64, contrast f64) void {
+    changeImage(img, fn(&image imaging.FloatImage) void capture(amount, detail, contrast) { engine.DenoiseLuminance(&image, amount, detail, contrast) })
+}
+
+fn CloneRegion(target rasters.FloatImage, source rasters.FloatImage, mask samples.Singles, dx i32, dy i32) void {
+    const from = source.Image()
+    const where = floatsOf(mask)
+    changeImage(target, fn(&image imaging.FloatImage) void capture(from, where, dx, dy) { engine.CloneRegion(&image, from, where, engine.Shift { X = dx Y = dy }) })
+}
+
+fn Translate(img rasters.FloatImage, dx i32, dy i32) rasters.FloatImage { rasters.FloatImageOf(engine.TranslateImage(img.Image(), engine.Shift { X = dx Y = dy })) }
+
+fn Warp(img rasters.FloatImage, outToIn samples.Doubles, w i32, h i32, ox f64, oy f64) rasters.FloatImage {
+    rasters.FloatImageOf(engine.WarpImage(img.Image(), numbersOf(outToIn), w, h, ox, oy))
+}
+
+fn perspective(vertical f64, horizontal f64, rotate f64, aspect f64, scale f64, x f64, y f64) engine.Perspective {
+    engine.Perspective { Vertical = vertical Horizontal = horizontal Rotate = rotate Aspect = aspect Scale = scale X = x Y = y }
+}
+
+fn Homography(vertical f64, horizontal f64, rotate f64, aspect f64, scale f64, x f64, y f64, w i32, h i32) samples.Doubles {
+    rasters.DoublesOf(engine.PerspectiveHomography(perspective(vertical, horizontal, rotate, aspect, scale, x, y), w, h))
+}
+
+fn Forward(vertical f64, horizontal f64, rotate f64, aspect f64, scale f64, x f64, y f64, w i32, h i32) samples.Doubles {
+    rasters.DoublesOf(engine.PerspectiveForward(perspective(vertical, horizontal, rotate, aspect, scale, x, y), w, h))
+}
+
+fn ApplyH(m samples.Doubles, x f64, y f64, &ox f64, &oy f64) void {
+    var z = m.At(6) * x + m.At(7) * y + m.At(8)
+    if numeric.Abs(z) < 1e-12 { z = 1e-12 }
+    ox = (m.At(0) * x + m.At(1) * y + m.At(2)) / z
+    oy = (m.At(3) * x + m.At(4) * y + m.At(5)) / z
+}
+
+fn DetectSegments(img rasters.FloatImage, &w i32, &h i32) cells.List<engine.Segment> {
+    const found = engine.DetectSegments(img.Image())
+    w = found.W
+    h = found.H
+    const made = cells.NewList<engine.Segment>(fn(value engine.Segment) engine.Segment { value }, fn(_left engine.Segment, _right engine.Segment) bool { false })
+    for at in range(0, found.Len(), 1) { made.Add(found.At(at)) }
+    made
+}
+
+fn Distance(a samples.Singles, b samples.Singles) f64 { engine.FaceDistance(floatsOf(a), floatsOf(b)) }
+
+fn TurnsFor(orientation i32, &turns i32, &flip bool) void {
+    const found = engine.TurnsFor(orientation)
+    turns = found.Quarters
+    flip = found.Flip
+}
+
+fn TransformHomography(d DevelopSettings, w i32, h i32) samples.Doubles { rasters.DoublesOf(engine.TransformHomography(plainSettings(d), w, h)) }
+
+fn ContrastCurve(e f64, c f64) f64 { engine.ContrastCurve(e, c) }
+
+fn ToneRgbToHsl(r f64, g f64, b f64, &h f64, &s f64, &l f64) void {
+    const made = engine.RgbToHsl(r, g, b)
+    h = made.H
+    s = made.S
+    l = made.L
+}
+
+fn BandWeights(hue f64, weights samples.Doubles) void {
+    const found = engine.BandWeights(hue)
+    var at = 0
+    for weight in found {
+        weights.Set(at, weight)
+        at += 1
+    }
+}
+
+/// Evaluates one mask alone, as the only component of an adjustment.
+fn Component(c MaskComponent, img rasters.FloatImage, coords samples.Singles, g GeometryMap, cache DevelopCache) samples.Singles {
+    const holder = NewEditParams()
+    const local = NewLocalAdjustment()
+    local.Components().Clear()
+    local.Components().Add(c.Clone())
+    holder.Locals().Add(local)
+    const params = plainParams(holder)
+    var kept = cache.plain()
+    var made = numeric.NewFloats(0)
+    params.Locals.Each(fn(_index i32, adjustment engine.LocalAdjustment) void capture(&made, &kept, img, coords, g) {
+        adjustment.Components.Each(fn(_at i32, component engine.MaskComponent) void capture(&made, &kept, img, coords, g) {
+            made = engine.EvaluateComponent(component, img.Image(), floatsOf(coords), g.plain(), &kept)
+        })
+    })
+    cache.keep(kept)
+    rasters.SinglesOf(made)
+}
+
+fn FromDefocus(img rasters.FloatImage) samples.Singles { rasters.SinglesOf(engine.DepthFromDefocus(img.Image())) }
+
+/// Reads rows of sRGB bytes into the working space.
+fn FromSrgb8(pixels values.Octets, w i32, h i32, stride i32, hasAlpha bool) rasters.FloatImage {
+    const img = rasters.FloatImageFromRgba8(pixels, w, h, stride, hasAlpha, true)
+    FromLinearSrgb(img)
+    img
+}
+
+fn ParsedLut(source String) Result<engine.Lut3D, values.Fault> {
+    match engine.ParseLut(source) {
+        Ok(lut): .Ok(lut)
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+fn ReadBytes(data values.Octets) PhotoMetadata { metadataOf(engine.ReadMetadataBytes(octetsOf(data))) }
+
+fn LoadEmbedded(photo platform.File) XmpPacket {
+    const found = engine.LoadEmbeddedXmp(pathOf(photo)) else { return NoXmpPacket() }
+    XmpPacketOf(found)
+}
+
+fn XmpPacketFromEmbedded(data values.Octets) XmpPacket {
+    const found = engine.XmpFromEmbedded(octetsOf(data)) else { return NoXmpPacket() }
+    XmpPacketOf(found)
+}
+
+fn XmpPacketNsXmpmm() String { "http://ns.adobe.com/xap/1.0/mm/" }
+
+fn ToXmp(m PhotoMetadata, p XmpPacket) void {
+    const facts = plainMetadata(m)
+    p.change(fn(&packet engine.XmpPacket) void capture(facts) { engine.MetadataToXmp(facts, &packet) })
+}
+
+/// Reads metadata out of a packet, on top of what is known already.
+fn FromXmp(p XmpPacket, m PhotoMetadata) void {
+    var facts = plainMetadata(m)
+    engine.MetadataFromXmp(p.plain(), &facts)
+    copyMetadata(metadataOf(facts), m)
+}
+
+fn copyMetadata(from PhotoMetadata, m PhotoMetadata) void {
+    const read = from.Clone()
+    m.SetRating(read.Rating())
+    m.SetLabel(read.Label())
+    m.SetTitle(read.Title())
+    m.SetCaption(read.Caption())
+    m.SetHeadline(read.Headline())
+    m.SetCreator(read.Creator())
+    m.SetCopyright(read.Copyright())
+    m.SetKeywords(read.Keywords())
+    m.SetHierarchicalKeywords(read.HierarchicalKeywords())
+    m.SetCity(read.City())
+    m.SetHasGps(read.HasGps())
+    m.SetLatitude(read.Latitude())
+    m.SetLongitude(read.Longitude())
+    m.SetAltitude(read.Altitude())
+}
+
+fn SaveSidecar(photo platform.File, m PhotoMetadata) Result<bool, values.Fault> { fileResult(engine.SaveMetadataSidecar(pathOf(photo), plainMetadata(m))) }
+
+/// Reads the EXIF tags of a TIFF.
+fn exifOf(tiff values.Octets) PhotoMetadata {
+    const reader = engine.NewTiffReader(octetsOf(tiff), 0) else error { panic(error.Message()) }
+    var facts = engine.NewPhotoMetadata()
+    engine.ReadExif(reader, &facts)
+    metadataOf(facts)
+}
+
+/// Writes a TIFF of one pixel that carries an XMP packet.
+fn tiffWithXmp(xmp String) values.Octets {
+    var writer = engine.NewTiffWriter()
+    writer.SetLong(256, [1])
+    writer.SetLong(257, [1])
+    writer.SetByte(700, octetsOf(values.OctetsOfText(xmp)))
+    bytesOf(writer.Build())
+}
+
+/// Writes a picture of one colour as PNG.
+fn writePlainPng(path String, w i32, h i32, colour u32) void {
+    const picture = drawing.NewPictureOf(.Rgb24, w, h)
+    const canvas = picture.Canvas()
+    canvas.SetSourceRgb(f64.From((colour >> 16) & 0xff) / 255.0, f64.From((colour >> 8) & 0xff) / 255.0, f64.From(colour & 0xff) / 255.0)
+    canvas.Paint()
+    values.Assert(picture.WritePng(path))
+}

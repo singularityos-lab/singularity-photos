@@ -1,0 +1,160 @@
+package photos
+
+import photos.engine
+import photos.model
+import sinty.cells
+import sinty.media
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import std.text as strings
+
+@threadlocal
+var scratchKept String = ""
+
+fn newScratch() String {
+    const root = platform.MakeTemporaryFolder("photos-tests-XXXXXX") else fault { panic(fault.Message) }
+    scratchKept.Edit(fn(&value String) void capture(root) { value = strings.Copy(root) })
+    discard platform.SetEnvironment("XDG_CACHE_HOME", values.JoinPath([strings.Copy(root), "cache"]), true)
+    discard platform.SetEnvironment("XDG_DATA_HOME", values.JoinPath([strings.Copy(root), "data"]), true)
+    root
+}
+
+/// Returns a folder for the files of one group of tests, away from the files of the user.
+fn scratchFolder(name String) String {
+    const known = scratchKept.With(fn(value String) String { strings.Copy(value) })
+    const root = if known != "" { known } else { newScratch() }
+    const folder = values.JoinPath([root, strings.Copy(name)])
+    discard values.MakeDirectories(folder)
+    folder
+}
+
+fn testFixtures() String { cells.Or(values.EnvironmentText("SINGULARITY_PHOTOS_FIXTURES"), "../engine/tests/fixtures") }
+
+fn engineOctets(data values.Octets) numeric.Octets {
+    if data.IsNull() return numeric.NewOctets(0)
+    const made = numeric.OctetsOf(data.ToBytes()) else { return numeric.NewOctets(0) }
+    made
+}
+
+fn appOctets(data numeric.Octets) values.Octets {
+    const made = data.ToBytes() else { return values.NewOctets(0) }
+    values.OctetsOfBytes(made)
+}
+
+/// Returns the bytes behind an address of a colour profile search, or none.
+fn octetsOr(data Option<numeric.Octets>) values.Octets {
+    match data {
+        Some(found): appOctets(found)
+        None: values.NoOctets()
+    }
+}
+
+/// Builds the EXIF of a photo with the groups asked for.
+fn builtExif(m model.PhotoMetadata, width i32, height i32, ppi i32, camera bool, location bool, rights bool) values.Octets {
+    var facts = engine.NewPhotoMetadata()
+    facts.Make = m.Make()
+    facts.Model = m.Model()
+    facts.Lens = m.Lens()
+    facts.ExposureTime = m.ExposureTime()
+    facts.Aperture = m.Aperture()
+    facts.Iso = m.Iso()
+    facts.FocalLength = m.FocalLength()
+    facts.Creator = m.Creator()
+    facts.Copyright = m.Copyright()
+    facts.Title = m.Title()
+    facts.HasGps = m.HasGps()
+    facts.Latitude = m.Latitude()
+    facts.Longitude = m.Longitude()
+    facts.Altitude = m.Altitude()
+    facts.DateTaken = engine.ParseIsoDate(cells.OrEmpty(m.DateTaken().Format("%Y-%m-%dT%H:%M:%S")))
+    appOctets(engine.ExifTiff(facts, width, height, ppi, camera, location, rights))
+}
+
+fn faultOf(error engine.PhotoError) values.Fault { model.FaultOf(error) }
+
+fn readExr(path String) engine.ExrImage {
+    const found = engine.ReadExr(path) else error { panic(error.Message()) }
+    found
+}
+
+fn tiffRead(path String, &w i32, &h i32, &bits i32, &isFloat bool, &px samples.Singles, &icc values.Octets) bool {
+    const found = engine.ReadTiff(path) else { return false }
+    w = found.Image.Width
+    h = found.Image.Height
+    bits = found.Bits
+    isFloat = found.Real
+    px = rasters.SinglesOf(found.Image.Data)
+    icc = appOctets(found.Icc)
+    true
+}
+
+fn webpDecode(data values.Octets, &w i32, &h i32, &px values.Octets, &icc values.Octets) bool {
+    const found = engine.DecodeWebp(engineOctets(data)) else { return false }
+    w = found.Image.Width
+    h = found.Image.Height
+    px = rasters.FloatImageOf(found.Image).ToRgba8(false)
+    icc = appOctets(found.Icc)
+    true
+}
+
+fn photoFileDecode(path String, jxl bool, &w i32, &h i32, &px samples.Singles, &icc values.Octets, &error Option<String>) bool {
+    const found = engine.DecodePhotoFile(path, jxl, "The picture could not be read", "The picture is not complete") else problem {
+        error = .Some(problem.Message())
+        return false
+    }
+    w = found.Image.Width
+    h = found.Image.Height
+    px = rasters.SinglesOf(found.Image.Data)
+    icc = appOctets(found.Icc)
+    true
+}
+
+fn readPsdMerged(data values.Octets) Result<rasters.FloatImage, values.Fault> {
+    const found = engine.ReadPsdMerged(engineOctets(data)) else error { return .Err(faultOf(error)) }
+    .Ok(rasters.FloatImageOf(found))
+}
+
+/// Reads an XML file.
+fn textOfFile(path String) String {
+    const data = values.ReadFile(path) else fault { panic(fault.Message) }
+    data.Text()
+}
+
+/// Runs a pipeline until it ends and tells whether it did without a problem.
+fn runPipeline(description String) bool {
+    const pipe = media.ParsePipeline(description) else problem {
+        values.PrintError(problem + "\n")
+        return false
+    }
+    const bus = pipe.Bus() else { return false }
+    discard pipe.SetState(.Playing)
+    const message = bus.PopOutcome(60 * media.MediaSecond()) else {
+        discard pipe.SetState(.Null)
+        return false
+    }
+    const ended = message.Name() == "eos"
+    if !ended { values.PrintError(message.Problem().Text + "\n") }
+    discard pipe.SetState(.Null)
+    ended
+}
+
+/// Counts the pictures of a video and notes the time of the last one.
+fn countFrames(path String, &last u64) i32 {
+    const pipe = media.ParsePipeline("filesrc location=\"" + path + "\" ! decodebin name=d d. ! queue ! videoconvert ! appsink name=v sync=false d. ! queue ! audioconvert ! fakesink sync=false") else problem { panic(problem) }
+    const sink = pipe.Find("v") else { panic("the pipeline has no sink") }
+    discard pipe.SetState(.Playing)
+    var frames = 0
+    while true {
+        const sample = sink.Pull(5 * media.MediaSecond()) else { break }
+        frames += 1
+        last = sample.Pts()
+    }
+    discard pipe.SetState(.Null)
+    frames
+}
+
+/// Returns a number as a half float keeps it.
+fn imageHalf(value f64) f64 { engine.HalfToFloat(engine.FloatToHalf(value)) }

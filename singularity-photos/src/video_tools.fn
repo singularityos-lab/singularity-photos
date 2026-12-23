@@ -73,6 +73,7 @@ fn CachedPoster(file platform.File, maxSide i32) platform.File {
 /// Reads the length, the size and the streams of a video.
 fn Probe(file platform.File) Result<VideoInfo, values.Fault> {
     Ensure()
+    if !Has("uridecodebin") return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-photos", "GStreamer is not complete on this system")))
     const found = model.ReadVideoFacts(file.GetUri()) else fault {
         return .Err(worded(fault, i18n.TrIn("singularity-photos", "Couldn't open the video")))
     }
@@ -93,7 +94,7 @@ fn TrimTarget(source platform.File, container String) platform.File {
     var parent = source.GetParent()
     if parent.IsNull() { parent = platform.FileForPath(values.HomeDirectory()) }
     const name = cells.Or(source.GetBasename(), "video")
-    const dot = cells.LastIndexOf(name, ".", 0)
+    const dot = cells.LastIndexOf(name, ".")
     const stem = if dot > 0 { cells.Substring(name, 0, dot) } else { strings.Copy(name) }
     var candidate = parent.GetChild(i18n.Fill1(i18n.TrIn("singularity-photos", "%s (Trimmed)"), stem) + "." + container)
     var n = 2
@@ -134,7 +135,7 @@ fn Trim(source platform.File, start i64, end i64, target platform.File, cancella
     const partial = cells.OrEmpty(out.GetPath()) + ".part"
     const done = model.CutVideo(model.VideoCut {
         Uri = source.GetUri()
-        Target = partial
+        Target = strings.Copy(partial)
         Description = description
         Start = first
         End = last

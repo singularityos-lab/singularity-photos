@@ -9,11 +9,18 @@ import std.text
 /// The longest side of the edited pictures kept ready to show.
 fn DisplaySide() i32 { 3072 }
 
+/// Returns the pixels of a texture nobody shows, and gives the texture back.
+fn pixelsOf(texture sit.Texture, linearize bool) imaging.FloatImage {
+    const image = imaging.FromTexture(texture, linearize)
+    sit.ReleasePaintable(texture)
+    image
+}
+
 fn uprightTexture(path String) Result<sit.Texture, PhotoError> {
     const texture = sit.NewTextureFromFilename(path) else error { return .Err(.Failed(text.Copy(error.Message))) }
     const orientation = orientationOfFile(path)
     if orientation == 1 return .Ok(texture)
-    const image = ApplyOrientation(imaging.FromTexture(texture, false), orientation)
+    const image = ApplyOrientation(pixelsOf(texture, false), orientation)
     const turned = imaging.ToTexture(image, false) else { return .Err(.Failed("Cannot turn the picture")) }
     .Ok(turned)
 }
@@ -26,7 +33,7 @@ fn orientationOfFile(path String) i32 {
 /// Loads a picture upright as plain pixels.
 fn LoadEditImage(path String) Result<EditImage, PhotoError> {
     const texture = uprightTexture(path) else error { return .Err(error) }
-    .Ok(EditImageOf(imaging.FromTexture(texture, false)))
+    .Ok(EditImageOf(pixelsOf(texture, false)))
 }
 
 /// Returns encoded pixels in 8 bits.
@@ -119,7 +126,7 @@ fn RenderToCache(original String, params Option<EditParams>, variant String) Opt
 /// Loads a picture upright and scaled to fit in a box.
 fn ScaledPicture(path String, width i32, height i32) Result<imaging.FloatImage, PhotoError> {
     const texture = uprightTexture(path) else error { return .Err(error) }
-    const image = imaging.FromTexture(texture, false)
+    const image = pixelsOf(texture, false)
     const f = num.Min(num.Real(width) / num.Real(image.Width), num.Real(height) / num.Real(image.Height))
     const w = num.MaxInt(1, num.RoundInt(num.Real(image.Width) * f))
     const h = num.MaxInt(1, num.RoundInt(num.Real(image.Height) * f))
@@ -128,8 +135,15 @@ fn ScaledPicture(path String, width i32, height i32) Result<imaging.FloatImage, 
 }
 
 /// Loads the picture that shows a photo with its edits, upright.
-fn LoadDisplayTexture(original String) Result<sit.Texture, PhotoError> {
-    uprightTexture(DisplayFile(original, ""))
+fn LoadDisplayImage(original String) Result<EditImage, PhotoError> {
+    const texture = uprightTexture(DisplayFile(original, "")) else error { return .Err(error) }
+    const width = texture.GetWidth()
+    const height = texture.GetHeight()
+    const pixels = texture.Download(.R8G8B8A8)
+    sit.ReleasePaintable(texture)
+    const found = pixels else problem { return .Err(.Failed(text.Copy(problem.Message))) }
+    const data = num.OctetsOf(found.Data) else { return .Err(.Failed("The picture could not be read")) }
+    .Ok(EditImage { Width = width Height = height Data = data })
 }
 
 fn MarkupCache(path String) String {

@@ -17,7 +17,7 @@ import sinty.streams
 import sinty.textrecognition
 import sinty.values
 import sit
-import std.bytes
+import sit.gio as gio
 import std.format
 import std.text as strings
 
@@ -223,13 +223,14 @@ struct photosAppData {
     pendingPlaceLat f64
     pendingPlaceLon f64
     viewerLoadedEvent cells.Signal<bool>
+    asked String
 }
 
 struct PhotosApp implements cells.Handle<PhotosApp> {
-    native Option<sinty.Application>
+    host Option<sinty.AppHost>
     cell cells.Cell<photosAppData>
 
-    fn Clone(self) PhotosApp { PhotosApp { native = self.native cell = self.cell.Clone() } }
+    fn Clone(self) PhotosApp { PhotosApp { host = self.host cell = self.cell.Clone() } }
 
     fn Same(self, other PhotosApp) bool { self.cell.Same(other.cell) }
 
@@ -237,7 +238,9 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn base(self) sinty.Application { values.Must(self.native) }
+    fn Host(self) sinty.AppHost { values.Must(self.host) }
+
+    fn base(self) sinty.Application { self.Host().Application }
 
     fn MainWindow(self) PhotosWindow { cells.Read(self.cell, fn(data photosAppData) PhotosWindow { data.mainWindow.Clone() }) }
 
@@ -250,6 +253,8 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     fn PhotoStore(self) sit.ListStore { cells.Read(self.cell, fn(data photosAppData) sit.ListStore { values.Must(data.photoStore) }) }
 
     fn SetPhotoStore(self, value sit.ListStore) void { self.cell.Edit(fn(&data photosAppData) void capture(value) { data.photoStore = .Some(value) }) }
+
+    fn HasPhotoGrid(self) bool { cells.Read(self.cell, fn(data photosAppData) bool { data.photoGrid.IsSome() }) }
 
     fn PhotoGrid(self) sit.GridView { cells.Read(self.cell, fn(data photosAppData) sit.GridView { values.Must(data.photoGrid) }) }
 
@@ -569,63 +574,26 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         cells.Read(self.cell, fn(data photosAppData) cells.Signal<bool> { data.viewerLoadedEvent.Clone() }).Disconnect(id)
     }
 
-    fn HandleLocalOptions(self, options appcore.VariantDict) i32 {
-        var actionValue Option<String> = .None
-        if options.Contains("favorites") {
-            actionValue = .Some("show-favorites")
-        } else {
-            if options.Contains("import") {
-                actionValue = .Some("import")
-            }
-        }
-        if actionValue.IsNone() return -1
-        var failure Option<values.Fault> = .None
-        while true {
-            model.Register(model.NoPhotoDecoder())
-            break
-        }
-        match failure {
-            Some(e): {
-                values.Warn("photos: " + e.Message)
-                return 1
-            }
-            None: {}
-        }
-        self.base().Native.ActivateAction(cells.OrEmpty(actionValue), .None)
-        return 0 if self.base().Native.GetIsRemote() else -1
+    /// Keeps the action asked on the command line until the window is there.
+    fn Ask(self, name String) void { self.cell.Edit(fn(&data photosAppData) void capture(name) { data.asked = strings.Copy(name) }) }
+
+    fn RunAsked(self) void {
+        const name = cells.Read(self.cell, fn(data photosAppData) String { strings.Copy(data.asked) })
+        if name == "" return
+        self.Ask("")
+        self.base().Native.ActivateAction(name, .None)
+    }
+
+    /// Shows the window, made on the first call.
+    fn Activate(self) void {
+        if self.MainWindow().IsNull() { self.BuildWindow() }
+        self.MainWindow().base().Present()
     }
 
     fn Startup(self) void {
-        unported("app:99", "emission of GLib.Application.startup")
         self.SetupStyles()
         PhotosIntentsInstall(self)
-        const source = unported("app:104", "function GLib.SettingsSchemaSource.get_default")
-        if unported("app:105", "call GLib.SettingsSchemaSource.lookup on GLib.SettingsSchemaSource?").IsNone() {
-            var failure Option<values.Fault> = .None
-            while true {
-                const exePath = unported("app:107", "function GLib.FileUtils.read_link")
-                const exeDir = platform.FileForPath(exePath).GetParent()
-                const schemaFile = exeDir.GetChild("data").GetChild("gschemas.compiled")
-                if schemaFile.QueryExists() {
-                    const compiledSource = unported("app:111", "new GLib.SettingsSchemaSource (GLib.SettingsSchemaSource.from_directory)")
-                    const schema = unported("app:113", "call GLib.SettingsSchemaSource.lookup on GLib.SettingsSchemaSource")
-                    if !schema.IsNone() {
-                        self.SetSettings(unported("app:115", "new GLib.Settings (GLib.Settings.full)"))
-                        values.Say("Loaded dev schemas from " + cells.OrEmpty(schemaFile.GetPath()))
-                    }
-                }
-                break
-            }
-            match failure {
-                Some(e): {
-                    values.Warn("Failed to load dev schemas: " + e.Message)
-                }
-                None: {}
-            }
-        }
-        if self.Settings().IsNull() {
-            self.SetSettings(appcore.NewSettings("dev.sinty.photos"))
-        }
+        self.SetSettings(appcore.SettingsOf(values.Must(sinty.AppSettings("dev.sinty.photos"))))
         const menu = sit.NewMenu()
         const fileMenu = sit.NewMenu()
         const fileImport = sit.NewMenu()
@@ -746,31 +714,31 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const chosen = fn(parameter appcore.Variant) void capture($owner) {
             owner.OpenLibraryFolder()
         }
-        discard actOpenLibrary.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
-        self.base().AddAction(actOpenLibrary)
+        discard actOpenLibrary.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantSeen(value)) })
+        self.base().Native.AddAction(actOpenLibrary)
         const actImport = sit.NewSimpleAction("import", .None)
         const owner2 = self.Clone()
         const chosen2 = fn(parameter appcore.Variant) void capture($owner2) {
-            unported("app:245", "emission of GLib.Application.activate")
+            owner2.Activate()
             owner2.OnImport()
         }
-        discard actImport.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen2) { chosen2(appcore.VariantFrom(value)) })
-        self.base().AddAction(actImport)
+        discard actImport.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen2) { chosen2(appcore.VariantSeen(value)) })
+        self.base().Native.AddAction(actImport)
         const actFavorites = sit.NewSimpleAction("show-favorites", .None)
         const owner3 = self.Clone()
         const chosen3 = fn(parameter appcore.Variant) void capture($owner3) {
-            unported("app:252", "emission of GLib.Application.activate")
-            discard owner3.MainWindow().base().Window.ActivateActionVariant("win.view", .Some(appcore.VariantString("favorites")))
+            owner3.Activate()
+            discard owner3.MainWindow().base().Window.ActivateActionVariant("win.view", .Some(appcore.VariantString("favorites").Value()))
         }
-        discard actFavorites.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen3) { chosen3(appcore.VariantFrom(value)) })
-        self.base().AddAction(actFavorites)
+        discard actFavorites.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen3) { chosen3(appcore.VariantSeen(value)) })
+        self.base().Native.AddAction(actFavorites)
         const actPlace = sit.NewSimpleAction("show-place", .Some("(dd)"))
         const owner5 = self.Clone()
         const chosen4 = fn(p appcore.Variant) void capture($owner5) {
             const lat = p.GetChildValue(0).GetDouble()
             const lon = p.GetChildValue(1).GetDouble()
-            unported("app:261", "emission of GLib.Application.activate")
-            discard owner5.MainWindow().base().Window.ActivateActionVariant("win.view", .Some(appcore.VariantString("map")))
+            owner5.Activate()
+            discard owner5.MainWindow().base().Window.ActivateActionVariant("win.view", .Some(appcore.VariantString("map").Value()))
             owner5.SetPendingPlaceLat(lat)
             owner5.SetPendingPlaceLon(lon)
             const owner4 = owner5.Clone()
@@ -782,32 +750,21 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 return false
             })
         }
-        discard actPlace.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen4) { chosen4(appcore.VariantFrom(value)) })
-        self.base().AddAction(actPlace)
+        discard actPlace.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen4) { chosen4(appcore.VariantSeen(value)) })
+        self.base().Native.AddAction(actPlace)
         const actSettings = sit.NewSimpleAction("settings", .None)
         const chosen5 = fn(parameter appcore.Variant) void {
-            var failure Option<values.Fault> = .None
-            while true {
-                const shell = unported("app:278", "function GLib.Bus.get_proxy_sync")
-                unported("app:280", "call Singularity.Shell.ShellService.open_app_settings on Singularity.Shell.ShellService?")
-                break
-            }
-            match failure {
-                Some(e): {
-                    values.Warn("Failed to open settings: " + e.Message)
-                }
-                None: {}
-            }
+            if !sinty.OpenAppSettings("dev.sinty.photos") { values.Warn("Failed to open settings: the shell is not reachable") }
         }
-        discard actSettings.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen5) { chosen5(appcore.VariantFrom(value)) })
-        self.base().AddAction(actSettings)
+        discard actSettings.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen5) { chosen5(appcore.VariantSeen(value)) })
+        self.base().Native.AddAction(actSettings)
         const actQuit = sit.NewSimpleAction("quit", .None)
         const owner6 = self.Clone()
         const chosen6 = fn(parameter appcore.Variant) void capture($owner6) {
             owner6.base().Native.Quit()
         }
-        discard actQuit.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen6) { chosen6(appcore.VariantFrom(value)) })
-        self.base().AddAction(actQuit)
+        discard actQuit.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen6) { chosen6(appcore.VariantSeen(value)) })
+        self.base().Native.AddAction(actQuit)
         const actSidebar = sit.NewSimpleActionStateful("toggle-sidebar", .None, appcore.VariantBoolean(true).Value())
         const owner7 = self.Clone()
         const chosen7 = fn(parameter appcore.Variant) void capture($owner7, actSidebar) {
@@ -815,74 +772,46 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             owner7.MainWindow().base().SetSidebarVisible(!owner7.MainWindow().base().SidebarVisible())
             actSidebar.SetState(appcore.VariantBoolean(owner7.MainWindow().base().SidebarVisible()).Value())
         }
-        discard actSidebar.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen7) { chosen7(appcore.VariantFrom(value)) })
-        self.base().AddAction(actSidebar)
-        self.base().SetAccelsForAction("app.toggle-sidebar", ["F9"])
-        self.base().SetAccelsForAction("app.settings", ["<Control>comma"])
-        self.base().SetAccelsForAction("app.import", ["<Control>i"])
-        self.base().SetAccelsForAction("win.close", ["<Control>w"])
-        self.base().SetAccelsForAction("win.copy", ["<Control>c"])
-        self.base().SetAccelsForAction("win.favorite", ["<Control>d"])
-        self.base().SetAccelsForAction("win.trash", ["Delete"])
-        self.base().SetAccelsForAction("win.find", ["<Control>f"])
-        self.base().SetAccelsForAction("win.zoom-in", ["<Control>plus", "<Control>equal"])
-        self.base().SetAccelsForAction("win.zoom-out", ["<Control>minus"])
-        self.base().SetAccelsForAction("win.fullscreen", ["F11"])
-        self.base().SetAccelsForAction("win.rotate-left", ["<Control><Shift>r"])
-        self.base().SetAccelsForAction("win.rotate-right", ["<Control>r"])
-        self.base().SetAccelsForAction("win.edit", ["<Control>e"])
-        self.base().SetAccelsForAction("win.export", ["<Control><Shift>e"])
-        self.base().SetAccelsForAction("win.print", ["<Control>p"])
-        self.base().SetAccelsForAction("win.slideshow", ["F5"])
-        self.base().SetAccelsForAction("win.filter-bar", ["<Control>l"])
-        self.base().SetAccelsForAction("win.info-panel", ["<Control><Alt>i"])
-        self.base().SetAccelsForAction("win.select-all", ["<Control>a"])
-        self.base().SetAccelsForAction("win.select-none", ["<Control><Shift>a"])
-        self.base().SetAccelsForAction("win.copy-settings", ["<Control><Shift>c"])
-        self.base().SetAccelsForAction("win.paste-settings", ["<Control><Shift>v"])
-        self.base().SetAccelsForAction("win.sync-settings", ["<Control><Shift>s"])
-        self.base().SetAccelsForAction("win.virtual-copy", ["<Control>apostrophe"])
-        self.base().SetAccelsForAction("win.stack", ["<Control>g"])
-        self.base().SetAccelsForAction("win.unstack", ["<Control><Shift>g"])
-        self.base().SetAccelsForAction("win.save-metadata", ["<Control>s"])
-        self.base().SetAccelsForAction("win.retouch", ["<Control><Alt>e"])
-        self.base().SetAccelsForAction("win.keywords", ["<Control><Shift>k"])
-        self.base().SetAccelsForAction("win.merge::hdr", ["<Control>h"])
-        self.base().SetAccelsForAction("win.merge::panorama", ["<Control>m"])
-    }
-
-    fn BuildPlan(self, request sinty.StartupRequest) sinty.StartupPlan {
-        const plan = unported("app:333", "NewStartupPlan wants kind StartupPlanKind")
-        plan.Version = "photos-1"
-        unported("app:335", "call Singularity.Startup.Plan.main on Singularity.Startup.Plan")
-        unported("app:336", "call Singularity.Startup.Plan.main on Singularity.Startup.Plan")
-        const read = unported("app:337", "call Singularity.Startup.Task.heavy_io on Singularity.Startup.Task")
-        if request.Kind == sinty.StartupRequestKind.Service {
-            unported("app:343", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
-            return plan
-        }
-        unported("app:350", "call Singularity.Startup.Task.depends_on on Singularity.Startup.Task")
-        unported("app:351", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
-        const content = unported("app:356", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
-        if request.Kind == sinty.StartupRequestKind.Open && unported("app:360", "member length of #texts.List") > 0 {
-            const files = request.Files()
-            unported("app:362", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
-        } else {
-            unported("app:365", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
-        }
-        unported("app:367", "call Singularity.Startup.Task.depends_on on Singularity.Startup.Task")
-        unported("app:368", "call Singularity.Startup.Task.depends_on on Singularity.Startup.Task")
-        return plan
+        discard actSidebar.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen7) { chosen7(appcore.VariantSeen(value)) })
+        self.base().Native.AddAction(actSidebar)
+        self.base().SetAccels("app.toggle-sidebar", ["F9"])
+        self.base().SetAccels("app.settings", ["<Control>comma"])
+        self.base().SetAccels("app.import", ["<Control>i"])
+        self.base().SetAccels("win.close", ["<Control>w"])
+        self.base().SetAccels("win.copy", ["<Control>c"])
+        self.base().SetAccels("win.favorite", ["<Control>d"])
+        self.base().SetAccels("win.trash", ["Delete"])
+        self.base().SetAccels("win.find", ["<Control>f"])
+        self.base().SetAccels("win.zoom-in", ["<Control>plus", "<Control>equal"])
+        self.base().SetAccels("win.zoom-out", ["<Control>minus"])
+        self.base().SetAccels("win.fullscreen", ["F11"])
+        self.base().SetAccels("win.rotate-left", ["<Control><Shift>r"])
+        self.base().SetAccels("win.rotate-right", ["<Control>r"])
+        self.base().SetAccels("win.edit", ["<Control>e"])
+        self.base().SetAccels("win.export", ["<Control><Shift>e"])
+        self.base().SetAccels("win.print", ["<Control>p"])
+        self.base().SetAccels("win.slideshow", ["F5"])
+        self.base().SetAccels("win.filter-bar", ["<Control>l"])
+        self.base().SetAccels("win.info-panel", ["<Control><Alt>i"])
+        self.base().SetAccels("win.select-all", ["<Control>a"])
+        self.base().SetAccels("win.select-none", ["<Control><Shift>a"])
+        self.base().SetAccels("win.copy-settings", ["<Control><Shift>c"])
+        self.base().SetAccels("win.paste-settings", ["<Control><Shift>v"])
+        self.base().SetAccels("win.sync-settings", ["<Control><Shift>s"])
+        self.base().SetAccels("win.virtual-copy", ["<Control>apostrophe"])
+        self.base().SetAccels("win.stack", ["<Control>g"])
+        self.base().SetAccels("win.unstack", ["<Control><Shift>g"])
+        self.base().SetAccels("win.save-metadata", ["<Control>s"])
+        self.base().SetAccels("win.retouch", ["<Control><Alt>e"])
+        self.base().SetAccels("win.keywords", ["<Control><Shift>k"])
+        self.base().SetAccels("win.merge::hdr", ["<Control>h"])
+        self.base().SetAccels("win.merge::panorama", ["<Control>m"])
     }
 
     fn HandleRequest(self, request sinty.StartupRequest) void {
-        if self.MainWindow().IsNull() {
-            self.BuildWindow()
-        }
-        self.MainWindow().base().Present()
-        if request.Kind == sinty.StartupRequestKind.Open {
-            self.OpenFiles(request.Files())
-        }
+        self.Activate()
+        if sinty.IsOpenRequest(request) { self.OpenFiles(filesOfUris(request.Files())) }
+        self.RunAsked()
     }
 
     fn PrepareLibrary(self) void {
@@ -902,6 +831,8 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.SetCatalog(CatalogOpened())
         self.SetIndexer(NewLibraryIndexer(self.Catalog()))
     }
+
+    fn ReadCatalog(self) void { self.Catalog().Adopt(self.Catalog().ReadAll()) }
 
     fn ConnectCatalog(self) void {
         if self.CatalogConnected() return
@@ -948,7 +879,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         if !self.ViewIsValid(self.CurrentView()) {
             self.SetCurrentView("library")
         }
-        self.SetMainWindow(NewPhotosWindow(self.base().Native))
+        self.SetMainWindow(NewPhotosWindow(self.Host()))
         const owner = self.Clone()
         discard self.MainWindow().base().OnFormFactorChanged(fn(previous sinty.FormFactorKind) void capture($owner) {
             owner.LoadPhotos()
@@ -1042,33 +973,16 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.SetMainWindow(NoPhotosWindow())
     }
 
-    fn PrepareMove(self) Result<bool, values.Fault> {
-        if !self.EditView().IsNull() || !self.RetouchView().IsNull() {
-            return .Err(unported("app:522", "new Singularity.Migration.MigrationError (Singularity.Migration.MigrationError.UNSUPPORTED)"))
-        }
-        if !self.CompareView().IsNull() {
-            return .Err(unported("app:523", "new Singularity.Migration.MigrationError (Singularity.Migration.MigrationError.UNSUPPORTED)"))
-        }
-        const found = self.base().Native.GetWindows()
-        const each = cells.NewList<sit.Window>(fn(value sit.Window) sit.Window { value })
-        for at in range(0, found.Len()) {
-            const taken = found.At(at, fn(value sit.Window) sit.Window { value }) else { break }
-            each.Add(taken)
-        }
-        for w in each.Items() {
-            if unported("app:525", "type test Singularity.Widgets.MarkupWindow") {
-                return .Err(unported("app:525", "new Singularity.Migration.MigrationError (Singularity.Migration.MigrationError.UNSUPPORTED)"))
-            }
-        }
-        .Ok(true)
+    /// What keeps the app from moving to another device, when something does.
+    fn MoveProblem(self) Option<String> {
+        if !self.EditView().IsNull() || !self.RetouchView().IsNull() return .Some(i18n.TrIn("singularity-photos", "Finish editing the photo before moving Photos"))
+        if !self.CompareView().IsNull() return .Some(i18n.TrIn("singularity-photos", "Close the comparison before moving Photos"))
+        if markup.HasHostedWindows() return .Some(i18n.TrIn("singularity-photos", "Finish the markup before moving Photos"))
+        .None
     }
 
     fn SaveModel(self) appcore.Variant {
         return appcore.NewVariantDict(appcore.NoVariant()).End()
-    }
-
-    fn RestoreModel(self, modelValue appcore.Variant) Result<bool, values.Fault> {
-        .Ok(true)
     }
 
     fn WindowKind(self, w sit.Window) String {
@@ -1090,23 +1004,22 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         return d.End()
     }
 
-    fn RebuildWindow(self, kind String, data appcore.Variant) Result<Option<sit.Window>, values.Fault> {
-        if kind != "photos" return .Ok(.None)
+    fn RebuildWindow(self, kind String, data appcore.Variant) Option<sit.Window> {
+        if kind != "photos" return .None
         self.ForgetWindow()
         self.BuildWindow()
         const d = appcore.NewVariantDict(data)
-        const viewValue = d.LookupValue("view", "s")
+        const shown = d.LookupValue("view", "s")
         const query = d.LookupValue("search", "s")
-        if !query.IsNull() {
-            self.SetSearchQuery(query.GetString())
-        }
-        if !viewValue.IsNull() && self.ViewIsValid(viewValue.GetString()) && viewValue.GetString() != self.CurrentView() {
-            self.ActivateView(viewValue.GetString())
+        if !query.IsNull() { self.SetSearchQuery(query.GetString()) }
+        if !shown.IsNull() && self.ViewIsValid(shown.GetString()) && shown.GetString() != self.CurrentView() {
+            self.ActivateView(shown.GetString())
         } else {
             self.LoadPhotos()
         }
+        const window = self.MainWindow().base().Window
         const path = d.LookupValue("photo", "s")
-        if path.IsNull() return .Ok(.Some(self.MainWindow().base().Window))
+        if path.IsNull() return .Some(window)
         const place = sinty.MigrationLocalPath(path.GetString())
         const file = (platform.FileForUri(place) if strings.Contains(place, "://") else platform.FileForPath(place))
         const variant = d.LookupValue("variant", "s")
@@ -1117,32 +1030,27 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 i = values.AddU32(i, 1)
                 continue
             }
-            const waiting = fibers.Current()
-            const resume = NewSourceFunc(fn() bool capture($waiting) {
-                waiting.Resume()
-                false
-            })
-            const resume2 = resume.Clone()
-            const id = self.OnViewerLoaded(fn() void capture($resume2) {
-                discard resume2.Call()
-            })
-            self.ShowViewer(values.IntOfU32(i))
-            if self.ViewerSpinnerId() != 0 {
-                fibers.Pause()
-            }
-            self.DisconnectHandler(id)
+            const owner = self.Clone()
+            const place2 = values.IntOfU32(i)
             const rotation = d.LookupValue("rotation", "i")
-            if !rotation.IsNull() {
-                self.RotateCurrent(rotation.GetInt32())
-            }
             const zoom = d.LookupValue("zoom", "d")
-            if !zoom.IsNull() {
-                self.SetViewerZoom(zoom.GetDouble())
-                self.ApplyViewerZoom()
-            }
-            break
+            fibers.Start(fn() void capture($owner, place2, $rotation, $zoom) { owner.restoreViewer(place2, rotation, zoom) })
+            return .Some(window)
         }
-        return .Ok(.Some(self.MainWindow().base().Window))
+        .Some(window)
+    }
+
+    fn restoreViewer(self, index i32, rotation appcore.Variant, zoom appcore.Variant) void {
+        const waiting = fibers.Current()
+        const id = self.OnViewerLoaded(fn() void capture($waiting) { waiting.Resume() })
+        self.ShowViewer(index)
+        if self.ViewerSpinnerId() != 0 { fibers.Pause() }
+        self.DisconnectHandler(id)
+        if !rotation.IsNull() { self.RotateCurrent(rotation.GetInt32()) }
+        if !zoom.IsNull() {
+            self.SetViewerZoom(zoom.GetDouble())
+            self.ApplyViewerZoom()
+        }
     }
 
     fn OpenFiles(self, files cells.List<platform.File>) void {
@@ -1274,7 +1182,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn HasSetting(self, key String) bool {
-        return !unported("app:675", "member GLib.Settings.settings_schema of GLib.Settings").IsNull() && unported("app:675", "call GLib.SettingsSchema.has_key on GLib.SettingsSchema")
+        return gio.SchemaInstalled("dev.sinty.photos") && gio.SchemaHasKey("dev.sinty.photos", key)
     }
 
     fn StateBool(self, key String, fallback bool) bool {
@@ -1342,7 +1250,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             btn.SetActive(true)
         }
         sinty.SetWidgetData(btn.Button, "view-id", viewId)
-        self.SidebarRows().Set(strings.Copy(viewId), btn)
+        self.SidebarRows().Set(strings.Copy(viewId), btn.Button)
         const owner = self.Clone()
         discard btn.Button.OnClicked(fn() void capture(btn, $owner) {
             const vid = cells.Or(sinty.WidgetData(btn.Button, "view-id"), "library")
@@ -1356,7 +1264,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const table = self.SidebarRows()
         for key in table.Keys().Items() {
             const entry = table.At(key)
-            const row = unported("app:762", "cast from Sit.Button to Singularity.Widgets.SidebarRow?")
+            const row = sinty.SidebarRowOf(entry)
             if !row.IsNone() {
                 values.Must(row).SetActive(key == viewValue)
             } else {
@@ -1466,7 +1374,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 const folder = f.Clone()
                 const folder4 = folder.Clone()
                 const owner2 = self.Clone()
-                self.AttachRowMenu(row.AsWidget(), NewMenuFiller(fn(menu sinty.ContextMenu) void capture($folder4, $owner2) {
+                self.AttachRowMenu(row.Button.AsWidget(), NewMenuFiller(fn(menu sinty.ContextMenu) void capture($folder4, $owner2) {
                     const owner = owner2.Clone()
                     const folder2 = folder4.Clone()
                     menu.AddItem(i18n.TrIn("singularity-photos", "Synchronize Folder"), "view-refresh-symbolic", fn() void capture($owner, $folder2) {
@@ -1527,7 +1435,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             const colValue = c.Clone()
             const colValue6 = colValue.Clone()
             const owner5 = self.Clone()
-            self.AttachRowMenu(row.AsWidget(), NewMenuFiller(fn(menu sinty.ContextMenu) void capture($colValue6, $owner5) {
+            self.AttachRowMenu(row.Button.AsWidget(), NewMenuFiller(fn(menu sinty.ContextMenu) void capture($colValue6, $owner5) {
                 const owner2 = owner5.Clone()
                 const colValue3 = colValue6.Clone()
                 menu.AddItem(i18n.TrIn("singularity-photos", "Rename…"), "document-edit-symbolic", fn() void capture($owner2, $colValue3) {
@@ -1602,10 +1510,8 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 const owner6 = self.Clone()
                 const colValue7 = colValue.Clone()
                 discard drop.OnDrop(fn(valueValue sit.ContentValue, x f64, y f64) bool capture($owner6, $colValue7) {
-                    const list = valueValue
-                    if list.IsNull() return false
                     owner6.Catalog().Begin()
-                    for f in appcore.FilesOf(list).Items() {
+                    for f in appcore.FilesOf(valueValue).Items() {
                         const r = owner6.Catalog().FindPath(cells.Or(f.GetPath(), ""))
                         if !r.IsNull() {
                             owner6.Catalog().AddToCollection(colValue7, r)
@@ -1632,7 +1538,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const fill2 = fill.Clone()
         discard gesture.OnPressed(fn(n i32, x f64, y f64) void capture(row, $fill2) {
             const menu = sinty.NewContextMenu(row)
-            const r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
+            var r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
             r.X = values.IntOfF64(x)
             r.Y = values.IntOfF64(y)
             r.Height = 1
@@ -1733,11 +1639,31 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         for b in self.ViewerBubbles().Items() {
             b.SetVisible(false)
         }
-        self.EditBubbles().Add(unported("app:1011", "AddBubbleText wants label String, emitter Emitter, code u64"))
-        self.SetRevertBubble(.Some(unported("app:1015", "AddBubbleText wants label String, emitter Emitter, code u64")))
+        const cancelling = self.Clone()
+        self.EditBubbles().Add(self.MainWindow().base().AddBubbleAction(i18n.TrIn("singularity-photos", "Cancel"), fn() void capture($cancelling) {
+            if !cancelling.EditView().IsNull() {
+                cancelling.EditView().Cancel()
+                return
+            }
+            if !cancelling.RetouchView().IsNull() { cancelling.RetouchView().Cancel() }
+        }))
+        const reverting = self.Clone()
+        self.SetRevertBubble(.Some(self.MainWindow().base().AddBubbleAction(i18n.TrIn("singularity-photos", "Revert to Original"), fn() void capture($reverting) {
+            if !reverting.EditView().IsNull() { reverting.EditView().Revert() }
+        })))
         self.EditBubbles().Add(values.Must(self.RevertBubble()))
-        self.EditBubbles().Add(unported("app:1017", "AddBubbleText wants label String, emitter Emitter, code u64"))
-        self.EditBubbles().Add(unported("app:1018", "AddBubbleSuggested wants label String, emitter Emitter, code u64"))
+        const copying = self.Clone()
+        self.EditBubbles().Add(self.MainWindow().base().AddBubbleAction(i18n.TrIn("singularity-photos", "Save as Copy"), fn() void capture($copying) {
+            if !copying.EditView().IsNull() { copying.EditView().SaveCopy() }
+        }))
+        const saving = self.Clone()
+        self.EditBubbles().Add(self.MainWindow().base().AddBubbleSuggestedAction(i18n.TrIn("singularity-photos", "Done"), fn() void capture($saving) {
+            if !saving.EditView().IsNull() {
+                saving.EditView().Save()
+                return
+            }
+            if !saving.RetouchView().IsNull() { saving.RetouchView().Save() }
+        }))
         for b2 in self.EditBubbles().Items() {
             b2.SetVisible(false)
         }
@@ -1749,7 +1675,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn SetupOnline(self) void {
-        self.SetOnline(NewOnlinePhotos(self.MainWindow().base().Window, self.ContentOverlay()))
+        self.SetOnline(NewOnlinePhotos(self.MainWindow().base(), self.ContentOverlay()))
         self.Online().SetLibraryFolder(self.LibraryFolder())
         self.MainWindow().SidebarScroll().Content.Append(self.Online().Section())
         const owner = self.Clone()
@@ -1794,12 +1720,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             } else {
                 chosen = .None
             }
-            values.Must(self.ViewerPicture()).SetPaintable(values.Must(chosen))
+            ShowTexture(values.Must(self.ViewerPicture()), chosen)
             break
         }
         match failure {
             Some(e): {
-                self.ViewerPicture().UnsetPaintable()
+                values.Must(self.ViewerPicture()).UnsetPaintable()
             }
             None: {}
         }
@@ -1808,14 +1734,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.Online().WithFull(photo, NewFileReady(fn(f platform.File) void capture($owner, $photo2) {
             if f.IsNull() || owner.FullViewer().IsNone() || !values.Must(owner.FullViewer()).GetVisible() return
             if owner.ViewerIndex() < 0 || owner.ViewerIndex() >= values.IntOfU32(owner.PhotoStore().GetNItems()) return
-            if !owner.PhotoStore().GetItem(values.UintOfI32(owner.ViewerIndex())).Same(photo2) return
+            if !PhotoItemFrom(owner.PhotoStore().GetItem(values.UintOfI32(owner.ViewerIndex()))).AsOnlinePhoto().Same(photo2) return
             var failure2 Option<values.Fault> = .None
             while true {
                 const got = appcore.ReadTexture(cells.OrEmpty(f.GetPath())) else fault {
                     failure2 = .Some(fault)
                     break
                 }
-                values.Must(owner.ViewerPicture()).SetPaintable(got)
+                ShowTexture(values.Must(owner.ViewerPicture()), .Some(got))
                 break
             }
             match failure2 {
@@ -1942,7 +1868,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         values.Must(self.WelcomePage()).Root.SetHexpand(true)
         values.Must(self.WelcomePage()).Root.SetVexpand(true)
         values.Must(self.WelcomePage()).Root.SetVisible(false)
-        values.Must(self.WelcomePage()).SetAppIconName("dev.sinty.photos")
+        values.Must(self.WelcomePage()).SetIconName("dev.sinty.photos")
         values.Must(self.WelcomePage()).SetTitle(i18n.TrIn("singularity-photos", "Photos"))
         values.Must(self.WelcomePage()).SetSubtitle(i18n.TrIn("singularity-photos", "Import photos or drop them here to add them to your library"))
         const owner9 = self.Clone()
@@ -1955,7 +1881,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         })
         self.MainWindow().ContentOverlay().AddOverlay(values.Must(self.WelcomePage()).Root)
         scroll.SetPolicy(sit.PolicyType.Never, sit.PolicyType.Automatic)
-        self.SetPhotoStore(unported("app:1177", "NewListStore takes only nothing"))
+        self.SetPhotoStore(sit.NewListStore())
         self.SetSelection(.Some(sit.NewMultiSelection(self.PhotoStore())))
         const owner11 = self.Clone()
         discard values.Must(self.Selection()).OnSelectionChanged(fn(valueValue u32, valueValue2 u32) void capture($owner11) {
@@ -1966,17 +1892,17 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         discard values.Must(self.Selection()).OnItemsChanged(fn(valueValue u32, valueValue2 u32, valueValue3 u32) void capture($owner12) {
             owner12.UpdatePhotoActions()
         })
-        self.SetPhotoGrid(sit.NewGridView(self.Selection(), .Some(sit.NewSignalListItemFactory())))
+        const factory = sit.NewSignalListItemFactory()
+        const owner13 = self.Clone()
+        discard factory.OnSetup(fn(value1 sit.ListItem) void capture($owner13) { owner13.OnGridItemSetup(value1) })
+        const owner14 = self.Clone()
+        discard factory.OnBind(fn(value1 sit.ListItem) void capture($owner14) { owner14.OnGridItemBind(value1) })
+        const owner15 = self.Clone()
+        discard factory.OnUnbind(fn(value1 sit.ListItem) void capture($owner15) { owner15.OnGridItemUnbind(value1) })
+        self.SetPhotoGrid(sit.NewGridView(.Some(values.Must(self.Selection()).AsSelectionModel()), .Some(factory.AsListItemFactory())))
         self.PhotoGrid().AddCssClass("photo-grid")
         self.PhotoGrid().SetMaxColumns(12)
         self.PhotoGrid().SetMinColumns(2)
-        const factory = unported("app:1190", "cast from Sit.ListItemFactory? to Sit.SignalListItemFactory")
-        const owner13 = self.Clone()
-        discard factory.OnSetup(fn(value1 sit.ListItem) void capture($owner13) { discard owner13.OnGridItemSetup(value1) })
-        const owner14 = self.Clone()
-        discard factory.OnBind(fn(value1 sit.ListItem) void capture($owner14) { discard owner14.OnGridItemBind(value1) })
-        const owner15 = self.Clone()
-        discard factory.OnUnbind(fn(value1 sit.ListItem) void capture($owner15) { discard owner15.OnGridItemUnbind(value1) })
         const owner16 = self.Clone()
         discard self.PhotoGrid().OnActivate(fn(pos u32) void capture($owner16) {
             owner16.ShowViewer(values.IntOfU32(pos))
@@ -1984,8 +1910,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         scroll.SetChild(self.PhotoGrid())
     }
 
-    fn OnGridItemSetup(self, obj Unported_GLib_Object) void {
-        const listItem = unported("app:1205", "cast from GLib.Object to Sit.ListItem")
+    fn OnGridItemSetup(self, listItem sit.ListItem) void {
         const box = sit.NewBox(sit.Orientation.Vertical, 4)
         box.AddCssClass("photo-grid-item")
         box.SetHalign(sit.Align.Center)
@@ -2044,8 +1969,8 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         discard dragSrc.OnPrepare(fn(x f64, y f64) Option<sit.ContentProvider> capture(box) {
             const pi = TilePhotoItem(box)
             if pi.IsNull() || !pi.File().QueryExists() return .None
-            const bytes = values.OctetsOfText(pi.File().GetUri() + "\r\n")
-            return .Some(sit.NewContentProviderForBytes("text/uri-list", bytes.Clone()))
+            const line = values.OctetsOfText(pi.File().GetUri() + "\r\n")
+            return .Some(sit.NewContentProviderForBytes("text/uri-list", line.ToBytes()))
         })
         box.AddController(dragSrc)
         discard sinty.AttachDragLift(dragSrc, .Some(box.AsWidget()))
@@ -2055,11 +1980,11 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const owner2 = self.Clone()
         discard pick.OnPressed(fn(n i32, x f64, y f64) void capture(box, $owner2, pick) {
             const li = TileListItem(box)
-            if li.IsNull() || owner2.Selection().IsNone() || n != 1 return
+            if li.IsNone() || owner2.Selection().IsNone() || n != 1 return
             const st = pick.GetCurrentEventState()
             if (st & (sit.ModifierTypeShiftMask() | sit.ModifierTypeControlMask())) != 0 return
-            if !values.Must(owner2.Selection()).IsSelected(li.GetPosition()) {
-                discard values.Must(owner2.Selection()).SelectItem(li.GetPosition(), true)
+            if !values.Must(owner2.Selection()).IsSelected(values.Must(li).GetPosition()) {
+                discard values.Must(owner2.Selection()).SelectItem(values.Must(li).GetPosition(), true)
             }
             discard owner2.PhotoGrid().GrabFocus()
         })
@@ -2067,12 +1992,11 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         listItem.SetChild(box)
     }
 
-    fn OnGridItemBind(self, obj Unported_GLib_Object) void {
-        const listItem = unported("app:1300", "cast from GLib.Object to Sit.ListItem")
+    fn OnGridItemBind(self, listItem sit.ListItem) void {
         const box = values.Must(values.Must(listItem.GetChild()).AsBox())
-        const img = TileThumbImg(box)
-        const spinner = TileThumbSpinner(box)
-        const lbl = TileNameLabel(box)
+        const img = values.Must(TileThumbImg(box))
+        const spinner = values.Must(TileThumbSpinner(box))
+        const lbl = values.Must(TileNameLabel(box))
         const photo = PhotoItemFrom(listItem.GetItem())
         SetTilePhotoItem(box, photo)
         SetTileListItem(box, listItem)
@@ -2113,7 +2037,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
 
     fn ThumbCacheGet(self, photo PhotoItem, size i32) Option<sit.Texture> {
         if photo.IsOnlinePhoto() return .None
-        return .Some(self.ThumbCache().At(self.ThumbKey(photo, size)))
+        return self.ThumbCache().Get(self.ThumbKey(photo, size))
+    }
+
+    fn dropThumb(self, key String) void {
+        FreeTexture(self.ThumbCache().Get(key))
+        discard self.ThumbCache().Unset(key)
     }
 
     fn ThumbCachePut(self, photo PhotoItem, size i32, tex sit.Texture) void {
@@ -2121,9 +2050,10 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         if !self.ThumbCache().Has(k) {
             self.ThumbOrder().Add(strings.Copy(k))
         }
+        FreeTexture(self.ThumbCache().Get(k))
         self.ThumbCache().Set(strings.Copy(k), tex)
         while self.ThumbOrder().Size() > 1500 {
-            discard self.ThumbCache().Unset(self.ThumbOrder().RemoveAt(0))
+            self.dropThumb(self.ThumbOrder().RemoveAt(0))
         }
     }
 
@@ -2135,7 +2065,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             }
         }
         for k2 in drop.Items() {
-            discard self.ThumbCache().Unset(k2)
+            self.dropThumb(k2)
         }
     }
 
@@ -2155,10 +2085,9 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn UpdateCellBadges(self, box sit.Box, photo PhotoItem) void {
-        const top = TileBadgesTop(box)
-        const bottom = TileBadgesBottom(box)
-        const strip = TileLabelStrip(box)
-        if top.IsNull() return
+        const top = TileBadgesTop(box) else { return }
+        const bottom = TileBadgesBottom(box) else { return }
+        const strip = TileLabelStrip(box) else { return }
         var c Option<sit.WidgetRef> = .None
         while true {
             c = top.GetFirstChild()
@@ -2214,29 +2143,35 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn RefreshRecordCell(self, r PhotoRecord) void {
-        const box = self.BoundCells().At(r.IdValue())
-        if box.IsNull() return
+        const box = self.BoundCells().Get(r.IdValue()) else { return }
         const photo = TilePhotoItem(box)
         if !photo.IsNull() && photo.Record().Same(r) {
             self.UpdateCellBadges(box, photo)
         }
     }
 
-    fn OnGridItemUnbind(self, obj Unported_GLib_Object) void {
-        const listItem = unported("app:1415", "cast from GLib.Object to Sit.ListItem")
+    fn OnGridItemUnbind(self, listItem sit.ListItem) void {
         const box = values.Must(values.Must(listItem.GetChild()).AsBox())
-        const img = TileThumbImg(box)
-        const spinner = TileThumbSpinner(box)
-        if !img.IsNull() {
-            sinty.SetWidgetData(img, "thumb-for-path", "")
+        match TileThumbImg(box) {
+            Some(img): { sinty.SetWidgetData(img, "thumb-for-path", "") }
+            None: {}
         }
         const photo = TilePhotoItem(box)
-        if !photo.IsNull() && !photo.Record().IsNull() && self.BoundCells().At(photo.Record().IdValue()).Same(box) {
-            discard self.BoundCells().Unset(photo.Record().IdValue())
+        if !photo.IsNull() && !photo.Record().IsNull() {
+            const id = photo.Record().IdValue()
+            match self.BoundCells().Get(id) {
+                Some(bound): {
+                    if sinty.WidgetKey(bound) == sinty.WidgetKey(box) { discard self.BoundCells().Unset(id) }
+                }
+                None: {}
+            }
         }
-        if !spinner.IsNull() {
-            spinner.SetSpinning(false)
-            spinner.SetVisible(false)
+        match TileThumbSpinner(box) {
+            Some(spinner): {
+                spinner.SetSpinning(false)
+                spinner.SetVisible(false)
+            }
+            None: {}
         }
     }
 
@@ -2274,22 +2209,22 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 break
             }
             background.Finish()
-            if true {
-                const expected = sinty.WidgetData(img, "thumb-for-path")
-                if !expected.IsNone() && cells.IsText(expected, path2) {
-                    if !pb.IsNull() {
-                        const tex = rasters.TextureFromPixbuf(pb)
-                        img.SetFromPaintable(tex)
-                        if !item2.IsNull() {
-                            owner.ThumbCachePut(item2, px, tex)
-                        }
+            const expected = sinty.WidgetData(img, "thumb-for-path")
+            if !expected.IsNone() && cells.IsText(expected, path2) {
+                if !pb.IsNull() {
+                    const tex = rasters.TextureFromPixbuf(pb)
+                    if item2.IsNull() {
+                        ShowThumbnail(img, .Some(tex))
                     } else {
-                        img.SetFromIconName("image-x-generic-symbolic")
+                        img.SetFromPaintable(tex)
+                        owner.ThumbCachePut(item2, px, tex)
                     }
-                    if !spinner.IsNone() {
-                        values.Must(spinner).SetSpinning(false)
-                        values.Must(spinner).SetVisible(false)
-                    }
+                } else {
+                    img.SetFromIconName("image-x-generic-symbolic")
+                }
+                if !spinner.IsNone() {
+                    values.Must(spinner).SetSpinning(false)
+                    values.Must(spinner).SetVisible(false)
                 }
             }
             return
@@ -2351,7 +2286,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         values.Must(self.FullViewer()).AddOverlay(self.VideoView().base())
         self.SetLiveText(textrecognition.NewSharedLiveText())
         const owner3 = self.Clone()
-        self.LiveText().SetPlace(fn() Option<textrecognition.LivePlace> capture($owner3) { owner3.PictureGeometry() })
+        self.LiveText().SetPlace(fn() Option<textrecognition.LivePlace> capture($owner3) { owner3.PicturePlace() })
         values.Must(self.FullViewer()).AddOverlay(self.LiveText().Shown())
         self.LiveText().Bar().SetValign(sit.Align.Start)
         sinty.ApplyBubbleInset(self.LiveText().Bar(), 64, 12)
@@ -2539,10 +2474,8 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const owner = self.Clone()
         fibers.Start(fn() void capture($file2, serial, $owner) {
             const has = !PlayableFor(file2).IsNull()
-            if true {
-                if serial == owner.LiveSerial() && !owner.LiveBtn().IsNone() {
-                    values.Must(owner.LiveBtn()).SetVisible(has)
-                }
+            if serial == owner.LiveSerial() && !owner.LiveBtn().IsNone() {
+                values.Must(owner.LiveBtn()).SetVisible(has)
             }
             return
         })
@@ -2569,7 +2502,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.UpdateBubblesForViewer(false)
         self.UpdatePhotoActions()
         if self.ViewerIndex() >= 0 && self.ViewerIndex() < values.IntOfU32(self.PhotoStore().GetNItems()) {
-            self.PhotoGrid().ScrollTo(values.UintOfI32(self.ViewerIndex()), unported("app:1713", "enum value Sit.ListScrollFlags.FOCUS"), unported("app:1713", "null for sit.IsScrollInfo"))
+            self.PhotoGrid().ScrollTo(values.UintOfI32(self.ViewerIndex()), sit.ListScrollFocus(), sit.NewScrollInfo())
         }
     }
 
@@ -2582,7 +2515,10 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     fn FindCell(self, root sit.WidgetRef, photo PhotoItem) Option<sit.WidgetRef> {
         var child = root.GetFirstChild()
         while !child.IsNone() {
-            if TilePhotoItem(values.Must(child)).Same(photo) && values.Must(child).GetMapped() return child
+            match values.Must(child).AsBox() {
+                Some(box): { if TilePhotoItem(box).Same(photo) && box.GetMapped() return child }
+                None: {}
+            }
             const found = self.FindCell(values.Must(child), photo)
             if !found.IsNone() return found
             child = values.Must(child).GetNextSibling()
@@ -2591,8 +2527,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn ViewerContentRect(self) Option<sit.WidgetBounds> {
-        const paintable = values.Must(values.Must(self.ViewerPicture()).GetPaintable())
-        if paintable.IsNull() return .None
+        const paintable = values.Must(self.ViewerPicture()).GetPaintable() else { return .None }
         return .Some(appcore.ContainRect(f64.From(values.Must(self.ViewerPicture()).GetWidth()), f64.From(values.Must(self.ViewerPicture()).GetHeight()), f64.From(paintable.GetIntrinsicWidth()), f64.From(paintable.GetIntrinsicHeight())))
     }
 
@@ -2613,32 +2548,36 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const known = holds
         if closing {
             const owner = self.Clone()
-            discard sinty.Tween(values.Must(self.FullViewer()), "opacity", 0.0, sinty.Duration.Large, sinty.Curve.Exit).OnDone(fn() void capture($owner) {
+            discard sinty.Tween(sinty.WidgetProperties(values.Must(self.FullViewer())), "opacity", 0.0, sinty.DurationMs(.Large), sinty.Curve.Exit).OnDone(fn() void capture($owner) {
                 values.Must(owner.FullViewer()).SetOpacity(1.0)
                 owner.FinishHideViewer()
             })
             if known {
                 const area = rect.Get()
                 const area2 = self.ViewerContentRect()
-                discard sinty.MorphShrink(values.Must(self.ViewerPicture()), sinty.Bounds { X = area.X Y = area.Y Width = area.Width Height = area.Height }, values.Must(self.FullViewer()), .Some(sinty.Bounds { X = area2.X Y = area2.Y Width = area2.Width Height = area2.Height }))
+                discard sinty.MorphShrink(values.Must(self.ViewerPicture()), sinty.Bounds { X = area.X Y = area.Y Width = area.Width Height = area.Height }, values.Must(self.FullViewer()), boundsWhenKnown(area2))
             }
             return
         }
         values.Must(self.FullViewer()).SetOpacity(0.0)
-        discard sinty.Tween(values.Must(self.FullViewer()), "opacity", 1.0, sinty.Duration.Medium, sinty.Curve.Enter)
+        discard sinty.Tween(sinty.WidgetProperties(values.Must(self.FullViewer())), "opacity", 1.0, sinty.DurationMs(.Medium), sinty.Curve.Enter)
         if !known return
         const clock = values.Must(self.FullViewer()).GetFrameClock()
         if clock.IsNone() return
-        const handler = values.NewVar<u64>(0, fn(value u64) u64 { value })
+        const handler = values.NewVar<Option<sit.Subscription>>(.None, fn(value Option<sit.Subscription>) Option<sit.Subscription> { value })
         const owner = self.Clone()
         const rect2 = rect.Clone()
-        handler.Set(values.Must(clock).OnLayout(fn() void capture(clock, $owner, $rect2) {
-            unported("app:1760", "call GLib.Object.disconnect on Sit.FrameClock?")
+        const handler2 = handler.Clone()
+        handler.Set(.Some(values.Must(clock).OnLayout(fn() void capture($owner, $rect2, $handler2) {
+            match handler2.Get() {
+                Some(held): { held.Cancel() }
+                None: {}
+            }
             if !values.Must(owner.FullViewer()).GetVisible() || owner.ViewerClosing() return
             const area = rect2.Get()
             const area2 = owner.ViewerContentRect()
-            discard sinty.MorphGrow(values.Must(owner.ViewerPicture()), sinty.Bounds { X = area.X Y = area.Y Width = area.Width Height = area.Height }, values.Must(owner.FullViewer()), .Some(sinty.Bounds { X = area2.X Y = area2.Y Width = area2.Width Height = area2.Height }))
-        }))
+            discard sinty.MorphGrow(values.Must(owner.ViewerPicture()), sinty.Bounds { X = area.X Y = area.Y Width = area.Width Height = area.Height }, values.Must(owner.FullViewer()), boundsWhenKnown(area2))
+        })))
         values.Must(self.FullViewer()).QueueAllocate()
     }
 
@@ -2664,7 +2603,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             self.StopVideo()
             if !photo.Record().IsNull() && photo.Record().Kind() == "video" {
                 self.CancelViewerLoad()
-                self.ViewerPicture().UnsetPaintable()
+                values.Must(self.ViewerPicture()).UnsetPaintable()
                 self.PlayLive(photo.File())
             } else {
                 self.LoadViewerTexture(photo.File())
@@ -2678,7 +2617,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             var info = ""
             if !photo.Modified().IsNull() {
                 const found = photo.Modified().Format("%B %d, %Y")
-                info = strings.Copy(found) if !false else ""
+                info = strings.Copy(found)
             }
             if photo.FileSize() > 0 {
                 if info != "" {
@@ -2714,7 +2653,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.SetViewerSpinnerId(sit.AddTimeout(0, 120, fn() bool capture($owner, serial) {
             owner.SetViewerSpinnerId(0)
             if serial != owner.ViewerLoadSerial() return false
-            owner.ViewerPicture().UnsetPaintable()
+            values.Must(owner.ViewerPicture()).UnsetPaintable()
             values.Must(owner.ViewerSpinner()).SetVisible(true)
             values.Must(owner.ViewerSpinner()).SetSpinning(true)
             return false
@@ -2738,12 +2677,13 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 }
                 None: {}
             }
-            if true {
-                if serial != owner2.ViewerLoadSerial() return
-                owner2.CancelViewerLoad()
-                values.Must(owner2.ViewerPicture()).SetPaintable(values.Must(texture))
-                owner2.EmitViewerLoaded()
+            if serial != owner2.ViewerLoadSerial() {
+                FreeTexture(texture)
+                return
             }
+            owner2.CancelViewerLoad()
+            ShowTexture(values.Must(owner2.ViewerPicture()), texture)
+            owner2.EmitViewerLoaded()
             return
         })
     }
@@ -2836,7 +2776,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const chosen = fn(parameter appcore.Variant) void capture($func2) {
             func2.Call()
         }
-        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
+        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantSeen(value)) })
         values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(act)
         return act
     }
@@ -2866,14 +2806,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             }
             owner5.ActivateView(param.GetString())
         }
-        discard values.Must(self.ViewAction()).OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
-        values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(self.ViewAction())
+        discard values.Must(self.ViewAction()).OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantSeen(value)) })
+        values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(values.Must(self.ViewAction()))
         const fullscreen = sit.NewSimpleActionStateful("fullscreen", .None, appcore.VariantBoolean(false).Value())
         const owner6 = self.Clone()
         const chosen2 = fn(parameter appcore.Variant) void capture($owner6) {
             owner6.MainWindow().base().ToggleFullscreen()
         }
-        discard fullscreen.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen2) { chosen2(appcore.VariantFrom(value)) })
+        discard fullscreen.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen2) { chosen2(appcore.VariantSeen(value)) })
         const owner7 = self.Clone()
         discard self.MainWindow().base().Window.OnNotify("fullscreened", fn() void capture(fullscreen, $owner7) {
             fullscreen.SetState(appcore.VariantBoolean(owner7.MainWindow().base().Window.IsFullscreen()).Value())
@@ -2930,8 +2870,8 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             owner9.ToggleFavoritePhoto(photo)
             owner9.UpdateFavButton(photo)
         }
-        discard values.Must(self.FavoriteAction()).OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen3) { chosen3(appcore.VariantFrom(value)) })
-        values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(self.FavoriteAction())
+        discard values.Must(self.FavoriteAction()).OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen3) { chosen3(appcore.VariantSeen(value)) })
+        values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(values.Must(self.FavoriteAction()))
         self.PhotoActions().Add(values.Must(self.FavoriteAction()))
         const owner10 = self.Clone()
         self.SetTrashAction(.Some(self.AddWinAction("trash", NewBubbleAction(fn() void capture($owner10) {
@@ -2967,12 +2907,17 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.PhotoActions().Add(self.AddWinAction("set-wallpaper", NewBubbleAction(fn() void capture($owner12) {
             const photo = owner12.CurrentPhoto()
             if photo.IsNull() return
-            const desktopSettings = sinty.SafeSettings(unported("app:1991", "member Singularity.Runtime.desktop_settings_schema of void"))
-            if !desktopSettings.IsNull() {
-                discard desktopSettings.SetString("background-picture-uri", photo.File().GetUri())
+            match sinty.SafeSettings("dev.sinty.desktop") {
+                Some(desktop): { discard desktop.SetString("background-picture-uri", photo.File().GetUri()) }
+                None: {}
             }
         })))
-        self.PhotoActions().Add(unported("app:1994", "function Singularity.Share.add_action"))
+        const ownerShare = self.Clone()
+        self.PhotoActions().Add(self.AddWinAction("share", NewBubbleAction(fn() void capture($ownerShare) {
+            const photo = ownerShare.CurrentPhoto()
+            if photo.IsNull() return
+            discard services.Share(ownerShare.MainWindow().base().Window, services.ShareContentForFiles(values.PlainTexts(cells.TextsOf([photo.File().GetUri()]))))
+        })))
         const owner13 = self.Clone()
         self.ViewerActions().Add(self.AddWinAction("previous", NewBubbleAction(fn() void capture($owner13) {
             owner13.NavigateViewer(-1)
@@ -3012,6 +2957,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.UpdatePhotoActions()
     }
 
+    fn PicturePlace(self) Option<textrecognition.LivePlace> {
+        var ox = 0.0
+        var oy = 0.0
+        var scale = 1.0
+        if !self.PictureGeometry(&ox, &oy, &scale) return .None
+        .Some(textrecognition.LivePlace { X = ox Y = oy Scale = scale })
+    }
+
     fn PictureGeometry(self, &ox f64, &oy f64, &scale f64) bool {
         ox = 0.0
         oy = 0.0
@@ -3037,7 +2990,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn EditParamAction(self, name String, typeValue String, func EditParamFunc) sit.SimpleAction {
-        const act = sit.NewSimpleAction(name, .Some(typeValue))
+        const act = sit.NewSimpleAction(name, .Some(strings.Copy(typeValue)))
         const owner = self.Clone()
         const func2 = func.Clone()
         const chosen = fn(param appcore.Variant) void capture($owner, $func2) {
@@ -3045,7 +2998,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 func2.Call(owner.EditView(), param)
             }
         }
-        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
+        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantSeen(value)) })
         act.SetEnabled(false)
         values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(act)
         self.EditActions().Add(act)
@@ -3133,7 +3086,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             owner.MainWindow().base().AddLiveToast(sinty.NewLiveToast(text))
         })
         const owner2 = self.Clone()
-        discard values.Must(self.EditView()).OnNotify("can-revert", fn() void capture($owner2) { discard owner2.UpdateEditBubbles() })
+        discard self.EditView().OnNotify("can-revert", fn() void capture($owner2) { discard owner2.UpdateEditBubbles() })
         const target = self.EditView()
         const owner3 = self.Clone()
         const target2 = target.Clone()
@@ -3219,16 +3172,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const owner = self.Clone()
         fibers.Start(fn() void capture($file2, $owner) {
             const source = model.MarkupSource(file2)
-            if true {
-                owner.PresentMarkup(file2, source)
-            }
+            owner.PresentMarkup(file2, source)
             return
         })
     }
 
     fn PresentMarkup(self, file platform.File, source platform.File) void {
-        const window = markup.NewHostedWindow(self.base().Native, cells.OrEmpty(file.GetPath()), "", false) if source.Equal(file) else markup.NewHostedWindow(self.base().Native, cells.OrEmpty(file.GetPath()), cells.OrEmpty(source.GetPath()), false)
-        window.Window().SetTransientFor(self.MainWindow())
+        const window = markup.NewHostedWindow(self.base(), cells.OrEmpty(file.GetPath()), "", false) if source.Equal(file) else markup.NewHostedWindow(self.base(), cells.OrEmpty(file.GetPath()), cells.OrEmpty(source.GetPath()), false)
+        window.Window().SetTransientFor(self.MainWindow().base().Window)
         const owner = self.Clone()
         discard window.OnSaved(fn(savedPath String) void capture($owner) { const target = platform.FileForPath(savedPath)
             owner.MainWindow().base().AddLiveToast(sinty.NewLiveToast(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(target.GetBasename()))))
@@ -3321,7 +3272,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             return
         }
         const menu = sinty.NewContextMenu(parentWidget)
-        const r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
+        var r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
         r.X = values.IntOfF64(x)
         r.Y = values.IntOfF64(y)
         r.Width = 1
@@ -3461,13 +3412,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             }
         }
         if !same {
-            const items2 = cells.NewList<Unported_GLib_Object>(fn(value Unported_GLib_Object) Unported_GLib_Object { value }, fn(left Unported_GLib_Object, right Unported_GLib_Object) bool { false })
-            items2.Resize(items.Size(), unported("", "no empty value for GLib.Object"))
-            const arr = items2.Clone()
-            for i in range(0, items.Size(), 1) {
-                arr.Set(i, unported("app:2336", "conversion from Singularity.Apps.Photos.PhotoItem to GLib.Object"))
-            }
-            self.PhotoStore().Splice(0, self.PhotoStore().GetNItems(), arr.Clone())
+            FillPhotoStore(self.PhotoStore(), items)
         } else {
             for i in range(0, items.Size(), 1) {
                 const old = PhotoItemFrom(self.PhotoStore().GetItem(values.UintOfI32(i)))
@@ -3597,7 +3542,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         page.Root.SetHexpand(true)
         page.Root.SetVexpand(true)
         page.Root.SetVisible(false)
-        page.SetAppIconName(strings.Copy(icon))
+        page.SetIconName(strings.Copy(icon))
         page.SetTitle(title)
         page.SetSubtitle(subtitle)
         self.SectionPages().Set(strings.Copy(viewId), page)
@@ -3606,7 +3551,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn ShowView(self, viewId String) void {
-        discard self.MainWindow().base().Window.ActivateActionVariant("win.view", .Some(appcore.VariantString(viewId)))
+        discard self.MainWindow().base().Window.ActivateActionVariant("win.view", .Some(appcore.VariantString(viewId).Value()))
     }
 
     fn EnumeratePhotosRecursive(self, folder platform.File, result cells.List<PhotoItem>) void {
@@ -3653,7 +3598,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 break
             }
             self.SetLibMonitor(got.Clone())
-            unported("app:2482", "signal GLib.FileMonitor.changed")
+            const owner = self.Clone()
+            discard self.LibMonitor().OnChanged(fn(file platform.File, other platform.File, change platform.FileChange) void capture($owner) {
+                discard file
+                discard other
+                if change.Same(.Created) || change.Same(.Deleted) || change.Same(.MovedIn) || change.Same(.MovedOut) { owner.ScheduleReindex() }
+            })
             break
         }
         match failure {
@@ -3725,7 +3675,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         }
     }
 
-    fn ImportFiles(self, files sit.ListModel) void {
+    fn ImportFiles(self, files cells.List<platform.File>) void {
         var failure Option<values.Fault> = .None
         while true {
             const got = platform.MakeDirectoryWithParents(self.LibraryFolder()) else fault {
@@ -3734,10 +3684,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             }
             break
         }
-        const n = files.GetNItems()
-        var i u32 = 0
-        while i < n {
-            const file = unported("app:2540", "cast from #sit.ModelItem? to GLib.File")
+        for file in files.Items() {
             const dest = self.LibraryFolder().GetChild(cells.OrEmpty(file.GetBasename()))
             var failure2 Option<values.Fault> = .None
             while true {
@@ -3753,21 +3700,20 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 }
                 None: {}
             }
-            i = values.AddU32(i, 1)
         }
         self.ScheduleReindex()
     }
 
     fn SetupDragDrop(self) void {
-        const dropTarget = sit.NewDropTarget(unported("app:2554", "constant GLib.Type.STRING"), sit.DragActionCopy())
+        const dropTarget = sit.NewDropTarget(sit.ContentTypeString(), sit.DragActionCopy())
         const owner = self.Clone()
         discard dropTarget.OnDrop(fn(value1 sit.ContentValue, value2 f64, value3 f64) bool capture($owner) { owner.OnDrop(value1, value2, value3) })
         self.MainWindow().base().Window.AddController(dropTarget)
     }
 
-    fn OnDrop(self, valueValue Unported_GLib_Value, x f64, y f64) bool {
-        const text = unported("app:2560", "call GLib.Value.get_string on GLib.Value")
-        if false return false
+    fn OnDrop(self, dropped sit.ContentValue, x f64, y f64) bool {
+        if !dropped.Holds(sit.ContentTypeString()) return false
+        const text = dropped.GetString()
         for uri in cells.Split(text, "\n", 0).Items() {
             const clean = values.Replaced(cells.Strip(uri), "\r", "")
             if clean == "" continue
@@ -3836,14 +3782,13 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const restore = self.StateBool("show-info-panel", false)
         if restore {
             self.MainWindow().WantSide(true)
-            const restored = values.NewVar<u64>(0, fn(value u64) u64 { value })
+            const settled = values.NewVar<bool>(false, fn(value bool) bool { value })
             const owner7 = self.Clone()
-            restored.Set(self.MainWindow().Stage().OnOverlayModeChanged(fn() void capture($owner7) {
-                if owner7.MainWindow().Stage().OverlayMode() {
-                    owner7.MainWindow().WantSide(false)
-                }
-                unported("app:2612", "call GLib.Object.disconnect on Singularity.Widgets.DetailPane")
-            }))
+            self.MainWindow().Stage().OnOverlayModeChanged(fn() void capture($owner7, $settled) {
+                if settled.Get() return
+                settled.Set(true)
+                if owner7.MainWindow().Stage().OverlayMode() { owner7.MainWindow().WantSide(false) }
+            })
         }
         self.SetMapPage(.Some(sit.NewBox(sit.Orientation.Vertical, 0)))
         values.Must(self.MapPage()).SetHexpand(true)
@@ -3881,7 +3826,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             values.Must(self.MapIntro()).SetSection(true)
             values.Must(self.MapIntro()).Root.SetHexpand(true)
             values.Must(self.MapIntro()).Root.SetVexpand(true)
-            values.Must(self.MapIntro()).SetAppIconName("dev.sinty.photos")
+            values.Must(self.MapIntro()).SetIconName("dev.sinty.photos")
             values.Must(self.MapIntro()).SetTitle(i18n.TrIn("singularity-photos", "Map"))
             values.Must(self.MapIntro()).SetSubtitle(i18n.TrIn("singularity-photos", "See where your photos were taken. The map is drawn with OpenStreetMap tiles, downloaded only while the map is open."))
             const owner = self.Clone()
@@ -3994,14 +3939,16 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         gf.AddPattern("*.gpx")
         gf.AddPattern("*.GPX")
         const filters = sinty.NewFileFilters()
-        filters.Append(gf)
-        fd.SetFilters(filters)
+        filters.Add(gf)
+        filters.Apply(fd)
         const owner2 = self.Clone()
         fibers.Start(fn() void capture(fd, $owner2) {
-            const outcome = fd.Open(.Some(owner2.MainWindow()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(.Some(owner2.MainWindow().base().Window), fd) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 var text Option<String> = .None
                 const got = values.ReadFile(cells.OrEmpty(f.GetPath())) else fault {
@@ -4088,7 +4035,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn SyncGridInset(self) void {
-        if self.PhotoGrid().IsNull() || self.FilterRevealer().IsNone() return
+        if !self.HasPhotoGrid() || self.FilterRevealer().IsNone() return
         if values.Must(self.FilterRevealer()).GetVisible() && values.Must(self.FilterRevealer()).GetRevealChild() {
             self.PhotoGrid().AddCssClass("photos-filtered")
         } else {
@@ -4164,7 +4111,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         if self.Selection().IsNone() return
         var i u32 = 0
         while i < self.PhotoStore().GetNItems() {
-            if self.PhotoStore().GetItem(i).Same(item) {
+            if PhotoItemFrom(self.PhotoStore().GetItem(i)).Same(item) {
                 if !values.Must(self.Selection()).IsSelected(i) {
                     discard values.Must(self.Selection()).SelectItem(i, true)
                 }
@@ -4209,7 +4156,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             if keyval == sit.Keybracketleft() || keyval == sit.Keybracketright() {
                 const turns = -1 if keyval == sit.Keybracketleft() else 1
                 const recs = self.SelectedRecords()
-                Rotate(recs, turns, self.Catalog())
+                EditSyncRotate(recs, turns, self.Catalog())
                 self.AfterEditChange(recs)
                 return true
             }
@@ -4285,12 +4232,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn LibAction(self, name String, func BubbleAction, typeValue String) sit.SimpleAction {
-        const act = sit.NewSimpleAction(name, .Some(typeValue))
+        const act = sit.NewSimpleAction(name, .Some(strings.Copy(typeValue)))
         const func2 = func.Clone()
         const chosen = fn(parameter appcore.Variant) void capture($func2) {
             func2.Call()
         }
-        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
+        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantSeen(value)) })
         values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(act)
         self.LibraryActions().Set(strings.Copy(name), act)
         return act
@@ -4341,10 +4288,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             fd.SetTitle(i18n.TrIn("singularity-photos", "Add Folder to Library"))
             const owner7 = owner8.Clone()
             fibers.Start(fn() void capture(fd, $owner7) {
-                const outcome = fd.SelectFolder(.Some(owner7.MainWindow()), .None)
                 var failure Option<values.Fault> = .None
                 while true {
-                    const f = outcome
+                    const f = appcore.ChooseFolder(.Some(owner7.MainWindow().base().Window), fd) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
                     if !f.IsNull() && !f.GetPath().IsNone() {
                         owner7.AddLibraryRoot(cells.OrEmpty(f.GetPath()))
                         owner7.MainWindow().base().AddLiveToast(sinty.NewLiveToast(i18n.Fill1(i18n.TrIn("singularity-photos", "%s added to the library"), cells.OrEmpty(f.GetBasename()))))
@@ -4414,7 +4363,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             }
             const uris2 = uris.Clone()
             fibers.Start(fn() void capture($uris2) {
-                sinty.ShareTargetsActivateAppAction("dev.sinty.slides", "new-from-images", .Some(appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(i18n.TrIn("singularity-photos", "Photos")), unported("app:3015", "variant format ^"), appcore.VariantStrv(uris2.Get())]))))
+                sinty.ShareTargetsActivateAppAction("dev.sinty.slides", "new-from-images", .Some(appcore.SintyVariant(appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(i18n.TrIn("singularity-photos", "Photos")), appcore.VariantStrv(uris2.Get())])))))
             })
         }), "")
         const owner15 = self.Clone()
@@ -4444,7 +4393,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             }
             html.Append("</table></body></html>")
             const dir = values.JoinPath([values.UserCacheDirectory(), "singularity", "photos-to-write"])
-            discard values.MakeDirectories(dir)
+            discard values.MakePrivateDirectories(dir)
             const path = values.JoinPath([strings.Copy(dir), i18n.Fill1(i18n.TrIn("singularity-photos", "Photos %s.html"), platform.DateTimeNowLocal().Format("%Y-%m-%d %H-%M"))])
             var failure Option<values.Fault> = .None
             while true {
@@ -4453,11 +4402,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                     break
                 }
                 discard done
-                const write = unported("app:3039", "new GLib.DesktopAppInfo (GLib.DesktopAppInfo)")
-                const list = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
-                list.Add(platform.FileForPath(path))
-                if !write.IsNull() {
-                    unported("app:3042", "call GLib.AppInfo.launch on GLib.DesktopAppInfo")
+                match gio.NewDesktopAppInfo("dev.sinty.write.desktop") {
+                    Some(launcher): {
+                        match LaunchFile(launcher, platform.FileForPath(path)) {
+                            Ok(_): {}
+                            Err(problem): { failure = .Some(problem) }
+                        }
+                    }
+                    None: {}
                 }
                 break
             }
@@ -4503,7 +4455,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             const src = recs.At(0)
             const src2 = src.Clone()
             const owner20 = owner21.Clone()
-            ChooseGroups(owner21.MainWindow().base().Window, i18n.TrIn("singularity-photos", "Copy Edit Settings"), i18n.TrIn("singularity-photos", "Copy"), NewGroupsChosen(fn(groups cells.List<String>) void capture($src2, $owner20) {
+            EditSyncChooseGroups(owner21.MainWindow().base().Window, i18n.TrIn("singularity-photos", "Copy Edit Settings"), i18n.TrIn("singularity-photos", "Copy"), NewGroupsChosen(fn(groups cells.List<String>) void capture($src2, $owner20) {
                 model.Copy(EditSyncLoad(src2), groups)
                 owner20.UpdatePhotoActions()
                 owner20.MainWindow().base().AddLiveToast(sinty.NewLiveToast(i18n.TrIn("singularity-photos", "Edit settings copied")))
@@ -4517,7 +4469,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             for r in recs.Items() {
                 const p = EditSyncLoad(r)
                 model.Paste(p)
-                discard Store(r, p, owner22.Catalog())
+                discard EditSyncStore(r, p, owner22.Catalog())
             }
             owner22.Catalog().Commit()
             owner22.AfterEditChange(recs)
@@ -4537,14 +4489,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             const recs2 = recs.Clone()
             const src2 = src.Clone()
             const owner23 = owner24.Clone()
-            ChooseGroups(owner24.MainWindow().base().Window, i18n.TrIn("singularity-photos", "Sync Settings"), i18n.TrIn("singularity-photos", "Synchronize"), NewGroupsChosen(fn(groups cells.List<String>) void capture($recs2, $src2, $owner23) {
+            EditSyncChooseGroups(owner24.MainWindow().base().Window, i18n.TrIn("singularity-photos", "Sync Settings"), i18n.TrIn("singularity-photos", "Synchronize"), NewGroupsChosen(fn(groups cells.List<String>) void capture($recs2, $src2, $owner23) {
                 const targets = cells.Handles<PhotoRecord>()
                 for r in recs2.Items() {
                     if !r.Same(src2) {
                         targets.Add(r.Clone())
                     }
                 }
-                const n = Apply(targets, EditSyncLoad(src2), groups, owner23.Catalog())
+                const n = EditSyncApply(targets, EditSyncLoad(src2), groups, owner23.Catalog())
                 owner23.AfterEditChange(targets)
                 owner23.MainWindow().base().AddLiveToast(sinty.NewLiveToast(i18n.Fill1(i18n.TrNIn("singularity-photos", "Settings synchronized to %d photo", "Settings synchronized to %d photos", n), format.I32(n))))
             }))
@@ -4552,7 +4504,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const owner25 = self.Clone()
         discard self.LibAction("reset-edits", NewBubbleAction(fn() void capture($owner25) {
             const recs = owner25.SelectedRecords()
-            discard Reset(recs, owner25.Catalog())
+            discard EditSyncReset(recs, owner25.Catalog())
             owner25.AfterEditChange(recs)
         }), "")
         const owner26 = self.Clone()
@@ -4612,7 +4564,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const chosen = fn(param appcore.Variant) void capture($owner33) {
             owner33.RunMerge(param.GetString())
         }
-        discard merge.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
+        discard merge.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantSeen(value)) })
         values.Must(self.MainWindow().base().Window.AsApplicationWindow()).AddAction(merge)
         self.LibraryActions().Set("merge", merge)
         self.UpdatePhotoActions()
@@ -4854,10 +4806,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const owner = self.Clone()
         const r2 = r.Clone()
         fibers.Start(fn() void capture(fd, $owner, $r2) {
-            const outcome = fd.Open(.Some(owner.MainWindow()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(.Some(owner.MainWindow().base().Window), fd) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() || f.GetPath().IsNone() return
                 const oldDir = values.DirectoryName(r2.Path())
                 const newDir = values.DirectoryName(cells.OrEmpty(f.GetPath()))
@@ -4886,14 +4840,16 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         lf.SetName(i18n.TrIn("singularity-photos", "Lightroom Catalogs"))
         lf.AddPattern("*.lrcat")
         const filters = sinty.NewFileFilters()
-        filters.Append(lf)
-        fd.SetFilters(filters)
+        filters.Add(lf)
+        filters.Apply(fd)
         const owner = self.Clone()
         fibers.Start(fn() void capture(fd, $owner) {
-            const outcome = fd.Open(.Some(owner.MainWindow()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(.Some(owner.MainWindow().base().Window), fd) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 const got = NewLrcatImporter(owner.Catalog()).ImportCatalog(cells.OrEmpty(f.GetPath())) else fault {
                     failure = .Some(fault)
@@ -5090,9 +5046,9 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
 
     fn FormatSize(self, sz i64) String {
         if sz < 1024 return format.I64(sz) + " B"
-        if sz < i64.From(1024 * 1024) return values.Fixed(values.RealOfI64(sz) / 1024.0, 1) + " KB"
-        if sz < i64.From(1024 * 1024 * 1024) return values.Fixed(values.RealOfI64(sz) / (1024.0 * 1024.0), 1) + " MB"
-        return values.Fixed(values.RealOfI64(sz) / (1024.0 * 1024.0 * 1024.0), 1) + " GB"
+        if sz < i64.From(1024 * 1024) return i18n.FormatFixed(values.RealOfI64(sz) / 1024.0, 1) + " KB"
+        if sz < i64.From(1024 * 1024 * 1024) return i18n.FormatFixed(values.RealOfI64(sz) / (1024.0 * 1024.0), 1) + " MB"
+        return i18n.FormatFixed(values.RealOfI64(sz) / (1024.0 * 1024.0 * 1024.0), 1) + " GB"
     }
 
     fn SetupStyles(self) void {
@@ -5100,7 +5056,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 }
 
-fn NoPhotosApp() PhotosApp { PhotosApp { native = .None cell = cells.NullCell<photosAppData>() } }
+fn NoPhotosApp() PhotosApp { PhotosApp { host = .None cell = cells.NullCell<photosAppData>() } }
 
 fn photosAppFields() photosAppData {
 
@@ -5186,26 +5142,20 @@ fn photosAppFields() photosAppData {
         pendingPlaceLat = values.Gap()
         pendingPlaceLon = values.Gap()
         viewerLoadedEvent = cells.NewSignal<bool>()
+        asked = ""
     }
 }
 
-fn freshPhotosApp() PhotosApp {
-    const base = unported("src_app.vala", "base widget Singularity.Application")
-    PhotosApp { native = .Some(base) cell = cells.NewCell(photosAppFields()) }
-}
-
-fn NewPhotosApp() PhotosApp {
-    const made = freshPhotosApp()
-    unported("app:77", "property application_id")
-    made.base().Native.SetFlags(unported("app:78", "enum value GLib.ApplicationFlags.HANDLES_OPEN"))
-    unported("app:79", "call GLib.Application.add_main_option")
-    unported("app:80", "call GLib.Application.add_main_option")
-    made
-}
+fn NewPhotosApp(host sinty.AppHost) PhotosApp { PhotosApp { host = .Some(host) cell = cells.NewCell(photosAppFields()) } }
 
 fn PhotosAppPhotosCss() String { "\n.sx-inspector {\n    border-left: 1px solid alpha(@window_fg_color, 0.08);\n}\n\n.sx-inspector-header {\n    margin: 0 14px 10px 14px;\n}\n\n.photo-grid {\n    padding: 8px;\n}\n\n.singularity-app:not(.static-titlebar) .photo-grid:not(.photos-filtered) {\n    padding-top: 52px;\n}\n\n.photo-grid-item {\n    border-radius: 8px;\n    padding: 6px;\n}\n\n.photo-grid-item:hover {\n    background-color: alpha(@text_color, 0.08);\n}\n\n.photo-grid-item:selected {\n    background-color: alpha(@accent_color, 0.3);\n}\n\n.photo-grid-item image {\n    border-radius: 6px;\n}\n\n.photo-month-header {\n    font-weight: bold;\n    font-size: 13px;\n    margin: 12px 8px 4px 8px;\n}\n\n.photo-viewer-overlay {\n    background-color: @surface_scrim_heavy;\n}\n\n.photo-viewer-controls {\n    background-color: alpha(@shadow_color, 0.6);\n    border-radius: 12px;\n    padding: 8px 16px;\n}\n\n\n.photo-thumb {\n    border-radius: 6px;\n}\n\n/* Viewer rotation helpers */\n.rotate-90 {\n    transform: rotate(90deg);\n}\n\n.rotate-180 {\n    transform: rotate(180deg);\n}\n\n.rotate-270 {\n    transform: rotate(270deg);\n}\n" }
 
 fn PhotosAppViewId(viewValue String) i64 {
     const colon = cells.IndexOfChar(viewValue, 58, 0)
     return numeric.ParseInt64(cells.Substring(viewValue, colon + 1, -1)) if colon > 0 else 0
+}
+
+fn boundsWhenKnown(place Option<sit.WidgetBounds>) Option<sinty.Bounds> {
+    const known = place else { return .None }
+    .Some(sinty.Bounds { X = known.X Y = known.Y Width = known.Width Height = known.Height })
 }

@@ -2,8 +2,6 @@ package photos
 
 import sinty
 import sinty.cells
-import sinty.collections
-import sinty.collections as col
 import sinty.i18n
 import sinty.numeric
 import sinty.values
@@ -177,7 +175,6 @@ fn NewSliderBinding() SliderBinding {
 
 struct developControlsData {
     sliders cells.List<SliderBinding>
-    syncers cells.List<Unported_GLib_Object>
     syncing bool
     beginChangeEvent cells.Signal<developControlsBeginChange>
     changedEvent cells.Signal<bool>
@@ -197,10 +194,6 @@ struct DevelopControls implements cells.Handle<DevelopControls> {
     fn Sliders(self) cells.List<SliderBinding> { cells.Read(self.cell, fn(data developControlsData) cells.List<SliderBinding> { data.sliders.Clone() }) }
 
     fn SetSliders(self, value cells.List<SliderBinding>) void { self.cell.Edit(fn(&data developControlsData) void capture(value) { data.sliders = value.Clone() }) }
-
-    fn Syncers(self) cells.List<Unported_GLib_Object> { cells.Read(self.cell, fn(data developControlsData) cells.List<Unported_GLib_Object> { data.syncers.Clone() }) }
-
-    fn SetSyncers(self, value cells.List<Unported_GLib_Object>) void { self.cell.Edit(fn(&data developControlsData) void capture(value) { data.syncers = value.Clone() }) }
 
     fn Syncing(self) bool { cells.Read(self.cell, fn(data developControlsData) bool { data.syncing }) }
 
@@ -307,7 +300,6 @@ fn developControlsFields() developControlsData {
 
     developControlsData {
         sliders = cells.Handles<SliderBinding>()
-        syncers = cells.NewList<Unported_GLib_Object>(fn(value Unported_GLib_Object) Unported_GLib_Object { value }, fn(left Unported_GLib_Object, right Unported_GLib_Object) bool { false })
         syncing = false
         beginChangeEvent = cells.NewSignal<developControlsBeginChange>()
         changedEvent = cells.NewSignal<bool>()
@@ -458,14 +450,12 @@ fn choiceRowFields() choiceRowData {
     }
 }
 
-fn freshChoiceRow() ChoiceRow {
-    const base = unported("src_edit_develop_controls.vala", "base widget Singularity.Widgets.SelectionRow")
+fn freshChoiceRow(base sinty.SelectionRow) ChoiceRow {
     ChoiceRow { native = .Some(base) cell = cells.NewCell(choiceRowFields()) }
 }
 
 fn NewChoiceRow(title String) ChoiceRow {
-    const made = freshChoiceRow()
-    unported("edit_develop_controls:153", "base constructor")
+    const made = freshChoiceRow(sinty.NewSelectionRow(title, values.PlainTexts(cells.Texts()), ""))
     const owner = made.Clone()
     discard made.base().OnSelected(fn(item String) void capture($owner) {
         const i = owner.Labels().IndexOf(item)
@@ -505,14 +495,12 @@ fn hintRowFields() hintRowData {
     }
 }
 
-fn freshHintRow() HintRow {
-    const base = unported("src_edit_develop_controls.vala", "base widget Singularity.Widgets.EntryRow")
+fn freshHintRow(base sinty.EntryRow) HintRow {
     HintRow { native = .Some(base) cell = cells.NewCell(hintRowFields()) }
 }
 
 fn NewHintRow(title String, hint String) HintRow {
-    const made = freshHintRow()
-    unported("edit_develop_controls:184", "base constructor")
+    const made = freshHintRow(sinty.NewEntryRow(title, ""))
     if hint != "" {
         made.base().Entry.SetPlaceholderText(hint)
     }
@@ -600,14 +588,12 @@ fn indexChoiceRowFields() indexChoiceRowData {
     }
 }
 
-fn freshIndexChoiceRow() IndexChoiceRow {
-    const base = unported("src_edit_develop_controls.vala", "base widget Singularity.Widgets.SelectionRow")
+fn freshIndexChoiceRow(base sinty.SelectionRow) IndexChoiceRow {
     IndexChoiceRow { native = .Some(base) cell = cells.NewCell(indexChoiceRowFields()) }
 }
 
 fn NewIndexChoiceRow(title String, labels cells.List<String>, active u32) IndexChoiceRow {
-    const made = freshIndexChoiceRow()
-    unported("edit_develop_controls:202", "base constructor")
+    const made = freshIndexChoiceRow(sinty.NewSelectionRow(title, values.PlainTexts(labels), labels.At(values.IntOfU32(active)) if active < values.UintOfI32(labels.Size()) else ""))
     made.SetLabels(labels.Copy())
     made.SetSelectedIndexKept(active)
     const owner = made.Clone()
@@ -676,12 +662,8 @@ struct DevelopSection implements cells.Handle<DevelopSection> {
     fn SetExpanded(self, valueValue bool) void {
         self.SetExpandedKept(valueValue)
         const found = self.Group().Rows()
-        const each = cells.NewList<sit.WidgetRef>(fn(value sit.WidgetRef) sit.WidgetRef { value })
         for at in range(0, found.Len(), 1) {
-            each.Add(col.At(found, at))
-        }
-        for r in each.Items() {
-            r.SetVisible(valueValue)
+            found.Visit(at, fn(r sit.WidgetRef) void capture(valueValue) { r.SetVisible(valueValue) })
         }
         var child = self.Group().Root.GetFirstChild()
         while !child.IsNone() {

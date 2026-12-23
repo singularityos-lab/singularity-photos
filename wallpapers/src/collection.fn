@@ -1,0 +1,115 @@
+package singularity.plugin.photos_wallpapers
+
+import linux
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.values
+import sit.gio as gio
+import std.format
+import std.text
+
+fn collectionId() String { "photos-favorites" }
+
+fn tr(message String) String { i18n.TrIn("singularity-photos", message) }
+
+fn collectionFolder() String { values.JoinPath([values.UserDataDirectory(), "singularity", "photos-favorites"]) }
+
+fn collectionManifest() String { values.JoinPath([values.UserDataDirectory(), "singularity", "wallpaper-collections", collectionId() + ".collection"]) }
+
+fn photosSettings() Option<gio.Settings> { sinty.SafeSettings("dev.sinty.photos") }
+
+/// Returns the favorite photos that are files on this device.
+fn favoritePaths() cells.List<String> {
+    const result = cells.Texts()
+    const settings = photosSettings() else { return result }
+    const entries = settings.GetStrv("favorites")
+    var index = 0
+    while index < entries.Len() {
+        const entry = entries.At(index)
+        index += 1
+        const file = platform.FileForPath(entry) if text.StartsWith(entry, "/") else platform.FileForUri(entry)
+        const path = file.GetPath() else { continue }
+        if values.IsRegularFile(path) { result.Add(path) }
+    }
+    result
+}
+
+/// Gives every favorite a file name of its own.
+fn wantedLinks() cells.Map<String, String> {
+    const wanted = cells.TextTable()
+    for path in favoritePaths().Items() {
+        const stem = values.BaseName(path)
+        const dot = cells.LastIndexOf(stem, ".", 0)
+        var name = text.Copy(stem)
+        var number = 2
+        while wanted.Has(name) {
+            name = numberedName(stem, dot, number)
+            number += 1
+        }
+        wanted.Set(name, path)
+    }
+    wanted
+}
+
+fn numberedName(stem String, dot i32, number i32) String {
+    if dot <= 0 return stem + " " + format.I32(number)
+    cells.Substring(stem, 0, dot) + " " + format.I32(number) + cells.Substring(stem, dot, -1)
+}
+
+/// Makes the folder of links and its description follow the favorites.
+fn syncCollection() void {
+    match bringUpToDate() {
+        Ok(done): { discard done }
+        Err(fault): values.Warn("photos wallpapers: " + fault.Message)
+    }
+}
+
+fn bringUpToDate() Result<bool, values.Fault> {
+    const wanted = wantedLinks()
+    const folder = collectionFolder()
+    discard values.MakeDirectories(folder)
+    const entries = platform.EnumerateChildren(platform.FileForPath(folder), false) else fault { return .Err(fault) }
+    while true {
+        const info = entries.NextFile()
+        if info.IsNull() break
+        if !info.GetIsSymlink() continue
+        const name = info.GetName()
+        const target = info.GetSymlinkTarget()
+        if cells.IsText(wanted.Get(name), cells.Or(target, "")) {
+            discard wanted.Unset(name)
+            continue
+        }
+        discard values.RemoveFile(values.JoinPath([text.Copy(folder), name]))
+    }
+    for name in wanted.Keys().Items() {
+        const target = wanted.Get(name) else { continue }
+        match linux.SymbolicLink(target, values.JoinPath([text.Copy(folder), text.Copy(name)])) {
+            Ok: {}
+            Err(problem): { discard problem }
+        }
+    }
+    const written = writeManifest(folder) else fault { return .Err(fault) }
+    discard written
+    discard sinty.LocalWallpaperFallBackIfMissing()
+    .Ok(true)
+}
+
+fn writeManifest(folder String) Result<bool, values.Fault> {
+    const file = platform.NewKeyFile()
+    file.SetString("Collection", "Id", collectionId())
+    file.SetString("Collection", "Name", tr("Photos Favorites"))
+    file.SetString("Collection", "Dir", folder)
+    file.SetString("Collection", "Type", "static")
+    const manifest = collectionManifest()
+    discard values.MakeDirectories(values.DirectoryName(manifest))
+    const data = file.ToData()
+    if values.FileExists(manifest) {
+        const current = values.ReadFile(manifest) else fault { return .Err(fault) }
+        if text.Equal(current.Text(), data) return .Ok(true)
+    }
+    values.WriteFile(manifest, values.OctetsOfText(data))
+}
+
+fn removeManifest() void { discard values.RemoveFile(collectionManifest()) }

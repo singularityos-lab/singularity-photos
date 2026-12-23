@@ -1,0 +1,267 @@
+package photos.model
+
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.samples
+import sinty.values
+import std.text as strings
+
+fn crsFixtures() String { fixturesFolder() }
+
+fn crsNear(got f64, want f64, tolerance f64) void {
+    if numeric.Abs(got - want) > tolerance {
+        panic("got " + i18n.FormatFixed(got, 6) + " want " + i18n.FormatFixed(want, 6))
+    }
+}
+
+fn crsSample() EditParams {
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Exposure, 0.35)
+    p.SetValue(Adjustment.Contrast, 0.2)
+    p.SetValue(Adjustment.Highlights, -0.6)
+    p.SetValue(Adjustment.Shadows, 0.4)
+    p.SetValue(Adjustment.Clarity, 0.15)
+    p.SetValue(Adjustment.Vignette, 0.3)
+    p.SetValue(Adjustment.Sharpness, 0.3)
+    p.Develop().Set("hsl.sat.blue", -0.25)
+    p.Develop().Set("grading.shadows.hue", 210.0)
+    p.Develop().Set("grading.shadows.sat", 0.2)
+    p.Develop().Set("detail.noise.amount", 0.3)
+    p.Develop().Set("transform.vertical", 0.4)
+    p.Develop().Curve("master").SetPoints(samples.DoublesOf([0.25, 0.75]), samples.DoublesOf([0.2, 0.8]))
+    p.SetCrop(0.1, 0.1, 0.8, 0.7)
+    p.SetStraighten(2.5)
+    const l = NewLocalAdjustment()
+    l.Set("exposure", -1.0)
+    l.Set("clarity", 0.3)
+    const c = NewMaskComponent("linear")
+    c.S("x0", 0.5)
+    c.S("y0", 0.1)
+    c.S("x1", 0.5)
+    c.S("y1", 0.5)
+    l.Components().Add(c.Clone())
+    p.Locals().Add(l.Clone())
+    const r = NewLocalAdjustment()
+    r.Set("saturation", -0.5)
+    const rc = NewMaskComponent("radial")
+    rc.S("cx", 0.4)
+    rc.S("cy", 0.6)
+    rc.S("rx", 0.2)
+    rc.S("ry", 0.1)
+    rc.S("feather", 0.4)
+    r.Components().Add(rc.Clone())
+    p.Locals().Add(r.Clone())
+    const b = NewLocalAdjustment()
+    b.Set("shadows", 0.5)
+    const bc = NewMaskComponent("brush")
+    const st = NewBrushStroke()
+    st.SetRadius(0.05)
+    st.AddPoint(0.1, 0.2)
+    st.AddPoint(0.3, 0.25)
+    bc.Strokes().Add(st.Clone())
+    b.Components().Add(bc.Clone())
+    p.Locals().Add(b.Clone())
+    const s = NewSpotEdit()
+    s.SetX(0.3)
+    s.SetY(0.4)
+    s.SetSourceX(0.35)
+    s.SetSourceY(0.4)
+    s.SetRadius(0.02)
+    s.SetMode("clone")
+    p.Spots().Add(s.Clone())
+    return p
+}
+
+fn crsCheckCrsOnly(q EditParams, p EditParams) void {
+    crsNear(q.GetValue(Adjustment.Exposure), p.GetValue(Adjustment.Exposure), 1e-5, "")
+    crsNear(q.GetValue(Adjustment.Highlights), -0.6, 1e-5, "")
+    crsNear(q.GetValue(Adjustment.Vignette), 0.3, 1e-5, "")
+    crsNear(q.GetValue(Adjustment.Sharpness), 0.3, 1e-5, "")
+    crsNear(q.Develop().Get("hsl.sat.blue"), -0.25, 1e-5, "")
+    crsNear(q.Develop().Get("grading.shadows.hue"), 210.0, 1e-5, "")
+    crsNear(q.Develop().Get("transform.vertical"), 0.4, 1e-5, "")
+    values.Assert(q.Develop().HasCurve("master"))
+    crsNear(q.Develop().Curve("master").Xs().At(0), 0.25, 0.01, "")
+    crsNear(q.CropX(), 0.1, 1e-5, "")
+    crsNear(q.CropH(), 0.7, 1e-5, "")
+    crsNear(q.Straighten(), 2.5, 1e-5, "")
+    values.Assert(q.Locals().Size() == 3)
+    values.Assert(q.Locals().At(0).Components().At(0).Kind() == "linear")
+    crsNear(q.Locals().At(0).Get("exposure"), -1.0, 1e-5, "")
+    crsNear(q.Locals().At(0).Components().At(0).G("y0", 0.0), 0.1, 1e-5, "")
+    values.Assert(q.Locals().At(1).Components().At(0).Kind() == "radial")
+    crsNear(q.Locals().At(1).Components().At(0).G("cx", 0.0), 0.4, 1e-5, "")
+    crsNear(q.Locals().At(1).Components().At(0).G("rx", 0.0), 0.2, 1e-5, "")
+    values.Assert(!q.Locals().At(1).Components().At(0).Invert())
+    values.Assert(q.Locals().At(2).Components().At(0).Kind() == "brush")
+    values.Assert(q.Locals().At(2).Components().At(0).Strokes().At(0).Points().Size() == 4)
+    values.Assert(q.Spots().Size() == 1 && q.Spots().At(0).Mode() == "clone")
+    crsNear(q.Spots().At(0).SourceX(), 0.35, 1e-5, "")
+}
+
+fn crsRoundTripFull() void {
+    const p = crsSample()
+    const x = NewXmpPacket()
+    CrsMappingWrite(p, x, false)
+    const text = x.Serialize()
+    values.Assert(strings.Contains(text, "crs:Exposure2012"))
+    values.Assert(strings.Contains(text, "crs:GradientBasedCorrections"))
+    var y = NoXmpPacket()
+    const got = XmpPacketParse(text) else fault { panic(fault.Message) }
+    y = got.Clone()
+    values.Assert(HasSettings(y))
+    var groups = cells.NullList<String>()
+    const q = CrsMappingRead(y, &groups)
+    values.Assert(q.Equals(p))
+}
+
+fn crsRoundTripCrsOnly() void {
+    const p = crsSample()
+    const x = NewXmpPacket()
+    CrsMappingWrite(p, x, false)
+    x.Remove(XmpPacketNsSinty(), "Develop")
+    var y = NoXmpPacket()
+    const got = XmpPacketParse(x.Serialize()) else fault { panic(fault.Message) }
+    y = got.Clone()
+    var groups = cells.NullList<String>()
+    const q = CrsMappingRead(y, &groups)
+    crsCheckCrsOnly(q, p)
+    var hasLight = false
+    for g in groups.Items() {
+        if g == "light" {
+            hasLight = true
+        }
+    }
+    values.Assert(hasLight)
+}
+
+fn crsLightroomAttributeForm() void {
+    const xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\"\n    xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\"\n    crs:Version=\"15.0\"\n    crs:ProcessVersion=\"11.0\"\n    crs:WhiteBalance=\"Custom\"\n    crs:Temperature=\"4800\"\n    crs:Tint=\"+12\"\n    crs:Exposure2012=\"+1.00\"\n    crs:Contrast2012=\"-15\"\n    crs:Shadows2012=\"+40\"\n    crs:SaturationAdjustmentBlue=\"-30\"\n    crs:ConvertToGrayscale=\"False\"\n    crs:HasCrop=\"False\">\n   <crs:Name>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">Test Look</rdf:li>\n    </rdf:Alt>\n   </crs:Name>\n   <crs:ToneCurvePV2012>\n    <rdf:Seq>\n     <rdf:li>0, 0</rdf:li>\n     <rdf:li>64, 50</rdf:li>\n     <rdf:li>192, 210</rdf:li>\n     <rdf:li>255, 255</rdf:li>\n    </rdf:Seq>\n   </crs:ToneCurvePV2012>\n   <crs:CircularGradientBasedCorrections>\n    <rdf:Seq>\n     <rdf:li>\n      <rdf:Description crs:What=\"Correction\" crs:CorrectionAmount=\"1.000000\" crs:CorrectionActive=\"true\" crs:LocalExposure2012=\"0.250000\">\n       <crs:CorrectionMasks>\n        <rdf:Seq>\n         <rdf:li crs:What=\"Mask/CircularGradient\" crs:MaskValue=\"1.000000\" crs:Top=\"0.2\" crs:Left=\"0.3\" crs:Bottom=\"0.6\" crs:Right=\"0.7\" crs:Angle=\"0\" crs:Midpoint=\"50\" crs:Roundness=\"0\" crs:Feather=\"50\" crs:Flipped=\"true\"/>\n        </rdf:Seq>\n       </crs:CorrectionMasks>\n      </rdf:Description>\n     </rdf:li>\n    </rdf:Seq>\n   </crs:CircularGradientBasedCorrections>\n  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>"
+    var x = NoXmpPacket()
+    const got = XmpPacketParse(xmp) else fault { panic(fault.Message) }
+    x = got.Clone()
+    values.Assert(HasSettings(x))
+    var groups = cells.NullList<String>()
+    const p = CrsMappingRead(x, &groups)
+    crsNear(p.GetValue(Adjustment.Exposure), 0.5, 1e-6, "")
+    crsNear(p.GetValue(Adjustment.Contrast), -0.15, 1e-6, "")
+    crsNear(p.Develop().Get("hsl.sat.blue"), -0.3, 1e-6, "")
+    values.Assert(p.Develop().GetString("wb.mode", "") == "custom")
+    crsNear(p.Develop().Get("wb.temperature"), 4800.0, 1e-6, "")
+    crsNear(p.Develop().Get("wb.tint"), 12.0, 1e-6, "")
+    crsNear(p.Develop().Curve("master").Ys().At(0), 50.0 / 255.0, 1e-6, "")
+    values.Assert(p.Locals().Size() == 1)
+    crsNear(p.Locals().At(0).Get("exposure"), 1.0, 1e-6, "")
+    const c = p.Locals().At(0).Components().At(0)
+    crsNear(c.G("cx", 0.0), 0.5, 1e-6, "")
+    crsNear(c.G("cy", 0.0), 0.4, 1e-6, "")
+    crsNear(c.G("rx", 0.0), 0.2, 1e-6, "")
+    values.Assert(cells.IsText(x.GetLangAlt(XmpPacketNsCrs(), "Name"), "Test Look"))
+}
+
+fn crsPresetImport() void {
+    var dir Option<String> = .None
+    const got = platform.MakeTemporaryFolder("crs-XXXXXX") else fault { panic(fault.Message) }
+    dir = .Some(strings.Copy(got))
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Vibrance, 0.4)
+    p.Develop().Set("grading.highlights.hue", 45.0)
+    p.Develop().Set("grading.highlights.sat", 0.3)
+    const x = NewXmpPacket()
+    CrsMappingWrite(p, x, false)
+    x.Remove(XmpPacketNsSinty(), "Develop")
+    x.Remove(XmpPacketNsCrs(), "Exposure2012")
+    x.SetLangAlt(XmpPacketNsCrs(), "crs", "Name", "Golden Hour")
+    const path = values.JoinPath([cells.OrEmpty(dir), "golden.xmp"])
+    const done = values.WriteFile(path, values.OctetsOfText(x.Serialize())) else fault { panic(fault.Message) }
+    discard done
+    const got2 = ImportXmp(platform.FileForPath(path)) else fault { panic(fault.Message) }
+    const preset = got2.Clone()
+    values.Assert(preset.Name() == "Golden Hour")
+    const target = NewEditParams()
+    target.SetValue(Adjustment.Exposure, 0.2)
+    DevelopPresetsApply(target, preset, 1.0)
+    crsNear(target.GetValue(Adjustment.Vibrance), 0.4, 1e-6, "")
+    crsNear(target.Develop().Get("grading.highlights.hue"), 45.0, 1e-6, "")
+    crsNear(target.GetValue(Adjustment.Exposure), 0.2, 1e-6, "")
+    const half = NewEditParams()
+    DevelopPresetsApply(half, preset, 0.5)
+    crsNear(half.GetValue(Adjustment.Vibrance), 0.2, 1e-6, "")
+    var found = false
+    for q in DevelopPresetsAll().Items() {
+        if q.Name() == "Golden Hour" {
+            found = true
+        }
+    }
+    values.Assert(found)
+}
+
+fn crsGroupsTransfer() void {
+    const src = crsSample()
+    const dst = NewEditParams()
+    Transfer(src, dst, cells.TextsOf(["light", "hsl"]))
+    crsNear(dst.GetValue(Adjustment.Exposure), 0.35, 1e-9, "")
+    crsNear(dst.Develop().Get("hsl.sat.blue"), -0.25, 1e-9, "")
+    crsNear(dst.GetValue(Adjustment.Clarity), 0.0, 1e-9, "")
+    values.Assert(dst.Locals().Size() == 0)
+    values.Assert(!dst.HasCrop())
+    Copy(src, cells.TextsOf(["masks", "crop"]))
+    const dst2 = NewEditParams()
+    Paste(dst2)
+    values.Assert(dst2.Locals().Size() == 3)
+    values.Assert(dst2.HasCrop())
+    crsNear(dst2.GetValue(Adjustment.Exposure), 0.0, 1e-9, "")
+}
+
+fn crsOrientation() void {
+    for t in range(0, 4, 1) {
+        for f in values.FlagsOf([false, true]).Items() {
+            var turns = 0
+            var flip = false
+            TurnsFor(OrientationFor(t, f), &turns, &flip)
+            values.Assert(turns == t && flip == f)
+        }
+    }
+}
+
+fn crsRealCameraRaw() void {
+    const f = platform.FileForPath(values.JoinPath([crsFixtures(), "raw", "camera_raw_xmp.jpg"]))
+    const x = LoadCombined(f)
+    values.Assert(HasSettings(x))
+    var groups = cells.NullList<String>()
+    const p = CrsMappingRead(x, &groups)
+    values.Assert(!p.IsIdentity())
+    values.Assert(groups.Size() > 0)
+    const y = NewXmpPacket()
+    CrsMappingWrite(p, y, false)
+    y.Remove(XmpPacketNsSinty(), "Develop")
+    var z = NoXmpPacket()
+    const got = XmpPacketParse(y.Serialize()) else fault { panic(fault.Message) }
+    z = got.Clone()
+    var g2 = cells.NullList<String>()
+    const q = CrsMappingRead(z, &g2)
+    for i in range(0, AdjustmentCount(), 1) {
+        crsNear(q.Values().At(i), p.Values().At(i), 1e-4, "")
+    }
+    for band in HslBands().Items() {
+        crsNear(q.Develop().Get("hsl.hue." + band), p.Develop().Get("hsl.hue." + band), 1e-4, "")
+    }
+    const real = EditStoreLoadXmp(f, true)
+    values.Assert(!real.IsNull())
+}
+
+test "/crs/real-camera-raw" { crsRealCameraRaw() }
+
+test "/crs/round-trip-full" { crsRoundTripFull() }
+
+test "/crs/round-trip-crs-only" { crsRoundTripCrsOnly() }
+
+test "/crs/lightroom-attributes" { crsLightroomAttributeForm() }
+
+test "/crs/preset-import" { crsPresetImport() }
+
+test "/crs/groups" { crsGroupsTransfer() }
+
+test "/crs/orientation" { crsOrientation() }

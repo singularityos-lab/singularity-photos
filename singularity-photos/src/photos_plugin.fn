@@ -9,6 +9,7 @@ import sinty.platform
 import sinty.rasters
 import sinty.streams
 import sinty.values
+import std.concurrent
 import std.text as strings
 import texts
 
@@ -85,7 +86,7 @@ struct pluginEntry {
 }
 
 fn entryText(cell cells.Cell<pluginEntry>, id bool) String {
-    cells.Read(cell, fn(entry pluginEntry) String capture(id) { strings.Copy(entry.id if id else entry.title) })
+    cells.Read(cell, fn(entry pluginEntry) String capture(id) { if id { strings.Copy(entry.id) } else { strings.Copy(entry.title) } })
 }
 
 fn entryCalls(cell cells.Cell<pluginEntry>) pluginCalls {

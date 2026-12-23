@@ -1,0 +1,143 @@
+package photos.model
+
+import sinty.appcore
+import sinty.cells
+import sinty.drawing
+import sinty.fibers
+import sinty.platform
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+fn imageIoOrient6Jpeg() String { "/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAAIABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8X6/Ieiiv9UP9GX/5zY/71u/+D2f7Uf6Qz/ziH/3n7/4Ch//Z" }
+
+fn imageIoMakeDir() String {
+    const got = platform.MakeTemporaryFolder("photos-io-XXXXXX") else fault { panic(fault.Message) }
+    return strings.Copy(got)
+}
+
+fn imageIoWriteOrient6(dir String) platform.File {
+    const file = platform.FileForPath(values.JoinPath([strings.Copy(dir), "o6.jpg"]))
+    const done = values.WriteFile(cells.OrEmpty(file.GetPath()), values.DecodeBase64(imageIoOrient6Jpeg())) else fault { panic(fault.Message) }
+    discard done
+    return file
+}
+
+fn imageIoTexturePixel(texture sit.Texture, x i32, y i32, &r i32, &g i32, &b i32) void {
+    const pixel = rasters.PixbufFromTexture(texture).At(x, y)
+    r = values.IntOfU32((pixel >> 16) & 0xff)
+    g = values.IntOfU32((pixel >> 8) & 0xff)
+    b = values.IntOfU32(pixel & 0xff)
+}
+
+fn imageIoAssertRedTopBlueBottom(texture sit.Texture) void {
+    var r = 0
+    var g = 0
+    var b = 0
+    imageIoTexturePixel(texture, 4, 2, &r, &g, &b)
+    values.Assert(r > 200 && g < 60 && b < 60)
+    imageIoTexturePixel(texture, 4, 13, &r, &g, &b)
+    values.Assert(b > 200 && r < 60 && g < 60)
+}
+
+fn imageIoDisplayTextureOrientation() void {
+    const dir = imageIoMakeDir()
+    const file = imageIoWriteOrient6(dir)
+    const got = LoadDisplayTexture(file) else fault { panic(fault.Message) }
+    const texture = got
+    values.Assert(texture.GetWidth() == 8 && texture.GetHeight() == 16)
+    imageIoAssertRedTopBlueBottom(texture)
+    discard values.RemoveFile(cells.OrEmpty(file.GetPath()))
+    discard values.RemoveFile(dir)
+}
+
+fn imageIoThumbnailOrientation() void {
+    const dir = imageIoMakeDir()
+    const file = imageIoWriteOrient6(dir)
+    const pb = Scaled(cells.OrEmpty(file.GetPath()), 8, 8) else fault { panic(fault.Message) }
+    values.Assert(pb.Width() == 4 && pb.Height() == 8)
+    discard values.RemoveFile(cells.OrEmpty(file.GetPath()))
+    discard values.RemoveFile(dir)
+}
+
+fn imageIoMarkupSource() void {
+    const dir = imageIoMakeDir()
+    discard platform.SetEnvironment("XDG_CACHE_HOME", values.JoinPath([strings.Copy(dir), "cache"]), true)
+    discard platform.SetEnvironment("XDG_DATA_HOME", values.JoinPath([strings.Copy(dir), "data"]), true)
+    const file = imageIoWriteOrient6(dir)
+    const upright = MarkupSource(file)
+    values.Assert(!upright.Equal(file))
+    const got = appcore.ReadTexture(cells.OrEmpty(upright.GetPath())) else fault { panic(fault.Message) }
+    const texture = got
+    values.Assert(texture.GetWidth() == 8 && texture.GetHeight() == 16)
+    imageIoAssertRedTopBlueBottom(texture)
+    const p = NewEditParams()
+    p.SetCrop(0.0, 0.0, 1.0, 0.5)
+    const got2 = EditStoreSave(file, p, "") else fault { panic(fault.Message) }
+    const edited = MarkupSource(file)
+    values.Assert(edited.Equal(EditStoreRenderCache(file, "")))
+    const got3 = appcore.ReadTexture(cells.OrEmpty(edited.GetPath())) else fault { panic(fault.Message) }
+    const et = got3
+    values.Assert(et.GetWidth() == 8 && et.GetHeight() == 8)
+    var r = 0
+    var g = 0
+    var b = 0
+    imageIoTexturePixel(et, 4, 4, &r, &g, &b)
+    values.Assert(r > 200 && b < 60)
+    EditStoreRevert(file, "")
+    const png = platform.FileForPath(values.JoinPath([strings.Copy(dir), "plain.png"]))
+    writePlainPng(cells.OrEmpty(png.GetPath()), 4, 4, 0)
+    values.Assert(MarkupSource(png).Equal(png))
+}
+
+fn imageIoDisplayOffMainThread() void {
+    const dir = imageIoMakeDir()
+    discard platform.SetEnvironment("XDG_CACHE_HOME", values.JoinPath([strings.Copy(dir), "cache"]), true)
+    discard platform.SetEnvironment("XDG_DATA_HOME", values.JoinPath([strings.Copy(dir), "data"]), true)
+    const file = platform.FileForPath(values.JoinPath([strings.Copy(dir), "big.png"]))
+    writePlainPng(cells.OrEmpty(file.GetPath()), 3000, 2000, 0x406080)
+    const p = NewEditParams()
+    p.SetValue(Adjustment.Contrast, 0.4)
+    p.SetValue(Adjustment.Sharpness, 0.5)
+    const got = EditStoreSave(file, p, "") else fault { panic(fault.Message) }
+    const loop = fibers.NewMainLoop()
+    const last = values.NewVar<i64>(values.MonotonicMicros(), fn(value i64) i64 { value })
+    const worst = values.NewVar<i64>(0, fn(value i64) i64 { value })
+    const ticks = values.NewIntVar(0)
+    const result = values.NewVar<Option<sit.Texture>>(.None, fn(value Option<sit.Texture>) Option<sit.Texture> { value })
+    const worst2 = worst.Clone()
+    const last2 = last.Clone()
+    const ticks2 = ticks.Clone()
+    const tick = sit.AddTimeout(0, 5, fn() bool capture($worst2, $last2, $ticks2) {
+        const now = values.MonotonicMicros()
+        worst2.Set(values.MaxLong(worst2.Get(), now - last2.Get()))
+        last2.Set(now)
+        ticks2.Set(ticks2.Get() + 1)
+        return true
+    })
+    const start = values.MonotonicMicros()
+    const shown = result.Clone()
+    const ended = loop.Clone()
+    fibers.Start(fn() void capture($shown, $ended, file) {
+        const texture = LoadDisplayTexture(file) else fault { panic(fault.Message) }
+        shown.Set(.Some(texture))
+        ended.Quit()
+    })
+    loop.Run()
+    discard sit.RemoveSource(tick)
+    const took = values.MonotonicMicros() - start
+    values.Print("# render " + format.I64(took / 1000) + " ms, " + format.I32(ticks.Get()) + " ticks, worst main loop gap " + format.I64(worst.Get() / 1000) + " ms\n")
+    values.Assert(!result.Get().IsNone() && values.Must(result.Get()).GetWidth() == 3000 && values.Must(result.Get()).GetHeight() == 2000)
+    values.Assert(!EditStoreValidCache(file, "").IsNull())
+    values.Assert(worst.Get() < 60000)
+    values.Assert(ticks.Get() > 3)
+}
+
+test "/image-io/display-texture-orientation" { imageIoDisplayTextureOrientation() }
+
+test "/image-io/thumbnail-orientation" { imageIoThumbnailOrientation() }
+
+test "/image-io/markup-source" { imageIoMarkupSource() }
+
+test "/image-io/display-off-main-thread" { imageIoDisplayOffMainThread() }

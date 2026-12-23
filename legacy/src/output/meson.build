@@ -14,8 +14,8 @@ photos_sample_plugin = shared_module('sample-tools',
   install: true,
   install_dir: get_option('libdir') / 'singularity-photos' / 'plugins' / 'sample-tools',
 )
-configure_file(input: 'plugins/sample/sample-tools.plugin', output: 'sample-tools.plugin', copy: true)
-install_data('plugins/sample/sample-tools.plugin',
+configure_file(input: '../../../sampletools/sample-tools.plugin', output: 'sample-tools.plugin', copy: true)
+install_data('../../../sampletools/sample-tools.plugin',
   install_dir: get_option('libdir') / 'singularity-photos' / 'plugins' / 'sample-tools',
 )
 photos_engine_sources += files(

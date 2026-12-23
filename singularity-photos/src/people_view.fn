@@ -337,7 +337,7 @@ struct PeopleView implements cells.Handle<PeopleView> {
 
     fn ShowMenu(self, w sit.WidgetRef, person PersonRecord, x f64, y f64) void {
         const menu = sinty.NewContextMenu(w)
-        const r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
+        var r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
         r.X = values.IntOfF64(x)
         r.Y = values.IntOfF64(y)
         r.Height = 1
@@ -441,9 +441,7 @@ struct PeopleView implements cells.Handle<PeopleView> {
                 tex = .Some(rasters.TextureFromPixbuf(rasters.PixbufFromSurface(pb, x, y, side, side).Scaled(192, 192)))
                 break
             }
-            if true {
-                pic.SetFromPaintable(values.Must(tex))
-            }
+            ShowThumbnail(pic, tex)
             return
         })
     }
@@ -518,7 +516,7 @@ struct PeopleView implements cells.Handle<PeopleView> {
                 const soFar = found
                 const owner = owner2.Clone()
                 const res2 = res.Clone()
-                sit.GetUiDispatcher().Post(fn() void capture($owner, $res2, done, total, soFar) {
+                discard sit.AddIdle(200, fn() bool capture($owner, $res2, done, total, soFar) {
                     const r2 = values.ValueOr<PhotoRecord>(owner.Catalog().Photos().Get(res2.PhotoId()), NoPhotoRecord())
                     if !r2.IsNull() {
                         var k = 0
@@ -529,19 +527,18 @@ struct PeopleView implements cells.Handle<PeopleView> {
                         owner.Catalog().MarkFacesScanned(r2)
                     }
                     owner.Status().SetLabel(i18n.Fill3(i18n.TrIn("singularity-photos", "Scanning %d of %d photos, %d faces found"), format.I32(done), format.I32(total), format.I32(soFar)))
+                    return false
                 })
                 i += 1
             }
             background.Finish()
-            if true {
-                owner2.SetScanning(false)
-                owner2.ScanBtn().SetLabel(i18n.TrIn("singularity-photos", "Find People"))
-                owner2.Spinner().SetSpinning(false)
-                discard Cluster(owner2.Catalog(), PeopleViewClusterThreshold())
-                owner2.Refresh()
-                if owner2.Catalog().Faces().Size() == 0 && !quiet {
-                    owner2.EmitMessage(i18n.TrIn("singularity-photos", "No faces were found"))
-                }
+            owner2.SetScanning(false)
+            owner2.ScanBtn().SetLabel(i18n.TrIn("singularity-photos", "Find People"))
+            owner2.Spinner().SetSpinning(false)
+            discard Cluster(owner2.Catalog(), PeopleViewClusterThreshold())
+            owner2.Refresh()
+            if owner2.Catalog().Faces().Size() == 0 && !quiet {
+                owner2.EmitMessage(i18n.TrIn("singularity-photos", "No faces were found"))
             }
             return
         })
@@ -621,7 +618,7 @@ fn NewPeopleView(catalog Catalog) PeopleView {
     overlay.SetChild(scroll)
     made.SetEmpty(sinty.NewWelcomePage("", "", ""))
     made.Empty().SetSection(true)
-    made.Empty().SetAppIconName("avatar-default")
+    made.Empty().SetIconName("avatar-default")
     made.Empty().SetTitle(i18n.TrIn("singularity-photos", "People"))
     made.Empty().SetSubtitle(i18n.TrIn("singularity-photos", "No people found yet. Faces are found and grouped on this computer, nothing is sent over the network."))
     const owner2 = made.Clone()
@@ -790,7 +787,7 @@ struct FacesDialog implements cells.Handle<FacesDialog> {
             menu.AddItem(i18n.TrIn("singularity-photos", "New Person…"), "list-add-symbolic", fn() void capture($owner4, $face5) {
                 const owner3 = owner4.Clone()
                 const face4 = face5.Clone()
-                AskText(owner4.Dlg(), i18n.TrIn("singularity-photos", "New Person"), i18n.TrIn("singularity-photos", "Name"), "", i18n.TrIn("singularity-photos", "Create"), NewTextAction(fn(name String) void capture($owner3, $face4) {
+                AskText(owner4.Dlg().Window, i18n.TrIn("singularity-photos", "New Person"), i18n.TrIn("singularity-photos", "Name"), "", i18n.TrIn("singularity-photos", "Create"), NewTextAction(fn(name String) void capture($owner3, $face4) {
                     const found = owner3.Catalog().FindPerson(name)
                     const target = found.Clone() if !found.IsNull() else owner3.Catalog().CreatePerson(name)
                     owner3.Catalog().MoveFace(face4, target.IdValue())
@@ -840,9 +837,7 @@ struct FacesDialog implements cells.Handle<FacesDialog> {
                     tex = .Some(rasters.TextureFromPixbuf(rasters.PixbufFromSurface(pb, x, y, side, side).Scaled(192, 192)))
                     break
                 }
-                if true {
-                    pic.SetFromPaintable(values.Must(tex))
-                }
+                ShowThumbnail(pic, tex)
                 return
             })
         }

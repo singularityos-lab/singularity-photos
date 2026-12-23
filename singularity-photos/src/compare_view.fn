@@ -208,9 +208,7 @@ fn NewComparePane(record PhotoRecord, catalog Catalog, closable bool) ComparePan
             tex = .Some(got)
             break
         }
-        if true {
-            owner4.Picture().SetPaintable(values.Must(tex))
-        }
+        ShowTexture(owner4.Picture(), tex)
         return
     })
     made
@@ -262,6 +260,8 @@ struct CompareView implements cells.Handle<CompareView> {
     fn Stage(self) sit.Box { cells.Read(self.cell, fn(data compareViewData) sit.Box { values.Must(data.stage) }) }
 
     fn SetStage(self, value sit.Box) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.stage = .Some(value) }) }
+
+    fn HasZoom(self) bool { cells.Read(self.cell, fn(data compareViewData) bool { data.zoom.IsSome() }) }
 
     fn Zoom(self) sit.Scale { cells.Read(self.cell, fn(data compareViewData) sit.Scale { values.Must(data.zoom) }) }
 
@@ -409,7 +409,7 @@ struct CompareView implements cells.Handle<CompareView> {
             self.Panes().At(0).base().AddCssClass("selected")
             self.Panes().At(1).Scroll().SetHadjustment(self.Panes().At(0).Scroll().GetHadjustment())
             self.Panes().At(1).Scroll().SetVadjustment(self.Panes().At(0).Scroll().GetVadjustment())
-            if !self.Zoom().IsNull() && self.Zoom().GetValue() > 1.0 {
+            if self.HasZoom() && self.Zoom().GetValue() > 1.0 {
                 const owner = self.Clone()
                 discard sit.AddIdle(200, fn() bool capture($owner) {
                     for p in owner.Panes().Items() {
@@ -441,7 +441,7 @@ struct CompareView implements cells.Handle<CompareView> {
         if self.SurveyGrid().IsNone() return
         self.SetSurveyCols(cols)
         for p in self.Panes().Items() {
-            if p.base().GetParent().Same(self.SurveyGrid()) {
+            if isParent(p.base().GetParent(), values.Must(self.SurveyGrid()).AsWidget()) {
                 values.Must(self.SurveyGrid()).Remove(p.base())
             }
         }
@@ -450,7 +450,8 @@ struct CompareView implements cells.Handle<CompareView> {
         }
     }
 
-    fn FollowWidth(self, widget sit.WidgetRef, clock sit.FrameClock) bool {
+    fn FollowWidth(self, clock sit.FrameClock) bool {
+        discard clock
         if self.SurveyGrid().IsNone() return true
         const host = self.base().GetParent()
         if host.IsNone() return true
@@ -504,7 +505,7 @@ fn NewCompareView(catalog Catalog, selection cells.List<PhotoRecord>, survey boo
     made.base().SetVexpand(true)
     made.base().SetFocusable(true)
     const owner = made.Clone()
-    discard made.base().AddTickCallback(fn(value1 sit.FrameClock) bool capture($owner) { owner.FollowWidth(value1.AsWidget()) })
+    discard made.base().AddTickCallback(fn(value1 sit.FrameClock) bool capture($owner) { owner.FollowWidth(value1) })
     const top = sit.NewBox(sit.Orientation.Horizontal, 12)
     sinty.ApplyBubbleInset(top, 60, 8)
     top.SetMarginEnd(12)
@@ -568,4 +569,9 @@ fn NewCompareView(catalog Catalog, selection cells.List<PhotoRecord>, survey boo
     made.base().AddController(keys)
     made.Build()
     made
+}
+
+fn isParent(parent Option<sit.WidgetRef>, wanted sit.WidgetRef) bool {
+    const found = parent else { return false }
+    sinty.WidgetKey(found) == sinty.WidgetKey(wanted)
 }

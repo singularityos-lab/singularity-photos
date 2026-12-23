@@ -1,0 +1,275 @@
+package photoswidget
+
+import sinty
+import sinty.collections as col
+import sit
+import sit.gio as gio
+import std.concurrent
+import std.text
+import texts
+
+/// Creates the provider of the favorites slideshow.
+fn NewFavoritesProvider() sinty.OverviewWidgetProvider {
+    var sizes = col.NewVec<sinty.WidgetSize>()
+    sizes.Push(sinty.NewWidgetSize(1, 1))
+    sizes.Push(sinty.NewWidgetSize(1, 2))
+    sizes.Push(sinty.NewWidgetSize(2, 2))
+    sizes.Push(sinty.NewWidgetSize(4, 2))
+    sizes.Push(sinty.NewWidgetSize(4, 4))
+    sizes.Push(sinty.NewWidgetSize(6, 4))
+    sinty.NewOverviewWidgetProvider("photos.favorites", "dev.sinty.photos", "Photos", "image-x-generic-symbolic", sizes,
+        fn(instance String, size sinty.WidgetSize, $config Option<sinty.Variant>) sit.WidgetRef {
+            discard instance
+            discard config
+            newFavoritesInstance(size)
+        },
+        fn(instance String) void { discard instance },
+        fn(instance String) bool {
+            discard instance
+            false
+        })
+}
+
+/// What a slideshow shows at the moment.
+struct favoritesState {
+    carousel Option<sinty.Carousel>
+    rotation u32
+    hovered bool
+    shown texts.List
+}
+
+@threadlocal
+var instances col.Map<favoritesState> = col.NewMap<favoritesState>()
+
+/// A slideshow of up to five favorite photos with a row of dots, which turns every five seconds unless the pointer is on it.
+struct favoritesInstance {
+    box sit.Box
+    empty sit.Label
+    key String
+    coverWidth i32
+    coverHeight i32
+
+    fn Clone(self) favoritesInstance {
+        favoritesInstance { box = self.box empty = self.empty key = text.Copy(self.key) coverWidth = self.coverWidth coverHeight = self.coverHeight }
+    }
+
+    fn change(self, apply fn(&favoritesState) void) void {
+        const key = text.Copy(self.key)
+        instances.Edit(fn(&all col.Map<favoritesState>) void capture(key, apply) { discard all.Edit(key, apply) })
+    }
+
+    fn carousel(self) Option<sinty.Carousel> {
+        var found Option<sinty.Carousel> = .None
+        self.change(fn(&held favoritesState) void capture(&found) { found = held.carousel })
+        found
+    }
+
+    fn hovered(self) bool {
+        var found = false
+        self.change(fn(&held favoritesState) void capture(&found) { found = held.hovered })
+        found
+    }
+
+    fn setHovered(self, hovered bool) void { self.change(fn(&held favoritesState) void capture(hovered) { held.hovered = hovered }) }
+
+    fn stopTurning(self) void {
+        var source u32 = 0
+        self.change(fn(&held favoritesState) void capture(&source) {
+            source = held.rotation
+            held.rotation = 0
+        })
+        if source != 0 { discard sit.RemoveSource(source) }
+    }
+
+    /// Takes a new list of favorites and tells whether it differs from the one shown.
+    fn take(self, favorites texts.List) bool {
+        var changed = false
+        self.change(fn(&held favoritesState) void capture(&changed, favorites) {
+            changed = !sameTexts(held.shown, favorites)
+            if changed { held.shown = favorites.Copy() }
+        })
+        changed
+    }
+
+    fn refresh(self) void {
+        const favorites = readFavorites()
+        if !self.take(favorites) return
+        match self.carousel() {
+            Some(old): {
+                self.box.Remove(old.Root)
+                sit.ReleaseWidget(old.Root)
+                self.change(fn(&held favoritesState) void { held.carousel = .None })
+            }
+            None: {}
+        }
+        if favorites.Len() == 0 {
+            self.empty.SetVisible(true)
+            self.stopTurning()
+            return
+        }
+        self.empty.SetVisible(false)
+        const made = sinty.NewCarousel()
+        made.Root.SetHexpand(true)
+        made.Root.SetVexpand(true)
+        var index = 0
+        while index < favorites.Len() {
+            made.AppendPage(self.photoPage(favorites.At(index)))
+            index += 1
+        }
+        self.box.Append(made.Root)
+        self.change(fn(&held favoritesState) void capture(made) { held.carousel = .Some(made) })
+        self.stopTurning()
+        const owner = self.Clone()
+        const source = sit.AddTimeout(sit.PriorityDefault(), 5000, fn() bool capture($owner) { owner.turn() })
+        self.change(fn(&held favoritesState) void capture(source) { held.rotation = source })
+    }
+
+    fn turn(self) bool {
+        const shown = self.carousel() else { return false }
+        if self.hovered() return true
+        const count = shown.PageCount()
+        if count <= 1 return true
+        shown.ScrollToIndex((shown.Position() + 1) % count, true)
+        true
+    }
+
+    fn photoPage(self, uriOrPath String) sit.Picture {
+        const isUri = text.StartsWith(uriOrPath, "file://")
+        const path = pathOf(uriOrPath, isUri)
+        const uri = if isUri { text.Copy(uriOrPath) } else { gio.LocalFileUri(uriOrPath) }
+        const picture = sit.NewPicture()
+        picture.SetContentFit(.Cover)
+        picture.SetCanShrink(true)
+        picture.SetOverflow(.Hidden)
+        picture.AddCssClass("overview-photo")
+        picture.SetHexpand(true)
+        picture.SetVexpand(true)
+        loadPicture(picture, path, text.Copy(uriOrPath), larger(64, self.coverWidth), larger(64, self.coverHeight))
+        const click = sit.NewGestureClick()
+        discard click.OnPressed(fn(presses i32, x f64, y f64) void capture($uri) {
+            discard presses
+            discard x
+            discard y
+            discard gio.AppInfoLaunchDefaultForUri(uri, gio.NewAppLaunchContext())
+        })
+        picture.AddController(click)
+        picture
+    }
+}
+
+fn larger(first i32, second i32) i32 {
+    if first > second return first
+    second
+}
+
+fn pathOf(uriOrPath String, isUri bool) String {
+    if !isUri return text.Copy(uriOrPath)
+    const found = gio.FilenameFromUri(uriOrPath) else { return "" }
+    text.Copy(found.Filename)
+}
+
+fn sameTexts(first texts.List, second texts.List) bool {
+    if first.Len() != second.Len() return false
+    var index = 0
+    while index < first.Len() {
+        if !text.Equal(first.At(index), second.At(index)) return false
+        index += 1
+    }
+    true
+}
+
+fn readFavorites() texts.List {
+    var kept = texts.NewList()
+    const settings = sinty.SafeSettings("dev.sinty.photos") else { return kept }
+    const all = settings.GetStrv("favorites")
+    var index = 0
+    while index < all.Len() && index < 5 {
+        kept.Append(all.At(index))
+        index += 1
+    }
+    kept
+}
+
+/// The answer of a decoding thread.
+@concurrent.Transferable()
+struct decodedPhoto {
+    image Option<sinty.ScaledImage>
+    problem String
+}
+
+/// Decodes a photo away from the main thread and shows it when it is ready.
+fn loadPicture(picture sit.Picture, path String, asked String, width i32, height i32) void {
+    if path == "" || !gio.FileTest(path, gio.FileTestExists()) return
+    const wanted = text.Copy(path)
+    discard sinty.RunWithResult<decodedPhoto>(fn() decodedPhoto capture($wanted, width, height) {
+        match sinty.LoadScaledImage(wanted, width, height, true) {
+            Ok(image): decodedPhoto { image = .Some(image) problem = "" }
+            Err(error): decodedPhoto { image = .None problem = text.Copy(error.Message) }
+        }
+    }, fn(answer decodedPhoto) void capture(picture, asked) {
+        match answer.image {
+            Some(image): {
+                const texture = sinty.ScaledImageTexture(image) else { return }
+                if picture.IsAlive() { picture.SetPaintable(texture) }
+            }
+            None: sit.Warning("", "photos widget: cannot load " + asked + ": " + answer.problem)
+        }
+    })
+}
+
+fn newFavoritesInstance(size sinty.WidgetSize) sit.WidgetRef {
+    const box = sit.NewBox(.Vertical, 4)
+    box.AddCssClass("overview-photos")
+    box.SetOverflow(.Hidden)
+    const empty = sit.NewLabel("No favorite photos yet -\nright-click a photo to mark it.")
+    empty.AddCssClass("dim-label")
+    empty.SetJustify(.Center)
+    empty.SetHalign(.Center)
+    empty.SetValign(.Center)
+    empty.SetHexpand(true)
+    empty.SetVexpand(true)
+    box.Append(empty)
+    const key = sinty.WidgetKey(box)
+    const made = favoritesInstance { box = box empty = empty key = text.Copy(key) coverWidth = size.W * 110 coverHeight = size.H * 110 }
+    instances.Edit(fn(&all col.Map<favoritesState>) void capture(key) {
+        all.Set(key, favoritesState { carousel = .None rotation = 0 hovered = false shown = texts.NewList() })
+    })
+    made.refresh()
+    followFavorites(made)
+    const entering = made.Clone()
+    const leaving = made.Clone()
+    const hover = sit.NewEventControllerMotion()
+    discard hover.OnEnter(fn(x f64, y f64) void capture($entering) {
+        discard x
+        discard y
+        entering.setHovered(true)
+    })
+    discard hover.OnLeave(fn() void capture($leaving) { leaving.setHovered(false) })
+    box.AddController(hover)
+    box.AsWidget()
+}
+
+/// Shows new favorites until the widget goes away.
+fn followFavorites(made favoritesInstance) void {
+    const closing = made.Clone()
+    const settings = sinty.SafeSettings("dev.sinty.photos") else {
+        sit.Warning("", "photos widget: schema missing: dev.sinty.photos")
+        discard made.box.AsWidget().OnDestroy(fn() void capture($closing) { closeInstance(closing) })
+        return
+    }
+    const owner = made.Clone()
+    const watch = settings.OnChanged("favorites", fn(key String) void capture($owner) {
+        discard key
+        owner.refresh()
+    })
+    discard made.box.AsWidget().OnDestroy(fn() void capture($closing, $settings, watch) {
+        settings.Disconnect(watch)
+        closeInstance(closing)
+    })
+}
+
+fn closeInstance(made favoritesInstance) void {
+    made.stopTurning()
+    const key = text.Copy(made.key)
+    instances.Edit(fn(&all col.Map<favoritesState>) void capture(key) { discard all.Remove(key) })
+}

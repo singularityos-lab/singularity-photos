@@ -1,0 +1,884 @@
+package photos.model
+
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import std.format
+
+fn algoRealPhoto() String { "/usr/share/doc/texlive-doc/xelatex/cqubeamer/figure/CQU_Campus_D.jpg" }
+
+fn algoEnc(v f64) f64 {
+    return rasters.LinearToSrgb(v)
+}
+
+fn algoTextureImage(w i32, h i32, seed u32) rasters.FloatImage {
+    const img = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            var v = 0.35 + 0.15 * numeric.Sin(f64.From(x) * 0.21 + f64.From(seed)) * numeric.Cos(f64.From(y) * 0.13) + 0.1 * numeric.Sin(f64.From(x + y) * 0.05)
+            const n = Hash(values.UintOfI32(values.AddI32(x * 7919, values.MulI32(y, 104729))) ^ seed)
+            v += (f64.From(n & 0xff) / 255.0 - 0.5) * 0.02
+            img.SetPixel(x, y, rasters.SrgbToLinear(values.Single(v)), rasters.SrgbToLinear(values.Single(v * 0.9)), rasters.SrgbToLinear(values.Single(v * 0.7)), 1.0)
+        }
+    }
+    return img
+}
+
+fn algoSceneImage(w i32, h i32, seed u32) rasters.FloatImage {
+    const img = rasters.NewFloatImageFilled(w, h, 0.20000000298023224, 0.2199999988079071, 0.25, 1.0)
+    var rng = seed
+    for k in range(0, 260, 1) {
+        rng = Hash(values.AddU32(rng, 1))
+        const cx = values.IntOfU32(rng % values.UintOfI32(w))
+        rng = Hash(values.AddU32(rng, 1))
+        const cy = values.IntOfU32(rng % values.UintOfI32(h))
+        rng = Hash(values.AddU32(rng, 1))
+        const r = 4 + values.IntOfU32(rng % 22)
+        rng = Hash(values.AddU32(rng, 1))
+        const cr = values.Single(f64.From(rng & 0xff) / 255.0)
+        const cg = values.Single(f64.From((rng >> 8) & 0xff) / 255.0)
+        const cb = values.Single(f64.From((rng >> 16) & 0xff) / 255.0)
+        const square = (rng >> 24) % 2 == 0
+        var y = numeric.MaxInt(0, cy - r)
+        while y < numeric.MinInt(h, cy + r) {
+            var x = numeric.MaxInt(0, cx - r)
+            while x < numeric.MinInt(w, cx + r) {
+                if square || (x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r {
+                    img.SetPixel(x, y, cr, cg, cb, 1.0)
+                }
+                x += 1
+            }
+            y += 1
+        }
+    }
+    return img
+}
+
+fn algoLoadReal(maxSide i32) rasters.FloatImage {
+    if !values.FileExists(algoRealPhoto()) return rasters.NoFloatImage()
+    const picture = drawing.OpenPicture(algoRealPhoto()) else { return rasters.NoFloatImage() }
+    rasters.FloatImageFromTexture(rasters.TextureFromPixbuf(picture), true).ScaledToFit(maxSide)
+}
+
+fn algoRegionError(a rasters.FloatImage, b rasters.FloatImage, x0 i32, y0 i32, x1 i32, y1 i32) f64 {
+    var s = 0.0
+    var n = 0
+    for y in range(y0, y1, 1) {
+        for x in range(x0, x1, 1) {
+            const i = a.Offset(x, y)
+            for c in range(0, 3, 1) {
+                s += numeric.Abs(algoEnc(a.Data().At(values.IntOfU64(values.AddU64(i, values.UlongOfI32(c))))) - algoEnc(b.Data().At(values.IntOfU64(values.AddU64(i, values.UlongOfI32(c))))))
+            }
+            n += 3
+        }
+    }
+    return s / f64.From(n)
+}
+
+fn algoHealSpot() void {
+    const clean = algoTextureImage(200, 160, 3)
+    const img = clean.Copy()
+    for y in range(60, 90, 1) {
+        for x in range(50, 80, 1) {
+            if (x - 65) * (x - 65) + (y - 75) * (y - 75) < 100 {
+                img.SetPixel(x, y, 0.009999999776482582, 0.009999999776482582, 0.009999999776482582, 1.0)
+            }
+        }
+    }
+    const spot = NewSpotEdit()
+    spot.SetMode("heal")
+    spot.SetX(65.0 / 200.0)
+    spot.SetY(75.0 / 160.0)
+    spot.SetRadius(16.0 / 200.0)
+    spot.SetFeather(0.3)
+    spot.SetSourceX(spot.X())
+    spot.SetSourceY(spot.Y())
+    spot.SetAutoSource(true)
+    const before = algoRegionError(img, clean, 55, 65, 75, 85)
+    Spot(img, spot)
+    const after = algoRegionError(img, clean, 55, 65, 75, 85)
+    values.Print("# heal: error before " + i18n.FormatFixed(before, 4) + " after " + i18n.FormatFixed(after, 4) + " source (" + i18n.FormatFixed(spot.SourceX(), 3) + ", " + i18n.FormatFixed(spot.SourceY(), 3) + ")\n")
+    values.Assert(after < before * 0.4)
+    values.Assert(algoRegionError(img, clean, 150, 10, 190, 40) < 1e-6)
+    values.Assert(spot.SourceX() != spot.X() || spot.SourceY() != spot.Y())
+}
+
+fn algoCloneAndRegion() void {
+    const img = rasters.NewFloatImageFilled(100, 100, 0.10000000149011612, 0.10000000149011612, 0.10000000149011612, 1.0)
+    for y in range(10, 30, 1) {
+        for x in range(10, 30, 1) {
+            img.SetPixel(x, y, 0.800000011920929, 0.20000000298023224, 0.30000001192092896, 1.0)
+        }
+    }
+    const mask = samples.NewSingles(100 * 100)
+    for y in range(60, 80, 1) {
+        for x in range(60, 80, 1) {
+            mask.Set(y * 100 + x, 1.0)
+        }
+    }
+    const src = img.Copy()
+    CloneRegion(img, src, mask, -50, -50)
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var a = 0.0
+    img.GetPixel(70, 70, &r, &g, &b, &a)
+    values.Assert(numeric.Abs(values.Single(r - 0.800000011920929)) < 1e-6 && numeric.Abs(values.Single(g - 0.20000000298023224)) < 1e-6)
+    const grad = rasters.NewFloatImage(80, 80)
+    for y in range(0, 80, 1) {
+        for x in range(0, 80, 1) {
+            grad.SetPixel(x, y, values.Single(f64.From(x) / 80.0), 0.30000001192092896, values.Single(f64.From(y) / 80.0), 1.0)
+        }
+    }
+    const truth = grad.Copy()
+    const m2 = samples.NewSingles(80 * 80)
+    for y in range(30, 50, 1) {
+        for x in range(30, 50, 1) {
+            m2.Set(y * 80 + x, 1.0)
+            grad.SetPixel(x, y, 1.0, 1.0, 1.0, 1.0)
+        }
+    }
+    HealRegion(grad, m2, -25, 0)
+    const err = algoRegionError(grad, truth, 30, 30, 50, 50)
+    values.Print("# poisson membrane error " + i18n.FormatFixed(err, 5) + "\n")
+    values.Assert(err < 0.01)
+}
+
+fn algoFindSource() void {
+    const img = rasters.NewFloatImage(240, 120)
+    for y in range(0, 120, 1) {
+        for x in range(0, 240, 1) {
+            if x < 120 {
+                img.SetPixel(x, y, 0.6000000238418579, 0.05000000074505806, 0.05000000074505806, 1.0)
+            } else {
+                img.SetPixel(x, y, 0.05000000074505806, 0.05000000074505806, 0.6000000238418579, 1.0)
+            }
+        }
+    }
+    const spot = NewSpotEdit()
+    spot.SetX(60.0 / 240.0)
+    spot.SetY(0.5)
+    spot.SetRadius(8.0 / 240.0)
+    FindSource(img, spot)
+    values.Assert(spot.SourceX() * 240.0 < 118.0)
+}
+
+fn algoFillRegion() void {
+    const w = 240
+    const h = 160
+    const truth = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const v = 0.699999988079071 if x / 8 % 2 == 0 else 0.15000000596046448
+            truth.SetPixel(x, y, v, values.Single(v * 0.800000011920929), 0.20000000298023224, 1.0)
+        }
+    }
+    const img = truth.Copy()
+    const mask = samples.NewSingles(w * h)
+    for y in range(60, 100, 1) {
+        for x in range(100, 140, 1) {
+            mask.Set(y * w + x, 1.0)
+            img.SetPixel(x, y, 0.0, 1.0, 0.0, 1.0)
+        }
+    }
+    var started = values.MonotonicMicros()
+    FillRegion(img, mask)
+    const err = algoRegionError(img, truth, 100, 60, 140, 100)
+    const membrane = truth.Copy()
+    HealRegion(membrane, mask, 0, 0)
+    values.Print("# patchmatch fill: error " + i18n.FormatFixed(err, 4) + " in " + i18n.FormatFixed(secondsSince(started), 3) + "s\n")
+    values.Assert(err < 0.12)
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var a = 0.0
+    img.GetPixel(120, 80, &r, &g, &b, &a)
+    values.Assert(g < 0.8999999761581421)
+}
+
+fn algoRealFillAndTiming() void {
+    const img = algoLoadReal(1600)
+    if img.IsNull() {
+        values.Print("# real photo missing, skipped\n")
+        return
+    }
+    const w = img.Width()
+    const h = img.Height()
+    const truth = img.Copy()
+    const mask = samples.NewSingles(w * h)
+    const x0 = values.IntOfF64(f64.From(w) * 0.55)
+    const y0 = values.IntOfF64(f64.From(h) * 0.08)
+    for y in range(y0, y0 + 60, 1) {
+        for x in range(x0, x0 + 60, 1) {
+            mask.Set(y * w + x, 1.0)
+            img.SetPixel(x, y, 0.0, 0.0, 0.0, 1.0)
+        }
+    }
+    var started = values.MonotonicMicros()
+    FillRegion(img, mask)
+    const err = algoRegionError(img, truth, x0, y0, x0 + 60, y0 + 60)
+    values.Print("# real sky fill " + format.I32(w) + "x" + format.I32(h) + ": error " + i18n.FormatFixed(err, 4) + " in " + i18n.FormatFixed(secondsSince(started), 3) + "s\n")
+    values.Assert(err < 0.05)
+    const noisy = img.Copy()
+    var rng u32 = 7
+    var i u64 = 0
+    while i < noisy.PixelCount() {
+        rng = Hash(values.AddU32(rng, 1))
+        const nz = values.Single(values.Single(values.Single(f64.From(rng & 0xffff) / 65535.0) - 0.5) * 0.11999999731779099)
+        for c in range(0, 3, 1) {
+            noisy.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))), rasters.SrgbToLinear(numeric.Clamp(values.Single(rasters.LinearToSrgb(noisy.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))) + nz), 0.0, 1.0)))
+        }
+        i = values.AddU64(i, 1)
+    }
+    const before = Psnr(EncodedCopy(noisy), EncodedCopy(img), 4)
+    started = values.MonotonicMicros()
+    DenoiseLuminance(noisy, 0.6, 0.5, 0.0)
+    const t = secondsSince(started)
+    const after = Psnr(EncodedCopy(noisy), EncodedCopy(img), 4)
+    values.Print("# real denoise " + format.I32(w) + "x" + format.I32(h) + ": psnr " + i18n.FormatFixed(before, 2) + " -> " + i18n.FormatFixed(after, 2) + " dB in " + i18n.FormatFixed(t, 3) + "s\n")
+    values.Assert(after > before + 2.0)
+    values.Assert(t < 3.0)
+}
+
+fn algoDenoise() void {
+    const w = 256
+    const h = 256
+    const clean = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const v = rasters.SrgbToLinear(values.Single(0.20000000298023224 + values.Single(values.Single(0.6000000238418579 * f64.From(x)) / f64.From(w))))
+            clean.SetPixel(x, y, v, v, v, 1.0)
+        }
+    }
+    const noisy = clean.Copy()
+    var rng u32 = 99
+    var i u64 = 0
+    while i < noisy.PixelCount() {
+        rng = Hash(values.AddU32(rng, 1))
+        const nz = values.Single(values.Single(values.Single(f64.From(rng & 0xffff) / 65535.0) - 0.5) * 0.10000000149011612)
+        for c in range(0, 3, 1) {
+            noisy.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))), rasters.SrgbToLinear(numeric.Clamp(values.Single(rasters.LinearToSrgb(noisy.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))) + nz), 0.0, 1.0)))
+        }
+        i = values.AddU64(i, 1)
+    }
+    const before = Psnr(EncodedCopy(noisy), EncodedCopy(clean), 4)
+    DenoiseLuminance(noisy, 0.7, 0.3, 0.0)
+    const after = Psnr(EncodedCopy(noisy), EncodedCopy(clean), 4)
+    values.Print("# denoise psnr " + i18n.FormatFixed(before, 2) + " -> " + i18n.FormatFixed(after, 2) + "\n")
+    values.Assert(after > before + 4.0)
+}
+
+fn algoLumaPsnr(a rasters.FloatImage, b rasters.FloatImage) f64 {
+    const la = PerceptualLuma(a)
+    const lb = PerceptualLuma(b)
+    var mse = 0.0
+    for i in range(0, la.Size(), 1) {
+        mse += numeric.Pow(values.Single(la.At(i) - lb.At(i)), 2.0)
+    }
+    mse = mse / f64.From(la.Size())
+    return 10.0 * numeric.Log10(1.0 / numeric.Max(mse, 1e-20))
+}
+
+fn algoDenoiseHighIso() void {
+    const real = algoLoadReal(1477)
+    const clean = LanczosResize(real, 4000, values.IntOfF64(4000.0 * f64.From(real.Height()) / f64.From(real.Width()))) if !real.IsNull() else algoSceneImage(4000, 2300, 3)
+    const noisy = clean.Copy()
+    var rng u32 = 12345
+    var i u64 = 0
+    while i < noisy.PixelCount() {
+        for c in range(0, 3, 1) {
+            rng = Hash(values.AddU32(rng, 0x9e3779b9))
+            const u1 = f64.From(rng & 0xffff) / 65536.0 + 1e-6
+            const u2 = f64.From(rng >> 16) / 65536.0
+            const g = numeric.Sqrt(-2.0 * numeric.Log(u1)) * numeric.Cos(2.0 * numeric.Pi() * u2)
+            const x = numeric.Max(clean.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))), 0.0)
+            const sigma = numeric.Sqrt(0.002 * x + 0.0001)
+            noisy.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))), values.Single(x + g * sigma))
+        }
+        i = values.AddU64(i, 1)
+    }
+    const before = algoLumaPsnr(noisy, clean)
+    var started = values.MonotonicMicros()
+    DenoiseLuminance(noisy, 0.7, 0.4, 0.1)
+    const t = secondsSince(started)
+    const after = algoLumaPsnr(noisy, clean)
+    values.Print("# high ISO denoise " + format.I32(clean.Width()) + "x" + format.I32(clean.Height()) + " (" + i18n.FormatFixed(values.RealOfU64(clean.PixelCount()) / 1e6, 1) + " MP): luma psnr " + i18n.FormatFixed(before, 2) + " -> " + i18n.FormatFixed(after, 2) + " dB in " + i18n.FormatFixed(t, 2) + "s\n")
+    values.Assert(after > before + 4.0)
+    values.Assert(t < 20.0)
+}
+
+fn algoSky() void {
+    const w = 400
+    const h = 300
+    const img = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            if y < 120 {
+                const t = values.Single(f64.From(y) / 120.0)
+                img.SetPixel(x, y, rasters.SrgbToLinear(values.Single(0.44999998807907104 + values.Single(0.20000000298023224 * t))), rasters.SrgbToLinear(values.Single(0.6200000047683716 + values.Single(0.15000000596046448 * t))), rasters.SrgbToLinear(0.8999999761581421), 1.0)
+            } else {
+                const n = Hash(values.UintOfI32(x * 31 + y * 977))
+                const v = values.Single(0.25 + values.Single(values.Single(f64.From(n & 0xff) / 255.0) * 0.25))
+                img.SetPixel(x, y, rasters.SrgbToLinear(values.Single(v * 0.6000000238418579)), rasters.SrgbToLinear(v), rasters.SrgbToLinear(values.Single(v * 0.4000000059604645)), 1.0)
+            }
+        }
+    }
+    for y in range(50, 120, 1) {
+        for x in range(150, 230, 1) {
+            const n = Hash(values.UintOfI32(x * 13 + y * 7))
+            const v = values.Single(0.30000001192092896 + values.Single(f64.From(n & 0x3f) / 255.0))
+            img.SetPixel(x, y, rasters.SrgbToLinear(v), rasters.SrgbToLinear(values.Single(v * 0.8999999761581421)), rasters.SrgbToLinear(values.Single(v * 0.800000011920929)), 1.0)
+        }
+    }
+    const mask = Sky(img)
+    var correct = 0
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const truth = y < 120 && !(y >= 50 && x >= 150 && x < 230)
+            if mask.At(y * w + x) > 0.5 == truth {
+                correct += 1
+            }
+        }
+    }
+    const acc = f64.From(correct) / f64.From(w * h)
+    values.Print("# sky synthetic accuracy " + i18n.FormatFixed(acc, 3) + "\n")
+    values.Assert(acc > 0.93)
+    const real = algoLoadReal(900)
+    if real.IsNull() return
+    const rm = Sky(real)
+    const rw = real.Width()
+    const rh = real.Height()
+    const top = rm.At(values.IntOfF64(f64.From(rh) * 0.05) * rw + values.IntOfF64(f64.From(rw) * 0.5))
+    const building = rm.At(values.IntOfF64(f64.From(rh) * 0.4) * rw + values.IntOfF64(f64.From(rw) * 0.65))
+    const water = rm.At(values.IntOfF64(f64.From(rh) * 0.85) * rw + values.IntOfF64(f64.From(rw) * 0.6))
+    values.Print("# real sky mask: sky " + i18n.FormatFixed(top, 2) + " building " + i18n.FormatFixed(building, 2) + " water " + i18n.FormatFixed(water, 2) + "\n")
+    values.Assert(top > 0.800000011920929 && building < 0.20000000298023224 && water < 0.30000001192092896)
+}
+
+fn algoSubject() void {
+    const w = 320
+    const h = 240
+    const img = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const n = Hash(values.UintOfI32(x * 31 + y * 977))
+            const v = values.Single(0.44999998807907104 + values.Single(values.Single(f64.From(n & 0xff) / 255.0) * 0.05999999865889549))
+            const inside = f64.From((x - 170) * (x - 170)) / (70.0 * 70.0) + f64.From((y - 125) * (y - 125)) / (60.0 * 60.0) < 1.0
+            if inside {
+                img.SetPixel(x, y, rasters.SrgbToLinear(0.800000011920929), rasters.SrgbToLinear(0.25), rasters.SrgbToLinear(0.15000000596046448), 1.0)
+            } else {
+                img.SetPixel(x, y, rasters.SrgbToLinear(values.Single(v * 0.800000011920929)), rasters.SrgbToLinear(v), rasters.SrgbToLinear(values.Single(v * 0.8999999761581421)), 1.0)
+            }
+        }
+    }
+    const mask = Subject(img)
+    var inter = 0
+    var uni = 0
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const truth = f64.From((x - 170) * (x - 170)) / (70.0 * 70.0) + f64.From((y - 125) * (y - 125)) / (60.0 * 60.0) < 1.0
+            const got = mask.At(y * w + x) > 0.5
+            if truth && got {
+                inter += 1
+            }
+            if truth || got {
+                uni += 1
+            }
+        }
+    }
+    const iou = f64.From(inter) / f64.From(uni)
+    values.Print("# subject IoU " + i18n.FormatFixed(iou, 3) + "\n")
+    values.Assert(iou > 0.8)
+    const real = algoLoadReal(900)
+    if real.IsNull() return
+    const rm = Subject(real)
+    const rw = real.Width()
+    const rh = real.Height()
+    const tower = rm.At(values.IntOfF64(f64.From(rh) * 0.4) * rw + values.IntOfF64(f64.From(rw) * 0.62))
+    const building = rm.At(values.IntOfF64(f64.From(rh) * 0.5) * rw + values.IntOfF64(f64.From(rw) * 0.35))
+    const skyV = rm.At(values.IntOfF64(f64.From(rh) * 0.08) * rw + values.IntOfF64(f64.From(rw) * 0.5))
+    const water = rm.At(values.IntOfF64(f64.From(rh) * 0.93) * rw + values.IntOfF64(f64.From(rw) * 0.6))
+    var selected = 0
+    for v in rm.Items() {
+        if v > 0.5 {
+            selected += 1
+        }
+    }
+    values.Print("# real subject: tower " + i18n.FormatFixed(tower, 2) + " building " + i18n.FormatFixed(building, 2) + " sky " + i18n.FormatFixed(skyV, 2) + " water " + i18n.FormatFixed(water, 2) + " coverage " + i18n.FormatFixed(f64.From(selected) / f64.From(rm.Size()), 2) + "\n")
+    values.Assert(tower > 0.5 && building > 0.5 && skyV < 0.20000000298023224 && water < 0.30000001192092896)
+}
+
+fn algoGridImage(w i32, h i32) rasters.FloatImage {
+    const img = rasters.NewFloatImageFilled(w, h, 0.800000011920929, 0.800000011920929, 0.7799999713897705, 1.0)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            if x % 80 < 4 || y % 90 < 4 && x > 60 && x < w - 60 {
+                img.SetPixel(x, y, 0.05000000074505806, 0.05000000074505806, 0.05999999865889549, 1.0)
+            }
+        }
+    }
+    return img
+}
+
+fn algoUpright() void {
+    const w = 800
+    const h = 600
+    const grid = algoGridImage(w, h)
+    const hm = Homography(0.25, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, w, h)
+    const fwd = Forward(0.25, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, w, h)
+    const id = rasters.Matrix3Multiply(hm, fwd)
+    for i in range(0, 9, 1) {
+        values.Assert(numeric.Abs(id.At(i) / id.At(8) - f64.From(1 if i % 4 == 0 else 0)) < 1e-9)
+    }
+    const keystoned = Warp(grid, hm, w, h, 0.0, 0.0)
+    var i u64 = 0
+    while i < keystoned.PixelCount() {
+        if keystoned.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3))) <= 0.0 {
+            keystoned.Data().Set(values.IntOfU64(values.MulU64(i, 4)), 0.800000011920929)
+            keystoned.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1)), 0.800000011920929)
+            keystoned.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2)), 0.7799999713897705)
+            keystoned.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), 1.0)
+        }
+        i = values.AddU64(i, 1)
+    }
+    var v = 0.0
+    var hz = 0.0
+    var r = 0.0
+    Solve(keystoned, "vertical", &v, &hz, &r)
+    values.Print("# upright vertical: " + i18n.FormatFixed(v, 3) + " (want -0.25) rotate " + i18n.FormatFixed(r, 2) + "\n")
+    values.Assert(numeric.Abs(v + 0.25) < 0.04)
+    values.Assert(numeric.Abs(r) < 1.0)
+    const rot = Warp(grid, Homography(0.0, 0.0, 3.0, 0.0, 1.0, 0.0, 0.0, w, h), w, h, 0.0, 0.0)
+    var i2 u64 = 0
+    while i2 < rot.PixelCount() {
+        if rot.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), 3))) <= 0.0 {
+            rot.Data().Set(values.IntOfU64(values.MulU64(i2, 4)), 0.800000011920929)
+            rot.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), 1)), 0.800000011920929)
+            rot.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), 2)), 0.7799999713897705)
+            rot.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), 3)), 1.0)
+        }
+        i2 = values.AddU64(i2, 1)
+    }
+    Solve(rot, "level", &v, &hz, &r)
+    values.Print("# upright level: rotate " + i18n.FormatFixed(r, 2) + " (want -3)\n")
+    values.Assert(numeric.Abs(r + 3.0) < 0.4)
+    const both = Warp(grid, Homography(-0.2, 0.15, 0.0, 0.0, 1.0, 0.0, 0.0, w, h), w, h, 0.0, 0.0)
+    var i3 u64 = 0
+    while i3 < both.PixelCount() {
+        if both.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i3, 4), 3))) <= 0.0 {
+            both.Data().Set(values.IntOfU64(values.MulU64(i3, 4)), 0.800000011920929)
+            both.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i3, 4), 1)), 0.800000011920929)
+            both.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i3, 4), 2)), 0.7799999713897705)
+            both.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i3, 4), 3)), 1.0)
+        }
+        i3 = values.AddU64(i3, 1)
+    }
+    Solve(both, "full", &v, &hz, &r)
+    values.Print("# upright full: v " + i18n.FormatFixed(v, 3) + " (want 0.2) h " + i18n.FormatFixed(hz, 3) + " (want -0.15) r " + i18n.FormatFixed(r, 2) + "\n")
+    values.Assert(numeric.Abs(v - 0.2) < 0.06 && numeric.Abs(hz + 0.15) < 0.08)
+    const real = algoLoadReal(1200)
+    if real.IsNull() return
+    const rw = real.Width()
+    const rh = real.Height()
+    const rk = algoClampWarp(real, Homography(0.2, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, rw, rh))
+    const devBefore = algoVerticalDeviation(rk)
+    Solve(rk, "vertical", &v, &hz, &r)
+    const fixedImg = algoClampWarp(rk, Homography(v, hz, r, 0.0, 1.0, 0.0, 0.0, rw, rh))
+    const devAfter = algoVerticalDeviation(fixedImg)
+    var v0 = 0.0
+    var h0 = 0.0
+    var r0 = 0.0
+    Solve(real, "vertical", &v0, &h0, &r0)
+    values.Print("# real upright: original v " + i18n.FormatFixed(v0, 3) + ", keystoned solve v " + i18n.FormatFixed(v, 3) + " (group relation predicts " + i18n.FormatFixed(v0 - 0.2, 3) + ") r " + i18n.FormatFixed(r, 2) + ", keystone slope " + i18n.FormatFixed(devBefore, 2) + " -> " + i18n.FormatFixed(devAfter, 2) + " deg per width, original " + i18n.FormatFixed(algoVerticalDeviation(real), 2) + "\n")
+    values.Assert(devAfter < devBefore * 0.8)
+    values.Assert(numeric.Abs(v - (v0 - 0.2)) < 0.1)
+}
+
+fn algoClampWarp(src rasters.FloatImage, outToIn samples.Doubles) rasters.FloatImage {
+    const outImg = rasters.NewFloatImage(src.Width(), src.Height())
+    var y = 0
+    while y < src.Height() {
+        var x = 0
+        while x < src.Width() {
+            var sx = 0.0
+            var sy = 0.0
+            ApplyH(outToIn, f64.From(x) + 0.5, f64.From(y) + 0.5, &sx, &sy)
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var a = 0.0
+            src.Sample(sx, sy, &r, &g, &b, &a)
+            outImg.SetPixel(x, y, r, g, b, 1.0)
+            x += 1
+        }
+        y += 1
+    }
+    return outImg
+}
+
+fn algoVerticalDeviation(img rasters.FloatImage) f64 {
+    var ww = 0
+    var wh = 0
+    const segs = DetectSegments(img, &ww, &wh)
+    var sw = 0.0
+    var sx = 0.0
+    var sa = 0.0
+    var sxx = 0.0
+    var sxa = 0.0
+    for sg in segs.Items() {
+        const dx = sg.X1 - sg.X0
+        const dy = sg.Y1 - sg.Y0
+        var a = numeric.Atan2(dx, dy) * 180.0 / numeric.Pi()
+        while a > 90.0 {
+            a = a - 180.0
+        }
+        while a <= -90.0 {
+            a = a + 180.0
+        }
+        if numeric.Abs(a) > 25.0 continue
+        const xn = (sg.X0 + sg.X1) / 2.0 / f64.From(ww) - 0.5
+        if numeric.Abs(xn) > 0.47 continue
+        const wt = sg.Weight
+        sw += wt
+        sx += wt * xn
+        sa += wt * a
+        sxx += wt * xn * xn
+        sxa += wt * xn * a
+    }
+    if sw <= 0.0 return 0.0
+    const mx = sx / sw
+    const ma = sa / sw
+    const vx = sxx / sw - mx * mx
+    return numeric.Abs((sxa / sw - mx * ma) / vx) if vx > 1e-9 else 0.0
+}
+
+fn algoHdr() void {
+    const w = 240
+    const h = 180
+    const radiance = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const baseV = values.Single(0.009999999776482582 * values.Single(numeric.Pow(800.0, f64.From(x) / f64.From(w))))
+            const tex = values.Single(1.0 + values.Single(values.Single(0.30000001192092896 * values.Single(numeric.Sin(f64.From(y) * 0.3))) * values.Single(numeric.Cos(f64.From(x) * 0.2))))
+            radiance.SetPixel(x, y, values.Single(baseV * tex), values.Single(values.Single(baseV * tex) * 0.800000011920929), values.Single(values.Single(baseV * tex) * 0.6000000238418579), 1.0)
+        }
+    }
+    const evs = samples.DoublesOf([-3.0, 0.0, 3.0])
+    const items = cells.Handles<rasters.FloatImage>()
+    items.Resize(3, rasters.NoFloatImage())
+    const shots = items.Clone()
+    for i in range(0, 3, 1) {
+        const s = Translate(radiance, 3 if i == 0 else 0, -2 if i == 0 else 0)
+        const gain = values.Single(numeric.Pow(2.0, evs.At(i)))
+        var p u64 = 0
+        while p < s.PixelCount() {
+            for c in range(0, 3, 1) {
+                s.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(p, 4), values.UlongOfI32(c))), numeric.Clamp(values.Single(s.Data().At(values.IntOfU64(values.AddU64(values.MulU64(p, 4), values.UlongOfI32(c)))) * gain), 0.0, 1.0))
+            }
+            p = values.AddU64(p, 1)
+        }
+        shots.Set(i, s.Clone())
+    }
+    var merged = rasters.NoFloatImage()
+    const got = HdrMerge(shots, evs, NoMergeProgress()) else fault { panic(fault.Message) }
+    merged = got.Clone()
+    const errs = cells.Reals()
+    for y in range(10, h - 10, 1) {
+        for x in range(10, w - 10, 1) {
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var a = 0.0
+            var tr = 0.0
+            var tg = 0.0
+            var tb = 0.0
+            var ta = 0.0
+            merged.GetPixel(x, y, &r, &g, &b, &a)
+            radiance.GetPixel(x, y, &tr, &tg, &tb, &ta)
+            errs.Add(values.Single(numeric.Abs(values.Single(r - tr)) / tr))
+        }
+    }
+    errs.Sort(fn(a f64, b f64) i32 {
+        const x = a
+        const y = b
+        return -1 if x < y else (1 if x > y else 0)
+    })
+    const median = errs.At(errs.Size() / 2)
+    const p95 = errs.At(values.IntOfF64(f64.From(errs.Size()) * 0.95))
+    var mr = 0.0
+    var mg = 0.0
+    var mb = 0.0
+    var ma = 0.0
+    merged.GetPixel(w - 15, h / 2, &mr, &mg, &mb, &ma)
+    var tr2 = 0.0
+    var tg2 = 0.0
+    var tb2 = 0.0
+    var ta2 = 0.0
+    radiance.GetPixel(w - 15, h / 2, &tr2, &tg2, &tb2, &ta2)
+    values.Print("# hdr relative error median " + i18n.FormatFixed(median, 4) + " p95 " + i18n.FormatFixed(p95, 4) + ", highlight " + i18n.FormatFixed(mr, 3) + " vs " + i18n.FormatFixed(tr2, 3) + "\n")
+    values.Assert(median < 0.02 && p95 < 0.15)
+    values.Assert(mr > 1.5 && values.Single(numeric.Abs(values.Single(mr - tr2)) / tr2) < 0.05)
+    var est = rasters.NoFloatImage()
+    const got2 = HdrMerge(shots, samples.NewDoubles(0), NoMergeProgress()) else fault { panic(fault.Message) }
+    est = got2.Clone()
+    est.GetPixel(w / 2, h / 2, &mr, &mg, &mb, &ma)
+    radiance.GetPixel(w / 2, h / 2, &tr2, &tg2, &tb2, &ta2)
+    values.Assert(values.Single(numeric.Abs(values.Single(mr - tr2)) / tr2) < 0.1)
+}
+
+fn algoPanorama() void {
+    const w = 1200
+    const h = 500
+    const scene = algoSceneImage(w, h, 42)
+    const items = cells.Handles<rasters.FloatImage>()
+    items.Resize(3, rasters.NoFloatImage())
+    const parts = items.Clone()
+    for i in range(0, 3, 1) {
+        parts.Set(i, scene.Cropped(i * 320, 0, 560, h))
+    }
+    var started = values.MonotonicMicros()
+    var pano = rasters.NoFloatImage()
+    const got = Stitch(parts, "perspective", NoMergeProgress()) else fault { panic(fault.Message) }
+    pano = got.Clone()
+    values.Print("# panorama " + format.I32(pano.Width()) + "x" + format.I32(pano.Height()) + " in " + i18n.FormatFixed(secondsSince(started), 2) + "s\n")
+    values.Assert(values.AbsI32(pano.Width() - w) < 16 && values.AbsI32(pano.Height() - h) < 16)
+    var best = 0.0
+    for ox in range(-8, 8 + 1, 1) {
+        for oy in range(-8, 8 + 1, 1) {
+            var s = 0.0
+            var n = 0
+            for y in range(40, h - 40, 3) {
+                for x in range(40, w - 40, 3) {
+                    const px = x + ox
+                    const py = y + oy
+                    if px < 0 || py < 0 || px >= pano.Width() || py >= pano.Height() continue
+                    const a = pano.Offset(px, py)
+                    const b = scene.Offset(x, y)
+                    for c in range(0, 3, 1) {
+                        s += numeric.Pow(values.Single(pano.Data().At(values.IntOfU64(values.AddU64(a, values.UlongOfI32(c)))) - scene.Data().At(values.IntOfU64(values.AddU64(b, values.UlongOfI32(c))))), 2.0)
+                    }
+                    n += 3
+                }
+            }
+            const p = 10.0 * numeric.Log10(1.0 / (s / f64.From(n) + 1e-12))
+            if p > best {
+                best = p
+            }
+        }
+    }
+    values.Print("# panorama psnr vs ground truth " + i18n.FormatFixed(best, 2) + " dB\n")
+    values.Assert(best > 25.0)
+    const got2 = Stitch(parts, "cylindrical+crop", NoMergeProgress()) else fault { panic(fault.Message) }
+    const cyl = got2.Clone()
+    values.Print("# cylindrical cropped " + format.I32(cyl.Width()) + "x" + format.I32(cyl.Height()) + "\n")
+    values.Assert(f64.From(cyl.Width()) > f64.From(w) * 0.8 && f64.From(cyl.Height()) > f64.From(h) * 0.7)
+    var p u64 = 0
+    while p < cyl.PixelCount() {
+        values.Assert(cyl.Data().At(values.IntOfU64(values.AddU64(values.MulU64(p, 4), 3))) > 0.5)
+        p = values.AddU64(p, 1)
+    }
+}
+
+fn algoRealPanorama() void {
+    const real = algoLoadReal(1477)
+    if real.IsNull() return
+    const w = real.Width()
+    const h = real.Height()
+    const left = real.Cropped(0, 0, 700, h)
+    const midSrc = real.Cropped(380, 0, 700, h)
+    const mid = algoClampWarp(midSrc, Homography(0.0, 0.05, 1.5, 0.0, 1.08, 0.0, 0.0, 700, h))
+    const right = real.Cropped(w - 700, 0, 700, h)
+    var pano = rasters.NoFloatImage()
+    const items = cells.Handles<rasters.FloatImage>()
+    items.Add(left.Clone())
+    items.Add(mid.Clone())
+    items.Add(right.Clone())
+    const got = Stitch(items, "perspective+crop", NoMergeProgress()) else fault { panic(fault.Message) }
+    pano = got.Clone()
+    values.Print("# real panorama " + format.I32(pano.Width()) + "x" + format.I32(pano.Height()) + " from 3 crops (middle rotated and tilted)\n")
+    values.Assert(f64.From(pano.Width()) > f64.From(w) * 0.85 && f64.From(pano.Width()) < f64.From(w) * 1.2 && f64.From(pano.Height()) > f64.From(h) * 0.75)
+}
+
+fn algoFocusStack() void {
+    const w = 256
+    const h = 192
+    const sharp = algoSceneImage(w, h, 5)
+    const blurred = rasters.Gaussian(sharp, 3.0, false)
+    const a = sharp.Copy()
+    const b = sharp.Copy()
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const i = a.Offset(x, y)
+            if x < w / 2 {
+                for c in range(0, 3, 1) {
+                    a.Data().Set(values.IntOfU64(values.AddU64(i, values.UlongOfI32(c))), blurred.Data().At(values.IntOfU64(values.AddU64(i, values.UlongOfI32(c)))))
+                }
+            } else {
+                for c in range(0, 3, 1) {
+                    b.Data().Set(values.IntOfU64(values.AddU64(i, values.UlongOfI32(c))), blurred.Data().At(values.IntOfU64(values.AddU64(i, values.UlongOfI32(c)))))
+                }
+            }
+        }
+    }
+    var merged = rasters.NoFloatImage()
+    const items = cells.Handles<rasters.FloatImage>()
+    items.Add(a.Clone())
+    items.Add(b.Clone())
+    const got = FocusStackMerge(items, NoMergeProgress()) else fault { panic(fault.Message) }
+    merged = got.Clone()
+    const pa = Psnr(a, sharp, 8)
+    const pb = Psnr(b, sharp, 8)
+    const pm = Psnr(merged, sharp, 8)
+    values.Print("# focus stack psnr a " + i18n.FormatFixed(pa, 2) + " b " + i18n.FormatFixed(pb, 2) + " merged " + i18n.FormatFixed(pm, 2) + "\n")
+    values.Assert(pm > numeric.Max(pa, pb) + 5.0)
+}
+
+fn algoSuperres() void {
+    const sharp = algoSceneImage(240, 180, 9)
+    const small = sharp.Resized(120, 90)
+    const up = Upscale(small, 2)
+    const bil = small.Resized(240, 180)
+    const ps = Psnr(EncodedCopy(up), EncodedCopy(sharp), 4)
+    const pb = Psnr(EncodedCopy(bil), EncodedCopy(sharp), 4)
+    values.Print("# super resolution psnr " + i18n.FormatFixed(ps, 2) + " vs bilinear " + i18n.FormatFixed(pb, 2) + "\n")
+    const lz = LanczosResize(small, 240, 180)
+    const pl = Psnr(EncodedCopy(lz), EncodedCopy(sharp), 4)
+    values.Print("# lanczos psnr " + i18n.FormatFixed(pl, 2) + "\n")
+    values.Assert(up.Width() == 240 && up.Height() == 180)
+    values.Assert(ps > pb + 0.5 && ps > pl + 0.3)
+    const real = algoLoadReal(1200)
+    if real.IsNull() return
+    const rs = real.Resized(real.Width() / 2, real.Height() / 2)
+    const rt = real.Cropped(0, 0, rs.Width() * 2, rs.Height() * 2)
+    const ru = Upscale(rs, 2)
+    const rl = LanczosResize(rs, rs.Width() * 2, rs.Height() * 2)
+    const rb = rs.Resized(rs.Width() * 2, rs.Height() * 2)
+    const a1 = Psnr(EncodedCopy(ru), EncodedCopy(rt), 4)
+    const a2 = Psnr(EncodedCopy(rl), EncodedCopy(rt), 4)
+    const a3 = Psnr(EncodedCopy(rb), EncodedCopy(rt), 4)
+    values.Print("# real 2x: ours " + i18n.FormatFixed(a1, 2) + " lanczos " + i18n.FormatFixed(a2, 2) + " bilinear " + i18n.FormatFixed(a3, 2) + " dB\n")
+    values.Assert(a1 > a2 && a1 > a3)
+}
+
+fn algoFaceImage(w i32, h i32, cx f64, cy f64, s f64, eyeGap f64, beard bool) rasters.FloatImage {
+    const img = rasters.NewFloatImageFilled(w, h, rasters.SrgbToLinear(0.20000000298023224), rasters.SrgbToLinear(0.3499999940395355), rasters.SrgbToLinear(0.550000011920929), 1.0)
+    const sr = rasters.SrgbToLinear(0.8700000047683716)
+    const sg = rasters.SrgbToLinear(0.6600000262260437)
+    const sb = rasters.SrgbToLinear(0.550000011920929)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const dx = (f64.From(x) - cx) / (s * 0.8)
+            const dy = (f64.From(y) - cy) / s
+            if dx * dx + dy * dy < 1.0 {
+                img.SetPixel(x, y, sr, sg, sb, 1.0)
+                const ex1 = (f64.From(x) - (cx - eyeGap * s)) / (s * 0.13)
+                const ey = (f64.From(y) - (cy - s * 0.3)) / (s * 0.08)
+                const ex2 = (f64.From(x) - (cx + eyeGap * s)) / (s * 0.13)
+                if ex1 * ex1 + ey * ey < 1.0 || ex2 * ex2 + ey * ey < 1.0 {
+                    img.SetPixel(x, y, 0.009999999776482582, 0.009999999776482582, 0.009999999776482582, 1.0)
+                }
+                const mx = (f64.From(x) - cx) / (s * 0.3)
+                const my = (f64.From(y) - (cy + s * 0.45)) / (s * 0.06)
+                if mx * mx + my * my < 1.0 {
+                    img.SetPixel(x, y, rasters.SrgbToLinear(0.44999998807907104), 0.05000000074505806, 0.05000000074505806, 1.0)
+                }
+                if beard && dy > 0.55 && (Hash(values.UintOfI32(x * 3 + y * 5)) & 3) == 0 {
+                    img.SetPixel(x, y, rasters.SrgbToLinear(0.3499999940395355), rasters.SrgbToLinear(0.25), rasters.SrgbToLinear(0.20000000298023224), 1.0)
+                }
+            }
+        }
+    }
+    return img
+}
+
+fn algoFaces() void {
+    const a = algoFaceImage(320, 240, 160.0, 120.0, 70.0, 0.3499999940395355, false)
+    const faces = Detect(a)
+    values.Print("# faces found " + format.I32(faces.Size()) + "\n")
+    values.Assert(faces.Size() == 1)
+    const f = faces.At(0)
+    const fx = f.X * 320.0
+    const fy = f.Y * 240.0
+    const fw = f.Width * 320.0
+    const fh = f.Height * 240.0
+    const ix = numeric.Max(0.0, numeric.Min(fx + fw, f64.From(160 + 56)) - numeric.Max(fx, f64.From(160 - 56)))
+    const iy = numeric.Max(0.0, numeric.Min(fy + fh, 190.0) - numeric.Max(fy, 50.0))
+    const inter = ix * iy
+    const uni = fw * fh + f64.From(112 * 140) - inter
+    values.Print("# face IoU " + i18n.FormatFixed(inter / uni, 3) + "\n")
+    values.Assert(inter / uni > 0.6)
+    const b = algoFaceImage(400, 300, 180.0, 150.0, 90.0, 0.3499999940395355, false)
+    const c = algoFaceImage(320, 240, 150.0, 120.0, 75.0, 0.2199999988079071, true)
+    const fb = Detect(b)
+    const fc = Detect(c)
+    values.Assert(fb.Size() == 1 && fc.Size() == 1)
+    const items = cells.Handles<samples.Singles>()
+    items.Add(Descriptor(a, faces.At(0)))
+    items.Add(Descriptor(b, fb.At(0)))
+    items.Add(Descriptor(c, fc.At(0)))
+    const sigs = items.Clone()
+    const dab = Distance(sigs.At(0), sigs.At(1))
+    const dac = Distance(sigs.At(0), sigs.At(2))
+    values.Print("# face distances same " + i18n.FormatFixed(dab, 3) + " different " + i18n.FormatFixed(dac, 3) + "\n")
+    values.Assert(dab < dac)
+    const labels = Cluster(sigs, (dab + dac) / 2.0)
+    values.Assert(labels.At(0) == labels.At(1) && labels.At(0) != labels.At(2))
+    const empty = Detect(algoSceneImage(200, 200, 77))
+    values.Print("# faces in non-face scene " + format.I32(empty.Size()) + "\n")
+    const people = "/usr/share/go-1.26/src/image/testdata/video-001.jpeg"
+    if !values.FileExists(people) return
+    const got = drawing.OpenPicture(people) else fault { panic(fault.Message) }
+    const pb = got.Clone()
+    const img = rasters.FloatImageFromTexture(rasters.TextureFromPixbuf(pb), true)
+    const found = Detect(img)
+    var left = false
+    var right = false
+    for fd in found.Items() {
+        const cx = (fd.X + fd.Width / 2.0) * f64.From(pb.Width())
+        const cy = (fd.Y + fd.Height / 2.0) * f64.From(pb.Height())
+        if cx > 12.0 && cx < 40.0 && cy > 10.0 && cy < 40.0 {
+            left = true
+        }
+        if cx > 108.0 && cx < 132.0 && cy > 10.0 && cy < 36.0 {
+            right = true
+        }
+    }
+    values.Print("# real photo with two people: " + format.I32(found.Size()) + " detections, left face " + format.Bool(left) + ", right face " + format.Bool(right) + "\n")
+    values.Assert(left && right)
+}
+
+test "/algo/heal-spot" { algoHealSpot() }
+
+test "/algo/clone-region" { algoCloneAndRegion() }
+
+test "/algo/find-source" { algoFindSource() }
+
+test "/algo/fill-region" { algoFillRegion() }
+
+test "/algo/denoise" { algoDenoise() }
+
+test "/algo/real-photo" { algoRealFillAndTiming() }
+
+test "/algo/denoise-high-iso" { algoDenoiseHighIso() }
+
+test "/algo/sky" { algoSky() }
+
+test "/algo/subject" { algoSubject() }
+
+test "/algo/upright" { algoUpright() }
+
+test "/algo/hdr" { algoHdr() }
+
+test "/algo/panorama" { algoPanorama() }
+
+test "/algo/real-panorama" { algoRealPanorama() }
+
+test "/algo/focus-stack" { algoFocusStack() }
+
+test "/algo/super-resolution" { algoSuperres() }
+
+test "/algo/faces" { algoFaces() }

@@ -1,0 +1,158 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.values
+import sit
+import std.text as strings
+
+struct groupsChosenData {
+    run fn(cells.List<String>) void
+}
+
+struct GroupsChosen implements cells.Handle<GroupsChosen> {
+    cell cells.Cell<groupsChosenData>
+
+    fn Clone(self) GroupsChosen { GroupsChosen { cell = self.cell.Clone() } }
+
+    fn Same(self, other GroupsChosen) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, groups cells.List<String>) void { self.cell.With(fn(data groupsChosenData) void capture(groups) { runGroupsChosen(data.run, groups) }) }
+}
+
+fn NoGroupsChosen() GroupsChosen { GroupsChosen { cell = cells.NullCell<groupsChosenData>() } }
+
+fn NewGroupsChosen($run fn(cells.List<String>) void) GroupsChosen { GroupsChosen { cell = cells.NewCell<groupsChosenData>(groupsChosenData { run = run }) } }
+
+fn runGroupsChosen(call fn(cells.List<String>) void, groups cells.List<String>) void { call(groups) }
+
+fn EditSyncChooseGroups(parent sit.Window, title String, actionLabel String, done GroupsChosen) void {
+    const dlg = LibraryDialogsMake(parent, title, 420)
+    const box = Body(dlg)
+    const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Settings to Include"))
+    const rows = cells.TextMap<sinty.SwitchRow>(fn(value sinty.SwitchRow) sinty.SwitchRow { value })
+    for g in model.Groups().Items() {
+        const on = g != "crop" && g != "spots" && g != "masks"
+        const row = sinty.NewSwitchRow(model.SettingsClipboardLabel(g), "", on)
+        rows.Set(strings.Copy(g), row)
+        group.AddRow(row.AsWidget())
+    }
+    const scroll = sit.NewScrolledWindow()
+    const policy = scroll.GetPolicy()
+    scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+    scroll.SetPropagateNaturalHeight(true)
+    scroll.SetMaxContentHeight(460)
+    scroll.SetChild(group.AsWidget())
+    box.Append(scroll)
+    const all = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "All"))
+    all.SetValign(sit.Align.Center)
+    all.SetTooltipText(i18n.TrIn("singularity-photos", "Check All"))
+    const rows2 = rows.Clone()
+    discard all.OnClicked(fn() void capture($rows2) {
+        for r in rows2.Values().Items() {
+            r.SetActive(true)
+        }
+    })
+    const none = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "None"))
+    none.SetValign(sit.Align.Center)
+    none.SetTooltipText(i18n.TrIn("singularity-photos", "Check None"))
+    const rows3 = rows.Clone()
+    discard none.OnClicked(fn() void capture($rows3) {
+        for r in rows3.Values().Items() {
+            r.SetActive(false)
+        }
+    })
+    group.AddHeaderSuffix(all)
+    group.AddHeaderSuffix(none)
+    const rows4 = rows.Clone()
+    const done2 = done.Clone()
+    discard Footer(dlg, actionLabel, NewAction(fn() void capture($rows4, $done2) {
+        var chosen = cells.Texts()
+        for g2 in model.Groups().Items() {
+            const row = rows4.Get(g2) else { continue }
+            if row.GetActive() { chosen.Add(strings.Copy(g2)) }
+        }
+        if chosen.Size() > 0 {
+            done2.Call(chosen)
+        }
+    }), false, true)
+    dlg.OpenDialog()
+}
+
+fn EditSyncLoad(r PhotoRecord) model.EditParams {
+    const found = model.EditStoreLoad(r.File(), r.Variant())
+    return found.Clone() if !found.IsNull() else model.NewEditParams()
+}
+
+fn EditSyncStore(r PhotoRecord, p model.EditParams, catalog Catalog) bool {
+    if p.IsIdentity() {
+        model.EditStoreRevert(r.File(), r.Variant())
+    } else {
+        const saved = model.EditStoreSave(r.File(), p, r.Variant()) else fault {
+            values.Warn("Photos: cannot save edits for " + r.Path() + ": " + fault.Message)
+            return false
+        }
+        discard saved
+    }
+    r.SetEdited(!p.IsIdentity())
+    catalog.Save(r)
+    return true
+}
+
+fn EditSyncApply(targets cells.List<PhotoRecord>, source model.EditParams, groups cells.List<String>, catalog Catalog) i32 {
+    var n = 0
+    catalog.Begin()
+    for r in targets.Items() {
+        if r.Missing() continue
+        const p = EditSyncLoad(r)
+        model.Transfer(source, p, groups)
+        if EditSyncStore(r, p, catalog) {
+            n += 1
+        }
+    }
+    catalog.Commit()
+    return n
+}
+
+fn EditSyncApplyPreset(targets cells.List<PhotoRecord>, preset model.DevelopPreset, catalog Catalog) i32 {
+    var n = 0
+    catalog.Begin()
+    for r in targets.Items() {
+        if r.Missing() continue
+        const p = EditSyncLoad(r)
+        model.DevelopPresetsApply(p, preset, 1.0)
+        if EditSyncStore(r, p, catalog) {
+            n += 1
+        }
+    }
+    catalog.Commit()
+    return n
+}
+
+fn EditSyncReset(targets cells.List<PhotoRecord>, catalog Catalog) i32 {
+    catalog.Begin()
+    for r in targets.Items() {
+        model.EditStoreRevert(r.File(), r.Variant())
+        r.SetEdited(false)
+        catalog.Save(r)
+    }
+    catalog.Commit()
+    return targets.Size()
+}
+
+fn EditSyncRotate(targets cells.List<PhotoRecord>, turns i32, catalog Catalog) void {
+    catalog.Begin()
+    for r in targets.Items() {
+        if r.Missing() continue
+        const p = EditSyncLoad(r)
+        p.Rotate(turns)
+        discard EditSyncStore(r, p, catalog)
+    }
+    catalog.Commit()
+}

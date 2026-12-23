@@ -1,0 +1,519 @@
+package photos
+
+import sinty.cells
+import sinty.drawing
+import photos.model
+import sinty.numeric
+import sinty.platform
+import sinty.samples
+import sinty.sqlite
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+fn catalogTmpRoot() String { scratchFolder("catalog") }
+
+@threadlocal
+var serialKept i32 = 0
+
+fn catalogSerial() i32 { serialKept.With(fn(value i32) i32 { value }) }
+
+fn catalogSetSerial(fresh i32) void {
+    serialKept.Edit(fn(&value i32) void capture(fresh) { value = fresh })
+}
+
+fn catalogFreshDir(name String) String {
+    const before = catalogSerial()
+    catalogSetSerial(catalogSerial() + 1)
+    const dir = values.JoinPath([catalogTmpRoot(), name + "-" + format.I32(before)])
+    discard values.MakeDirectories(dir)
+    return dir
+}
+
+fn catalogWritePng(path String, shade u8) void {
+    const px = values.NewOctets(4 * 4 * 4)
+    for i in range(0, px.Size(), 1) {
+        px.Set(i, 255 if i % 4 == 3 else shade)
+    }
+    const tex = sit.NewMemoryTexture(4, 4, sit.MemoryFormat.R8G8B8A8, px.Copy().ToBytes(), 16)
+    discard values.MakeDirectories(values.DirectoryName(path))
+    values.Assert(drawing.PictureOfTexture(tex).WritePng(path))
+}
+
+fn catalogOpenCatalog(dir String) Catalog {
+    const got = NewCatalog(values.JoinPath([strings.Copy(dir), "catalog.db"])) else fault { panic(fault.Message) }
+    got
+}
+
+fn catalogSchemaPersistence() void {
+    const dir = catalogFreshDir("schema")
+    var c = catalogOpenCatalog(dir)
+    var changed = false
+    const r = c.UpsertFile("/nowhere/a.jpg", 10, 100, &changed)
+    values.Assert(changed)
+    c.SetRating(r, 4)
+    c.SetFlag(r, PickFlag.Pick.Value())
+    c.SetLabel(r, "red")
+    const k = c.EnsureKeywordPath("Places|Italy|Rome")
+    c.AssignKeyword(r, k.IdValue())
+    const colValue = c.CreateCollection("Trip", "manual", 0, "")
+    c.AddToCollection(colValue, r)
+    discard c.SaveKeywordSet("Travel", cells.TextsOf(["Beach", "Museum"]))
+    c = NoCatalog()
+    const again = catalogOpenCatalog(dir)
+    const r2 = again.FindPath("/nowhere/a.jpg")
+    values.Assert(!r2.IsNull())
+    values.Assert(r2.Rating() == 4 && r2.Flag() == PickFlag.Pick.Value() && r2.Label() == "red")
+    values.Assert(again.KeywordPaths(r2).At(0) == "Places|Italy|Rome")
+    values.Assert(again.Collections().Size() == 1)
+    for cc in again.Collections().Values().Items() {
+        values.Assert(again.CollectionPhotos(cc).Size() == 1)
+    }
+    values.Assert(again.KeywordSets().Size() == 1)
+    values.Assert(cells.IsText(again.GetMeta("schema"), format.I32(CatalogSchemaVersion())))
+    again.SetLabel(r2, "red")
+    values.Assert(r2.Label() == "")
+}
+
+fn catalogIndexer() void {
+    const dir = catalogFreshDir("index")
+    const lib = values.JoinPath([strings.Copy(dir), "Pictures"])
+    catalogWritePng(values.JoinPath([strings.Copy(lib), "one.png"]), 10)
+    catalogWritePng(values.JoinPath([strings.Copy(lib), "2024", "two.png"]), 20)
+    catalogWritePng(values.JoinPath([strings.Copy(lib), "2024", "deep", "three.png"]), 30)
+    catalogWritePng(values.JoinPath([strings.Copy(lib), ".hidden", "skip.png"]), 40)
+    const done = values.WriteFile(values.JoinPath([strings.Copy(lib), "notes.txt"]), values.OctetsOfText("x")) else fault { panic(fault.Message) }
+    discard done
+    const c = catalogOpenCatalog(dir)
+    const idx = NewLibraryIndexer(c)
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(platform.FileForPath(lib))
+    idx.ScanSync(items, true)
+    values.Assert(c.Photos().Size() == 3)
+    values.Assert(!c.FolderForPath(values.JoinPath([strings.Copy(lib), "2024", "deep"])).IsNull())
+    const deep = c.FolderForPath(values.JoinPath([strings.Copy(lib), "2024", "deep"]))
+    const mid = c.FolderForPath(values.JoinPath([strings.Copy(lib), "2024"]))
+    values.Assert(deep.ParentId() == mid.IdValue())
+    const filter = NewLibraryFilter()
+    filter.SetFolderId(mid.IdValue())
+    values.Assert(c.Query(filter).Size() == 2)
+    filter.SetIncludeSubfolders(false)
+    values.Assert(c.Query(filter).Size() == 1)
+    discard values.RemoveFile(values.JoinPath([strings.Copy(lib), "one.png"]))
+    const items2 = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items2.Add(platform.FileForPath(lib))
+    idx.ScanSync(items2, true)
+    const gone = c.FindPath(values.JoinPath([strings.Copy(lib), "one.png"]))
+    values.Assert(!gone.IsNull() && gone.Missing())
+    values.Assert(c.MissingPhotos().Size() == 1)
+    const moved = values.JoinPath([strings.Copy(lib), "moved.png"])
+    catalogWritePng(moved, 10)
+    c.Relink(gone, moved)
+    values.Assert(!gone.Missing() && c.FindPath(moved).Same(gone))
+    for r in c.Photos().Values().Items() {
+        values.Assert(r.MetaMtime() == r.Mtime())
+    }
+}
+
+fn catalogKeywords() void {
+    const c = catalogOpenCatalog(catalogFreshDir("kw"))
+    const rome = c.EnsureKeywordPath("Places|Italy|Rome")
+    const italy = c.EnsureKeywordPath("Places|Italy")
+    const places = c.EnsureKeywordPath("Places")
+    values.Assert(rome.ParentId() == italy.IdValue() && italy.ParentId() == places.IdValue())
+    values.Assert(c.KeywordUnder(rome.IdValue(), places.IdValue()))
+    values.Assert(!c.KeywordUnder(places.IdValue(), rome.IdValue()))
+    c.SetSynonyms(rome, "Roma, Eternal City")
+    values.Assert(c.FindKeyword("roma").Same(rome))
+    var ch = false
+    const a = c.UpsertFile("/k/a.jpg", 1, 1, &ch)
+    const b = c.UpsertFile("/k/b.jpg", 1, 1, &ch)
+    const d = c.UpsertFile("/k/d.jpg", 1, 1, &ch)
+    const beach = c.EnsureKeyword("Beach", 0)
+    c.AssignKeyword(a, rome.IdValue())
+    c.AssignKeyword(b, rome.IdValue())
+    c.AssignKeyword(b, beach.IdValue())
+    const filter = NewLibraryFilter()
+    filter.SetKeywordId(places.IdValue())
+    values.Assert(c.Query(filter).Size() == 2)
+    filter.SetKeywordId(0)
+    filter.SetText("roma")
+    values.Assert(c.Query(filter).Size() == 2)
+    const sugg = c.SuggestKeywords(a, 9)
+    values.Assert(sugg.Size() > 0 && sugg.At(0).Same(beach))
+    c.DeleteKeyword(italy)
+    values.Assert(c.FindKeyword("Rome").IsNull())
+    values.Assert(a.Keywords().Size() == 0)
+    values.Assert(d.Keywords().Size() == 0)
+}
+
+fn catalogSmartRules() void {
+    const c = catalogOpenCatalog(catalogFreshDir("smart"))
+    var ch = false
+    const a = c.UpsertFile("/s/a.jpg", 1, 1, &ch)
+    const b = c.UpsertFile("/s/b.cr2", 1, 1, &ch)
+    const d = c.UpsertFile("/s/d.jpg", 1, 1, &ch)
+    c.SetRating(a, 5)
+    c.SetRating(b, 3)
+    c.SetLabel(b, "green")
+    b.SetCamera("Canon EOS R5")
+    b.SetCaptured(values.RealMicros() / 1000000 - i64.From(86400 * 2))
+    c.Save(b)
+    d.SetCaptured(platform.DateTimeLocal(2019, 5, 1, 0, 0, 0.0).ToUnix())
+    c.Save(d)
+    c.AssignKeyword(a, c.EnsureKeywordPath("Family|Kids").IdValue())
+    var rules = NewSmartRules()
+    rules.Rules().Add(NewSmartRule("rating", ">=", "3"))
+    const colValue = c.CreateCollection("Good", "smart", 0, rules.ToJson())
+    values.Assert(c.CollectionPhotos(colValue).Size() == 2)
+    const parsed = SmartRulesParse(colValue.Rules())
+    values.Assert(parsed.MatchAll() && parsed.Rules().Size() == 1)
+    rules.Rules().Add(NewSmartRule("label", "is", "green"))
+    colValue.SetRules(rules.ToJson())
+    c.UpdateCollection(colValue)
+    values.Assert(c.CollectionPhotos(colValue).Size() == 1)
+    rules.SetMatchAll(false)
+    rules.Rules().Clear()
+    rules.Rules().Add(NewSmartRule("keyword", "contains", "family"))
+    rules.Rules().Add(NewSmartRule("camera", "contains", "canon"))
+    colValue.SetRules(rules.ToJson())
+    values.Assert(c.CollectionPhotos(colValue).Size() == 2)
+    rules = NewSmartRules()
+    rules.Rules().Add(NewSmartRule("date", "within-days", "7"))
+    values.Assert(rules.Matches(b, c) && !rules.Matches(d, c))
+    rules = NewSmartRules()
+    rules.Rules().Add(NewSmartRule("date", "before", "2020-01-01"))
+    values.Assert(rules.Matches(d, c) && !rules.Matches(b, c))
+    rules = NewSmartRules()
+    rules.Rules().Add(NewSmartRule("kind", "is", "raw"))
+    values.Assert(rules.Matches(b, c) && !rules.Matches(a, c))
+    const set = c.CreateCollection("All sets", "set", 0, "")
+    const m1 = c.CreateCollection("One", "manual", set.IdValue(), "")
+    const m2 = c.CreateCollection("Two", "manual", set.IdValue(), "")
+    c.AddToCollection(m1, a)
+    c.AddToCollection(m2, a)
+    c.AddToCollection(m2, d)
+    values.Assert(c.CollectionPhotos(set).Size() == 2)
+    values.Assert(c.ChildCollections(set.IdValue()).Size() == 2)
+    c.DeleteCollection(set)
+    values.Assert(!c.Collections().Has(m1.IdValue()))
+    var f = NewLibraryFilter()
+    f.SetRating(3)
+    f.SetLabels(cells.TextsOf(["green"]))
+    values.Assert(c.Query(f).Size() == 1)
+    f = NewLibraryFilter()
+    f.SetFlag("unflagged")
+    f.SetKind("raw")
+    values.Assert(c.Query(f).Size() == 1)
+    f = NewLibraryFilter()
+    f.SetSortKey("rating")
+    const sorted = c.Query(f)
+    values.Assert(sorted.At(0).Same(a))
+}
+
+fn catalogDuplicatesAndImport() void {
+    const dir = catalogFreshDir("import")
+    const card = values.JoinPath([strings.Copy(dir), "card", "DCIM", "100CANON"])
+    catalogWritePng(values.JoinPath([strings.Copy(card), "IMG_0001.png"]), 50)
+    catalogWritePng(values.JoinPath([strings.Copy(card), "IMG_0002.png"]), 60)
+    catalogWritePng(values.JoinPath([strings.Copy(card), "IMG_0003.png"]), 50)
+    const c = catalogOpenCatalog(dir)
+    const importer = NewPhotoImporter(c)
+    const candidates = PhotoImporterScanSource(platform.FileForPath(values.JoinPath([strings.Copy(dir), "card"])))
+    values.Assert(candidates.Size() == 3)
+    const o = NewImportOptions()
+    o.SetDestination(platform.FileForPath(values.JoinPath([strings.Copy(dir), "Pictures"])))
+    o.SetStructure("flat")
+    o.SetRenameTemplate("{seq}-{original}")
+    o.SetKeywords(cells.TextsOf(["Import|Card"]))
+    const result = importer.Run(candidates, o)
+    values.Assert(result.Imported() == 2)
+    values.Assert(result.SkippedDuplicates() == 1)
+    values.Assert(values.FileExists(values.JoinPath([strings.Copy(dir), "Pictures", "0001-IMG_0001.png"])))
+    values.Assert(values.FileExists(values.JoinPath([strings.Copy(dir), "Pictures", "0002-IMG_0002.png"])))
+    values.Assert(values.FileExists(values.JoinPath([strings.Copy(card), "IMG_0003.png"])))
+    for r in result.Records().Items() {
+        values.Assert(c.KeywordPaths(r).At(0) == "Import|Card")
+    }
+    const again = PhotoImporterScanSource(platform.FileForPath(values.JoinPath([strings.Copy(dir), "card"])))
+    importer.MarkDuplicates(again)
+    for cand in again.Items() {
+        values.Assert(cand.Duplicate() && !cand.Selected())
+    }
+    catalogWritePng(values.JoinPath([strings.Copy(dir), "Pictures", "copy.png"]), 60)
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(platform.FileForPath(values.JoinPath([strings.Copy(dir), "Pictures"])))
+    NewLibraryIndexer(c).ScanSync(items, false)
+    const groups = c.DuplicateGroups()
+    values.Assert(groups.Size() == 1 && groups.At(0).Size() == 2)
+    const t = platform.DateTimeLocal(2023, 7, 14, 9, 5, 3.0)
+    const name = PhotoImporterRenderName("{date}_{time}_{camera}_{seq}", platform.FileForPath("/x/IMG_1.CR2"), t, "Canon R5", 7)
+    values.Assert(name == "2023-07-14_090503_Canon-R5_0007.cr2")
+    o.SetStructure("date")
+    values.Assert(strings.EndsWith(cells.OrEmpty(PhotoImporterDestinationFolder(o, t).GetPath()), "Pictures/2023/2023-07-14"))
+    values.Assert(PhotoImporterSanitize("a/b:c") == "a_b_c")
+}
+
+fn catalogStacksAndCopies() void {
+    const c = catalogOpenCatalog(catalogFreshDir("stack"))
+    var ch = false
+    const a = c.UpsertFile("/st/a.jpg", 1, 1, &ch)
+    const b = c.UpsertFile("/st/b.jpg", 1, 2, &ch)
+    const e = c.UpsertFile("/st/e.jpg", 1, 3, &ch)
+    const items = cells.Handles<PhotoRecord>()
+    items.Add(a.Clone())
+    items.Add(b.Clone())
+    const sid = c.Stack(items)
+    values.Assert(sid != 0 && a.StackId() == sid && b.StackId() == sid)
+    const f = NewLibraryFilter()
+    values.Assert(c.Query(f).Size() == 2)
+    discard f.ExpandedStacks().Add(sid)
+    values.Assert(c.Query(f).Size() == 3)
+    c.SetStackTop(b)
+    values.Assert(b.StackPos() == 0 && a.StackPos() == 1)
+    c.Unstack(sid)
+    values.Assert(a.StackId() == 0 && b.StackId() == 0)
+    const vc = c.CreateVirtualCopy(e)
+    values.Assert(vc.MasterId() == e.IdValue() && vc.Path() == e.Path() && vc.Variant() != "")
+    values.Assert(c.VirtualCopies(e).Size() == 1)
+    values.Assert(vc.StackId() != 0 && vc.StackId() == e.StackId())
+    values.Assert(c.FindPath("/st/e.jpg").Same(e))
+    const vf = NewLibraryFilter()
+    vf.SetKind("virtual")
+    vf.SetCollapseStacks(false)
+    values.Assert(c.Query(vf).Size() == 1)
+    c.RemovePhoto(e)
+    values.Assert(c.VirtualCopies(e).Size() == 0 && !c.Photos().Has(vc.IdValue()))
+}
+
+fn catalogExec(db sqlite.Database, sql String) void {
+    var err Option<String> = .None
+    var problem = ""
+    const code = db.ExecMessage(sql, &problem)
+    err = .Some(problem)
+    if code != sqlite.Ok() {
+        panic(cells.Or(err, "") + ": " + sql)
+    }
+}
+
+fn catalogLrcat() void {
+    const dir = catalogFreshDir("lrcat")
+    const pics = values.JoinPath([strings.Copy(dir), "photos"])
+    catalogWritePng(values.JoinPath([strings.Copy(pics), "sub", "a.png"]), 1)
+    catalogWritePng(values.JoinPath([strings.Copy(pics), "sub", "b.png"]), 2)
+    const lrcat = values.JoinPath([strings.Copy(dir), "Test.lrcat"])
+    var db = sqlite.NilDatabase()
+    var made = sqlite.NilDatabase()
+    const code = sqlite.Open(lrcat, &made)
+    db = made.Clone()
+    catalogExec(db, "CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, absolutePath TEXT, name TEXT);\n        CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, rootFolder INTEGER, pathFromRoot TEXT);\n        CREATE TABLE AgLibraryFile (id_local INTEGER PRIMARY KEY, folder INTEGER, baseName TEXT, extension TEXT);\n        CREATE TABLE Adobe_images (id_local INTEGER PRIMARY KEY, rootFile INTEGER, rating REAL, colorLabels TEXT, pick REAL, masterImage INTEGER);\n        CREATE TABLE AgLibraryKeyword (id_local INTEGER PRIMARY KEY, name TEXT, parent INTEGER);\n        CREATE TABLE AgLibraryKeywordImage (id_local INTEGER PRIMARY KEY, image INTEGER, tag INTEGER);\n        CREATE TABLE AgLibraryCollection (id_local INTEGER PRIMARY KEY, name TEXT, creationId TEXT, parent INTEGER);\n        CREATE TABLE AgLibraryCollectionImage (id_local INTEGER PRIMARY KEY, collection INTEGER, image INTEGER, positionInCollection TEXT);\n        CREATE TABLE AgLibraryCollectionContent (id_local INTEGER PRIMARY KEY, collection INTEGER, content TEXT, owningModule TEXT);")
+    catalogExec(db, "INSERT INTO AgLibraryRootFolder VALUES (1, '" + pics + "/', 'photos')")
+    catalogExec(db, "INSERT INTO AgLibraryFolder VALUES (1, 1, 'sub/');\n        INSERT INTO AgLibraryFile VALUES (1, 1, 'a', 'png'), (2, 1, 'b', 'png'), (3, 1, 'gone', 'nef');\n        INSERT INTO Adobe_images VALUES (10, 1, 5, 'Red', 1, NULL), (11, 2, 2, 'Blue', -1, NULL), (12, 3, 0, '', 0, NULL), (13, 1, 3, '', 0, 10);\n        INSERT INTO AgLibraryKeyword VALUES (1, NULL, NULL), (2, 'Animals', 1), (3, 'Cat', 2);\n        INSERT INTO AgLibraryKeywordImage VALUES (1, 10, 3), (2, 11, 2);\n        INSERT INTO AgLibraryCollection VALUES (1, 'Set', 'com.adobe.ag.library.group', NULL), (2, 'Best', 'com.adobe.ag.library.collection', 1),\n            (3, 'Five', 'com.adobe.ag.library.smart_collection', NULL), (4, 'Quick', 'com.adobe.ag.library.quick_collection', NULL);\n        INSERT INTO AgLibraryCollectionImage VALUES (1, 2, 10, 'a'), (2, 2, 11, 'b');")
+    catalogExec(db, "INSERT INTO AgLibraryCollectionContent VALUES (1, 3, 's = { { criteria = \"rating\", operation = \">=\", value = 5, }, combine = \"intersect\", }', 'ag.library.smart_collection')")
+    db = sqlite.NilDatabase()
+    const c = catalogOpenCatalog(dir)
+    var report = NoLrcatReport()
+    const got = NewLrcatImporter(c).ImportCatalog(lrcat) else fault { panic(fault.Message) }
+    report = got.Clone()
+    values.Assert(report.Photos() == 4)
+    values.Assert(report.Missing() == 1)
+    const a = c.FindPath(values.JoinPath([strings.Copy(pics), "sub", "a.png"]))
+    const b = c.FindPath(values.JoinPath([strings.Copy(pics), "sub", "b.png"]))
+    values.Assert(a.Rating() == 5 && a.Label() == "red" && a.Flag() == PickFlag.Pick.Value())
+    values.Assert(b.Rating() == 2 && b.Label() == "blue" && b.Flag() == PickFlag.Reject.Value())
+    values.Assert(c.KeywordPaths(a).At(0) == "Animals|Cat")
+    values.Assert(c.KeywordPaths(b).At(0) == "Animals")
+    values.Assert(c.VirtualCopies(a).Size() == 1 && c.VirtualCopies(a).At(0).Rating() == 3)
+    var best = NoCollectionRecord()
+    var five = NoCollectionRecord()
+    var set = NoCollectionRecord()
+    for colValue in c.Collections().Values().Items() {
+        if colValue.Name() == "Best" {
+            best = colValue.Clone()
+        }
+        if colValue.Name() == "Five" {
+            five = colValue.Clone()
+        }
+        if colValue.Name() == "Set" {
+            set = colValue.Clone()
+        }
+        values.Assert(colValue.Name() != "Quick")
+    }
+    values.Assert(!best.IsNull() && !set.IsNull() && !five.IsNull())
+    values.Assert(best.ParentId() == set.IdValue())
+    values.Assert(c.CollectionPhotos(best).Size() == 2)
+    values.Assert(five.IsSmart())
+    values.Assert(c.CollectionPhotos(five).Size() == 1)
+    const done = values.WriteFile(values.JoinPath([strings.Copy(dir), "bad.lrcat"]), values.OctetsOfText("no")) else fault { panic(fault.Message) }
+    discard done
+    match NewLrcatImporter(c).ImportCatalog(values.JoinPath([strings.Copy(dir), "bad.lrcat"])) {
+        Ok(_): { panic("the call should fail") }
+        Err(_): {}
+    }
+}
+
+fn catalogGpx() void {
+    const c = catalogOpenCatalog(catalogFreshDir("gpx"))
+    const xml = "<?xml version=\"1.0\"?><gpx><trk><trkseg>\n        <trkpt lat=\"41.0\" lon=\"12.0\"><ele>10</ele><time>2024-05-01T10:00:00Z</time></trkpt>\n        <trkpt lat=\"42.0\" lon=\"13.0\"><time>2024-05-01T10:10:00Z</time></trkpt>\n        </trkseg></trk></gpx>"
+    var track = NoGpxTrack()
+    const got = GpxTrackParse(xml) else fault { panic(fault.Message) }
+    track = got.Clone()
+    values.Assert(track.Points().Size() == 2)
+    var ch = false
+    const r = c.UpsertFile("/g/a.jpg", 1, 1, &ch)
+    const far = c.UpsertFile("/g/b.jpg", 1, 1, &ch)
+    r.SetCaptured(platform.DateTimeUtc(2024, 5, 1, 10, 5, 0.0).ToUnix())
+    far.SetCaptured(platform.DateTimeUtc(2024, 5, 2, 10, 5, 0.0).ToUnix())
+    const list = cells.Handles<PhotoRecord>()
+    list.Add(r.Clone())
+    list.Add(far.Clone())
+    values.Assert(track.Tag(c, list, 0, 300) == 1)
+    values.Assert(r.HasGps() && numeric.Abs(r.Latitude() - 41.5) < 1e-6 && numeric.Abs(r.Longitude() - 12.5) < 1e-6)
+    values.Assert(!far.HasGps())
+    values.Assert(FormatGps(-41.5, true) == "41,30.000000S")
+}
+
+fn catalogPeople() void {
+    const c = catalogOpenCatalog(catalogFreshDir("people"))
+    var ch = false
+    const r = c.UpsertFile("/p/a.jpg", 1, 1, &ch)
+    var made = model.ZeroFaceBox()
+    made.X = 0.1
+    made.Y = 0.1
+    made.Width = 0.2
+    made.Height = 0.2
+    made.Score = 1.0
+    const box = made
+    discard c.AddFace(r, box, samples.SinglesOf([1.0, 0.0]))
+    discard c.AddFace(r, box, samples.SinglesOf([1.0499999523162842, 0.0]))
+    discard c.AddFace(r, box, samples.SinglesOf([0.0, 1.0]))
+    values.Assert(Cluster(c, 0.3) == 3)
+    values.Assert(c.People().Size() == 2)
+    const ids = cells.Handles<PersonRecord>()
+    ids.AddAll(c.People().Values())
+    c.MergePeople(ids.At(0), ids.At(1))
+    values.Assert(c.People().Size() == 1)
+    for f in c.Faces().Values().Items() {
+        values.Assert(f.PersonId() == ids.At(0).IdValue())
+    }
+    const reopened = catalogOpenCatalog(values.DirectoryName(c.DbPath()))
+    values.Assert(reopened.Faces().Size() == 3)
+    for f2 in reopened.Faces().Values().Items() {
+        values.Assert(f2.Descriptor().Size() == 2)
+    }
+    const anna = ids.At(0)
+    c.RenamePerson(anna, "Anna")
+    const rule = NewSmartRules()
+    rule.Rules().Add(NewSmartRule("person", "is", "anna"))
+    values.Assert(rule.Matches(r, c))
+    const colValue = c.CreateCollection("Anna", "smart", 0, rule.ToJson())
+    values.Assert(c.CollectionPhotos(colValue).Size() == 1)
+    const list = c.PersonFaces(anna.IdValue())
+    values.Assert(list.Size() == 3)
+    const odd = list.At(2)
+    const bob = c.CreatePerson("Bob")
+    c.MoveFace(odd, bob.IdValue())
+    values.Assert(odd.PersonId() == bob.IdValue() && odd.Confirmed())
+    values.Assert(c.PersonFaces(anna.IdValue()).Size() == 2)
+    c.SetFaceState(list.At(0), -1)
+    values.Assert(list.At(0).PersonId() == 0 && list.At(0).Rejected())
+    discard Cluster(c, 0.3)
+    values.Assert(list.At(0).PersonId() == 0)
+    const again2 = catalogOpenCatalog(values.DirectoryName(c.DbPath()))
+    var confirmed = 0
+    var rejected = 0
+    for f3 in again2.Faces().Values().Items() {
+        if f3.Confirmed() {
+            confirmed += 1
+        }
+        if f3.Rejected() {
+            rejected += 1
+        }
+    }
+    values.Assert(confirmed == 1 && rejected == 1)
+    values.Assert(!again2.FindPerson("bob").IsNull())
+    c.MoveFace(odd, anna.IdValue())
+    c.PrunePeople()
+    values.Assert(c.FindPerson("Bob").IsNull())
+}
+
+fn catalogFaceDetection(fixtures String) void {
+    const dir = values.JoinPath([strings.Copy(fixtures), "catalog", "faces"])
+    if !values.IsDirectory(dir) return
+    var withFaces = 0
+    var total = 0
+    var emptyOk = 0
+    const got = values.OpenFolder(dir) else fault { panic(fault.Message) }
+    const d = got.Clone()
+    var name Option<String> = .None
+    while true {
+        name = d.ReadName()
+        if !(!name.IsNone()) break
+        const got2 = model.CodecsLoad(platform.FileForPath(values.JoinPath([strings.Copy(dir), cells.OrEmpty(name)])), 1024) else fault { panic(fault.Message) }
+        const photo = got2.Clone()
+        const boxes = model.Detect(photo.Image())
+        if strings.StartsWith(cells.OrEmpty(name), "face") {
+            total += 1
+            if boxes.Size() >= 1 {
+                withFaces += 1
+            }
+        } else {
+            if boxes.Size() == 0 {
+                emptyOk += 1
+            }
+        }
+    }
+    values.Print("# face fixtures: " + format.I32(withFaces) + " of " + format.I32(total) + " detected, " + format.I32(emptyOk) + " empty scenes clean\n")
+    values.Assert(total == 0 || withFaces * 3 >= total * 2)
+}
+
+fn catalogXmpFill() void {
+    const c = catalogOpenCatalog(catalogFreshDir("xmp"))
+    var ch = false
+    const r = c.UpsertFile("/x/a.cr2", 1, 1, &ch)
+    c.SetRating(r, 3)
+    c.SetLabel(r, "purple")
+    r.SetTitle("Title")
+    c.AssignKeyword(r, c.EnsureKeywordPath("A|B").IdValue())
+    const p = model.NewXmpPacket()
+    Fill(p, r, c)
+    values.Assert(cells.IsText(p.GetSimple(model.XmpPacketNsXmp(), "Rating"), "3"))
+    values.Assert(cells.IsText(p.GetSimple(model.XmpPacketNsXmp(), "Label"), "Purple"))
+    values.Assert(p.GetList(model.XmpPacketNsDc(), "subject").At(0) == "B")
+    values.Assert(p.GetList(model.XmpPacketNsLr(), "hierarchicalSubject").At(0) == "A|B")
+    values.Assert(cells.IsText(p.GetLangAlt(model.XmpPacketNsDc(), "title"), "Title"))
+    const dir = catalogFreshDir("xmpfile")
+    catalogWritePng(values.JoinPath([strings.Copy(dir), "b.png"]), 5)
+    const real = c.UpsertFile(values.JoinPath([strings.Copy(dir), "b.png"]), 1, 1, &ch)
+    c.SetRating(real, 4)
+    c.AssignKeyword(real, c.EnsureKeywordPath("Trip|Beach").IdValue())
+    values.Assert(CatalogXmpWrite(real, c))
+    const back = model.XmpSidecarLoad(real.File())
+    values.Assert(cells.IsText(back.GetSimple(model.XmpPacketNsXmp(), "Rating"), "4"))
+    values.Assert(back.GetList(model.XmpPacketNsLr(), "hierarchicalSubject").At(0) == "Trip|Beach")
+    values.Assert(values.FileExists(values.JoinPath([strings.Copy(dir), "b.xmp"])))
+    values.Assert(LabelFromXmp("Purple") == "purple")
+}
+
+test "/catalog/schema" { catalogSchemaPersistence() }
+
+test "/catalog/indexer" { catalogIndexer() }
+
+test "/catalog/keywords" { catalogKeywords() }
+
+test "/catalog/smart" { catalogSmartRules() }
+
+test "/catalog/import" { catalogDuplicatesAndImport() }
+
+test "/catalog/stacks" { catalogStacksAndCopies() }
+
+test "/catalog/lrcat" { catalogLrcat() }
+
+test "/catalog/gpx" { catalogGpx() }
+
+test "/catalog/people" { catalogPeople() }
+
+test "/catalog/xmp" { catalogXmpFill() }
+
+test "/catalog/face-detection" { catalogFaceDetection(testFixtures()) }

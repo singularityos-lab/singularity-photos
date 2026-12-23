@@ -566,6 +566,16 @@ fn freshPhotoBookSource() PhotoBookSource {
 fn NewPhotoBookSource(book PhotoBookDocument) PhotoBookSource {
     const made = freshPhotoBookSource()
     printing.BuildPageSource(made.base)
+    const pages = made.cell.Clone()
+    made.base.RoutePaginate(fn(node printing.PageSource, layout printing.PageFormat) Result<i32, values.Fault> capture($pages) {
+        const source = PhotoBookSource { base = node.Clone() cell = pages.Clone() }
+        source.Paginate(layout)
+    })
+    const drawn = made.cell.Clone()
+    made.base.RouteRenderPage(fn(node printing.PageSource, canvas sit.Canvas, index i32) void capture($drawn) {
+        const source = PhotoBookSource { base = node.Clone() cell = drawn.Clone() }
+        source.RenderPage(canvas, index)
+    })
     made.SetBook(book.Clone())
     made.base.SetTitle(book.Title() if book.Title() != "" else i18n.TrIn("singularity-photos", "Photo Book"))
     made

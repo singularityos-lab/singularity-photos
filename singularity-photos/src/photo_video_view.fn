@@ -115,7 +115,7 @@ struct PhotoVideoView implements cells.Handle<PhotoVideoView> {
     }
 
     fn SetDuration(self, duration i64) void {
-        const seconds = values.RealOfI64(duration) / unported("output_photo_video_view:92", "cast from Gst.ClockTimeDiff to double")
+        const seconds = values.RealOfI64(duration) / values.RealOfI64(media.MediaSecond())
         if seconds <= 0.0 return
         self.StartScale().SetRange(0.0, seconds)
         self.EndScale().SetRange(0.0, seconds)
@@ -125,9 +125,9 @@ struct PhotoVideoView implements cells.Handle<PhotoVideoView> {
     }
 
     fn UpdateRange(self) void {
-        const a = values.LongOfF64(unported("output_photo_video_view:102", "operator * on double and Gst.ClockTimeDiff"))
-        const b = values.LongOfF64(unported("output_photo_video_view:102", "operator * on double and Gst.ClockTimeDiff"))
-        self.RangeLabel().SetLabel(i18n.Fill2(i18n.TrIn("singularity-photos", "%s to %s"), unported("output_photo_video_view:103", "function Singularity.Widgets.MediaPlayback.format_time"), unported("output_photo_video_view:103", "function Singularity.Widgets.MediaPlayback.format_time")))
+        const a = clockOf(self.StartScale().GetValue())
+        const b = clockOf(self.EndScale().GetValue())
+        self.RangeLabel().SetLabel(i18n.Fill2(i18n.TrIn("singularity-photos", "%s to %s"), media.FormatTime(a), media.FormatTime(b)))
         self.SaveButton().SetSensitive(!self.Busy() && !self.Live() && !self.Current().IsNull())
     }
 
@@ -156,8 +156,8 @@ struct PhotoVideoView implements cells.Handle<PhotoVideoView> {
         self.UpdateRange()
         self.View().Pause()
         const source = self.Current()
-        const a = values.LongOfF64(unported("output_photo_video_view:132", "operator * on double and Gst.ClockTimeDiff"))
-        const b = values.LongOfF64(unported("output_photo_video_view:132", "operator * on double and Gst.ClockTimeDiff"))
+        const a = clockOf(self.StartScale().GetValue())
+        const b = clockOf(self.EndScale().GetValue())
         const source2 = source.Clone()
         const owner = self.Clone()
         fibers.Start(fn() void capture($source2, a, b, $owner) {
@@ -178,22 +178,23 @@ struct PhotoVideoView implements cells.Handle<PhotoVideoView> {
                 }
                 None: {}
             }
-            if true {
-                owner.SetBusy(false)
-                owner.Spinner().SetSpinning(false)
-                owner.UpdateRange()
-                if !result.IsNull() {
-                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(result.GetBasename())))
-                    owner.EmitSaved(result)
-                    owner.TrimToggle().SetActive(false)
-                } else {
-                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't trim the video: %s"), cells.Or(error, "")))
-                }
+            owner.SetBusy(false)
+            owner.Spinner().SetSpinning(false)
+            owner.UpdateRange()
+            if !result.IsNull() {
+                owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(result.GetBasename())))
+                owner.EmitSaved(result)
+                owner.TrimToggle().SetActive(false)
+            } else {
+                owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't trim the video: %s"), cells.Or(error, "")))
             }
             return
         })
     }
 }
+
+/// Returns seconds as nanoseconds.
+fn clockOf(seconds f64) i64 { values.LongOfF64(seconds * values.RealOfI64(media.MediaSecond())) }
 
 fn NoPhotoVideoView() PhotoVideoView { PhotoVideoView { native = .None cell = cells.NullCell<photoVideoViewData>() } }
 
@@ -231,7 +232,7 @@ fn NewPhotoVideoView() PhotoVideoView {
     made.SetView(media.NewHostedView())
     made.View().Root().SetHexpand(true)
     made.View().Root().SetVexpand(true)
-    made.base().Append(unported("output_photo_video_view:30", "widget from Singularity.Widgets.MediaView"))
+    made.base().Append(made.View().Root())
     const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
     bar.SetHalign(sit.Align.Center)
     made.SetTrimToggle(sit.NewToggleButtonWithLabel(i18n.TrIn("singularity-photos", "Trim")))
@@ -255,7 +256,7 @@ fn NewPhotoVideoView() PhotoVideoView {
         if owner2.StartScale().GetValue() > owner2.EndScale().GetValue() - 0.1 {
             owner2.StartScale().SetValue(numeric.Max(0.0, owner2.EndScale().GetValue() - 0.1))
         }
-        owner2.View().Seek(values.LongOfF64(unported("output_photo_video_view:49", "operator * on double and Gst.ClockTimeDiff")), true)
+        owner2.View().Seek(clockOf(owner2.StartScale().GetValue()), true)
         owner2.UpdateRange()
     })
     const owner3 = made.Clone()
@@ -263,7 +264,7 @@ fn NewPhotoVideoView() PhotoVideoView {
         if owner3.EndScale().GetValue() < owner3.StartScale().GetValue() + 0.1 {
             owner3.EndScale().SetValue(owner3.StartScale().GetValue() + 0.1)
         }
-        owner3.View().Seek(values.LongOfF64(unported("output_photo_video_view:54", "operator * on double and Gst.ClockTimeDiff")), true)
+        owner3.View().Seek(clockOf(owner3.EndScale().GetValue()), true)
         owner3.UpdateRange()
     })
     trimBox.Append(made.ScaleRow(i18n.TrIn("singularity-photos", "Start"), made.StartScale()))

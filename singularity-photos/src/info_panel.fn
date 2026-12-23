@@ -141,6 +141,8 @@ struct LibraryInfoPanel implements cells.Handle<LibraryInfoPanel> {
 
     fn SetSuggestionFlow(self, value sit.FlowBox) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.suggestionFlow = .Some(value) }) }
 
+    fn HasSetFlow(self) bool { cells.Read(self.cell, fn(data libraryInfoPanelData) bool { data.setFlow.IsSome() }) }
+
     fn SetFlow(self) sit.FlowBox { cells.Read(self.cell, fn(data libraryInfoPanelData) sit.FlowBox { values.Must(data.setFlow) }) }
 
     fn SetSetFlow(self, value sit.FlowBox) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.setFlow = .Some(value) }) }
@@ -499,7 +501,7 @@ struct LibraryInfoPanel implements cells.Handle<LibraryInfoPanel> {
     }
 
     fn RefreshSet(self) void {
-        if self.SetFlow().IsNull() return
+        if !self.HasSetFlow() return
         self.ClearFlow(self.SetFlow())
         if self.SetDd().SelectedIndex() == 0 || self.SetDd().SelectedIndex() > values.UintOfI32(self.Sets().Size()) return
         for word in self.Sets().At(values.IntOfU32(self.SetDd().SelectedIndex()) - 1).Keywords().Items() {
@@ -617,7 +619,7 @@ struct LibraryInfoPanel implements cells.Handle<LibraryInfoPanel> {
             const dims = format.I32(m.Width()) + " × " + format.I32(m.Height()) if m.Width() > 0 else ""
             const size = gio.FormatSize(values.UlongOfI64(first.Size()))
             self.ExifRows().At("size").SetSubtitle(dims + ", " + size if dims != "" else strings.Copy(size))
-            self.ExifRows().At("gps").SetSubtitle(values.Fixed(first.Latitude(), 5) + ", " + values.Fixed(first.Longitude(), 5) if first.HasGps() else i18n.TrIn("singularity-photos", "Not set"))
+            self.ExifRows().At("gps").SetSubtitle(i18n.FormatFixed(first.Latitude(), 5) + ", " + i18n.FormatFixed(first.Longitude(), 5) if first.HasGps() else i18n.TrIn("singularity-photos", "Not set"))
         }
         const table = self.TextRows()
         for key in table.Keys().Items() {
@@ -674,13 +676,12 @@ fn libraryInfoPanelFields() libraryInfoPanelData {
 }
 
 fn freshLibraryInfoPanel() LibraryInfoPanel {
-    const base = unported("src_library_info_panel.vala", "base widget Singularity.Widgets.InspectorPanel")
+    const base = sinty.NewInspectorPanel(340, true)
     LibraryInfoPanel { native = .Some(base) cell = cells.NewCell(libraryInfoPanelFields()) }
 }
 
 fn NewLibraryInfoPanel(catalog Catalog) LibraryInfoPanel {
     const made = freshLibraryInfoPanel()
-    unported("library_info_panel:91", "base constructor")
     made.SetCatalog(catalog.Clone())
     made.Build()
     made

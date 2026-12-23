@@ -1,0 +1,121 @@
+package singularity.plugin.photos_wallpapers
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.platform
+import sinty.shellplugins as plugins
+import sinty.values
+import sit
+import sit.gio as gio
+import std.concurrent
+import std.text
+
+fn favoritesProvider() sinty.WallpaperProvider {
+    sinty.NewWallpaperProvider(collectionId(), tr("Photos Favorites"), false, false,
+        fn(category String, cancel Option<concurrent.Cancellation>, reply sinty.WallpaperChoicesReply) void {
+            discard category
+            discard cancel
+            var list = col.NewVec<sinty.WallpaperProviderChoice>()
+            list.Push(sinty.NewWallpaperProviderChoice("favorites", tr("Favorites")))
+            reply.Resolve($list)
+        },
+        fn(choice String, query String, page i32, refresh bool, cancel Option<concurrent.Cancellation>, reply sinty.WallpaperBrowseReply) void {
+            discard choice
+            discard query
+            discard page
+            discard refresh
+            discard cancel
+            var result = sinty.NewWallpaperProviderResult()
+            for path in favoritePaths().Items() { result.Items.Push(itemOf(path)) }
+            reply.Resolve($result)
+        },
+        fn(item sinty.WallpaperItem, cancel Option<concurrent.Cancellation>, reply sinty.WallpaperImportReply) void {
+            discard cancel
+            if sinty.LocalWallpaperApply(item.LocalPath) {
+                reply.Resolve(item.LocalPath)
+            } else {
+                reply.Reject(tr("Photo deleted."))
+            }
+        })
+}
+
+fn itemOf(path String) sinty.WallpaperItem {
+    var item = sinty.NewWallpaperItem()
+    item.OwnerId = collectionId()
+    item.ProviderId = collectionId()
+    item.Id = platform.ComputeForText(.Sha256, path)
+    item.Name = values.BaseName(path)
+    item.ThumbnailPath = text.Copy(path)
+    item.LocalPath = text.Copy(path)
+    item
+}
+
+@threadlocal
+var kept Option<sinty.WallpaperProvider> = .None
+
+/// The settings of Photos while the plugin is on, and the handler that follows them.
+struct favoritesWatch {
+    settings gio.Settings
+    handler u64
+}
+
+@threadlocal
+var watch Option<favoritesWatch> = .None
+
+fn startPlugin(context plugins.PluginContext) void {
+    i18n.BindDomain("singularity-photos", i18n.ProgramLocaleDirectory())
+    match photosSettings() {
+        Some(settings): {
+            const id = settings.OnChanged("favorites", fn(key String) void {
+                discard key
+                syncCollection()
+            })
+            watch.Edit(fn(&held Option<favoritesWatch>) void capture(settings, id) { held = .Some(favoritesWatch { settings = settings handler = id }) })
+        }
+        None: {}
+    }
+    syncCollection()
+    const provider = favoritesProvider()
+    kept.Edit(fn(&held Option<sinty.WallpaperProvider>) void capture(provider) { held = .Some(provider.Clone()) })
+    context.AddWallpaperProvider(provider)
+}
+
+fn copyProvider(held Option<sinty.WallpaperProvider>) Option<sinty.WallpaperProvider> {
+    match held {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
+}
+
+fn stopPlugin(context plugins.PluginContext) void {
+    const taken = kept.Edit(fn(&held Option<sinty.WallpaperProvider>) Option<sinty.WallpaperProvider> {
+        const provider = copyProvider(held)
+        held = .None
+        provider
+    })
+    match taken {
+        Some(provider): context.RemoveWallpaperProvider(provider)
+        None: {}
+    }
+    watch.Edit(fn(&held Option<favoritesWatch>) void {
+        match held {
+            Some(following): following.settings.Disconnect(following.handler)
+            None: {}
+        }
+        held = .None
+    })
+    removeManifest()
+}
+
+fn settingsPage() Option<sit.WidgetRef> { .None }
+
+extern c fn ModuleAbi() u32 as sinty_module_abi { 1 }
+
+extern c fn PluginEntry() String as singularity_photos_wallpapers_plugin {
+    plugins.NewShellPlugin(plugins.ShellPluginActions {
+        Activate = startPlugin
+        Deactivate = stopPlugin
+        SettingsWidget = settingsPage
+    }).Handle()
+}

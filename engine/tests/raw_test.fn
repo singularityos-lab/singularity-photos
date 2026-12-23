@@ -1,0 +1,534 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.format
+import std.io
+
+fn near(got f64, want f64, tolerance f64, what String) void {
+    if num.Abs(got - want) > tolerance { panic(what + ": got " + num.Fixed(got, 6) + " want " + num.Fixed(want, 6)) }
+}
+
+fn note(line String) void { io.Print("# " + line + "\n") }
+
+fn pixel(r f64, g f64, b f64) imaging.Rgba { imaging.Rgba { R = r G = g B = b A = 1.0 } }
+
+fn filled(w i32, h i32, colour imaging.Rgba) imaging.FloatImage {
+    var image = imaging.NewFloatImage(w, h)
+    image.Fill(colour.R, colour.G, colour.B, colour.A)
+    image
+}
+
+fn scene(w i32, h i32) imaging.FloatImage {
+    var image = imaging.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const fx = f64.From(x) / f64.From(w)
+            const fy = f64.From(y) / f64.From(h)
+            var colour = pixel(0.15 + 0.6 * fx, 0.2 + 0.5 * fy, num.Clamp(0.1 + 0.4 * (1.0 - fx) * fy + 0.2 * num.Sin(fx * 6.0), 0.0, 1.0))
+            if x > w / 2 && y > h / 3 && y < h / 3 + h / 6 { colour = pixel(0.8, 0.3, 0.1) }
+            image.SetPixel(x, y, colour)
+        }
+    }
+    image
+}
+
+fn channelAt(image imaging.FloatImage, x i32, y i32, c i32) f64 { image.Data.At(image.Offset(x, y) + c) }
+
+fn mosaic(image imaging.FloatImage, p CfaPattern) num.Floats {
+    var cfa = num.NewFloats(image.PixelCount())
+    for y in range(0, image.Height, 1) {
+        for x in range(0, image.Width, 1) {
+            const c = num.Int(p.Colors.At(y % p.Height * p.Width + x % p.Width))
+            cfa.Set(y * image.Width + x, channelAt(image, x, y, c))
+        }
+    }
+    cfa
+}
+
+fn meanError(a imaging.FloatImage, b imaging.FloatImage, border i32) f64 {
+    var sum = 0.0
+    var n = 0
+    for y in range(border, a.Height - border, 1) {
+        for x in range(border, a.Width - border, 1) {
+            for c in range(0, 3, 1) { sum += num.Abs(channelAt(a, x, y, c) - channelAt(b, x, y, c)) }
+            n += 3
+        }
+    }
+    sum / f64.From(n)
+}
+
+fn sixteenBits(value i64) f64 { f64.From(value % 65536) }
+
+test "/raw/ljpeg" {
+    for comps in [1, 2, 3] {
+        const w = 37
+        const h = 23
+        var samples = num.NewFloats(w * h * comps)
+        var seed i64 = 7
+        for i in range(0, samples.Len(), 1) {
+            seed = (seed * 1103515245 + 12345) % 4294967296
+            const loud = seed / 256 % 65536
+            const quiet = 1000 + i64.From(i) * 3 + seed / 1048576 % 64
+            samples.Set(i, sixteenBits(if i % 5 == 0 { loud } else { quiet }))
+        }
+        samples.Set(0, 65535.0)
+        samples.Set(1, 0.0)
+        const encoded = EncodeLosslessJpeg(samples, w, h, comps, 16)
+        const decoded = DecodeLosslessJpeg(encoded, 0, encoded.Len()) else error { panic(error.Message()) }
+        verify(decoded.Width == w && decoded.Height == h && decoded.Components == comps, "size and components")
+        for i in range(0, samples.Len(), 1) { verify(decoded.Data.At(i) == samples.At(i), "every sample survives") }
+    }
+}
+
+test "/raw/demosaic" {
+    const src = scene(96, 64)
+    const pattern = BayerPattern("RGGB")
+    const cfa = mosaic(src, pattern)
+    const plain = meanError(src, DemosaicBilinear(cfa, 96, 64, pattern), 3)
+    const fine = meanError(src, Demosaic(cfa, 96, 64, pattern, "ppg"), 3)
+    note("demosaic mean error bilinear " + num.Fixed(plain, 5) + " ppg " + num.Fixed(fine, 5))
+    verify(plain < 0.02, "bilinear error")
+    verify(fine < 0.02, "ppg error")
+    var edges = imaging.NewFloatImage(96, 64)
+    for y in range(0, 64, 1) {
+        for x in range(0, 96, 1) {
+            const dx = f64.From(x) - 48.3
+            const dy = f64.From(y) - 31.7
+            const disc = if num.Sqrt(dx * dx + dy * dy) < 20.0 { 0.8 } else { 0.15 }
+            const l = disc + if x / 7 % 2 == 0 { 0.05 } else { 0.0 }
+            edges.SetPixel(x, y, pixel(l * 0.9, l, l * 0.6))
+        }
+    }
+    const sharp = mosaic(edges, pattern)
+    const plainEdges = meanError(edges, DemosaicBilinear(sharp, 96, 64, pattern), 3)
+    const fineEdges = meanError(edges, Demosaic(sharp, 96, 64, pattern, "ppg"), 3)
+    note("demosaic edges bilinear " + num.Fixed(plainEdges, 5) + " ppg " + num.Fixed(fineEdges, 5))
+    verify(fineEdges < plainEdges, "ppg keeps edges better")
+    for name in ["BGGR", "GRBG", "GBRG"] {
+        const other = BayerPattern(name)
+        verify(meanError(src, Demosaic(mosaic(src, other), 96, 64, other, "ppg"), 3) < 0.02, name)
+    }
+    const colours = [1, 1, 0, 1, 1, 2, 1, 1, 2, 1, 1, 0, 2, 0, 1, 0, 2, 1, 1, 1, 2, 1, 1, 0, 1, 1, 0, 1, 1, 2, 0, 2, 1, 2, 0, 1]
+    var plane = num.NewFloats(36)
+    var at = 0
+    for colour in colours {
+        plane.Set(at, f64.From(colour))
+        at += 1
+    }
+    const xtrans = CfaPattern { Width = 6 Height = 6 Colors = plane }
+    verify(meanError(src, Demosaic(mosaic(src, xtrans), 96, 64, xtrans, "ppg"), 4) < 0.03, "six by six pattern")
+}
+
+fn sensor($camera imaging.FloatImage) RawData {
+    var raw = NewDngRawData($camera)
+    raw.ColorMatrix1 = imaging.Matrix3Invert(imaging.Rec709().ToXyz())
+    raw.Temperature1 = 6504.0
+    raw.XyzToCamera = raw.ColorMatrix1.Copy()
+    raw
+}
+
+test "/raw/white-balance" {
+    var raw = sensor(imaging.NewFloatImage(4, 4))
+    const daylight = TemperatureFor(raw, Multipliers { R = 1.0 G = 1.0 B = 1.0 })
+    note("D65 neutral reads as " + num.Fixed(daylight.Temperature, 0) + " K tint " + num.Fixed(daylight.Tint, 1))
+    near(daylight.Temperature, 6504.0, 150.0, "D65 temperature")
+    verify(daylight.Tint > 0.0 && daylight.Tint < 20.0, "D65 tint")
+    const neutral = MultipliersAt(raw, daylight.Temperature, daylight.Tint)
+    near(neutral.R, 1.0, 0.01, "D65 r")
+    near(neutral.B, 1.0, 0.01, "D65 b")
+    const warm = MultipliersAt(raw, 3000.0, 0.0)
+    const cool = MultipliersAt(raw, 8000.0, 0.0)
+    verify(warm.B > cool.B, "blue rises in warm light")
+    verify(warm.R < cool.R, "red falls in warm light")
+    const magenta = MultipliersAt(raw, 5000.0, 30.0)
+    const middle = MultipliersAt(raw, 5000.0, 0.0)
+    verify(magenta.R / magenta.G > middle.R / middle.G, "tint")
+    for t in [2500.0, 3200.0, 4300.0, 5500.0, 7000.0, 9500.0, 15000.0] {
+        for tint in [-40.0, 0.0, 25.0] {
+            const found = TemperatureFor(raw, MultipliersAt(raw, t, tint))
+            near(found.Temperature, t, t * 0.02, "temperature")
+            near(found.Tint, tint, 2.0, "tint")
+        }
+    }
+    raw.AsShotMultipliers = Multipliers { R = 2.0 G = 1.0 B = 1.5 }
+    const shot = MultipliersFor(raw, "as-shot", 0.0, 0.0)
+    near(shot.R, 2.0, 1e-9, "as shot r")
+    near(shot.B, 1.5, 1e-9, "as shot b")
+    near(MultipliersFor(raw, "tungsten", 0.0, 0.0).R, MultipliersAt(raw, 2850.0, 0.0).R, 1e-9, "tungsten")
+}
+
+test "/raw/develop-neutral" {
+    const raw = sensor(filled(8, 8, pixel(0.25, 0.5, 0.4)))
+    const made = DevelopRaw(raw, Multipliers { R = 2.0 G = 1.0 B = 1.25 }, "clip").Pixel(3, 3)
+    near(made.R, made.G, 1e-3, "neutral r")
+    near(made.B, made.G, 1e-3, "neutral b")
+    near(made.G, 0.5, 0.02, "neutral level")
+}
+
+test "/raw/highlights" {
+    var camera = filled(64, 64, pixel(0.2, 0.4, 0.3))
+    for y in range(20, 40, 1) {
+        for x in range(20, 40, 1) { camera.SetPixel(x, y, pixel(0.5, 1.0, 0.75)) }
+    }
+    const whole = Multipliers { R = 1.0 G = 1.0 B = 1.0 }
+    var rebuilt = camera.Copy()
+    ReconstructHighlights(&rebuilt, whole, "reconstruct")
+    const found = rebuilt.Pixel(30, 30)
+    verify(found.G >= 1.0, "green stays bright")
+    near(found.R / found.G, 0.5, 0.05, "recovered ratio r")
+    near(found.B / found.G, 0.75, 0.05, "recovered ratio b")
+    var clipped = camera.Copy()
+    ReconstructHighlights(&clipped, Multipliers { R = 0.9 G = 1.0 B = 1.0 }, "clip")
+    near(clipped.Pixel(30, 30).G, 0.9, 1e-6, "clip")
+    var blended = camera.Copy()
+    ReconstructHighlights(&blended, whole, "blend")
+    const mixed = blended.Pixel(30, 30)
+    verify(mixed.R > 0.5 && mixed.B > 0.75, "blend")
+}
+
+fn rawFolder() String {
+    const folder = gio.GetTmpDir() + "/photos-raw-tests"
+    discard gio.MkdirWithParents(folder, 448)
+    folder
+}
+
+fn writeFixture(name String, data num.Octets) String {
+    const path = rawFolder() + "/" + name
+    match WriteFile(path, data) {
+        Ok: {}
+        Err(error): { panic(error.Message()) }
+    }
+    path
+}
+
+fn bodyMetadata() PhotoMetadata {
+    var meta = NewPhotoMetadata()
+    meta.Make = "Singularity"
+    meta.Model = "Test Body"
+    meta
+}
+
+fn testLayout(lossless bool) CfaLayout {
+    CfaLayout {
+        Pattern = "RGGB"
+        ColorMatrix = imaging.Matrix3Invert(imaging.Rec709().ToXyz())
+        AsShotNeutral = num.NumbersOf([0.5, 1.0, 0.8])
+        LosslessJpeg = lossless
+        Black = 512
+        White = 16383
+    }
+}
+
+fn rawOf(photo DecodedPhoto) RawData {
+    match photo.Raw {
+        Some(raw): raw.Copy()
+        None: { panic("the photo is not raw") }
+    }
+}
+
+fn checkCfa(lossless bool) void {
+    const w = 128
+    const h = 96
+    const src = scene(w, h)
+    const data = CfaDngBytes(mosaic(src, BayerPattern("RGGB")), w, h, testLayout(lossless), bodyMetadata())
+    const name = if lossless { "cfa-ljpeg.dng" } else { "cfa.dng" }
+    const path = writeFixture(name, data)
+    verify(dngHandles("cfa.dng", data.Slice(0, 8)), "the decoder takes the file")
+    const photo = DecodeDng(path, 0) else error { panic(error.Message()) }
+    verify(photo.Image.Width == w && photo.Image.Height == h, "size")
+    const raw = rawOf(photo)
+    near(raw.AsShotMultipliers.R, 2.0, 1e-6, "as shot r")
+    near(raw.AsShotMultipliers.B, 1.25, 1e-6, "as shot b")
+    verify(raw.CfaPattern == "RGGB", "pattern")
+    verify(raw.CameraModel == "Singularity Test CFA", "camera model")
+    const err = meanError(src, raw.Camera, 3)
+    note("dng " + name + " camera error " + num.Fixed(err, 5))
+    verify(err < 0.02, "camera error")
+    verify(photo.Meta.Make == "Singularity", "maker")
+    const half = DecodeDng(path, 48) else error { panic(error.Message()) }
+    verify(num.MaxInt(half.Image.Width, half.Image.Height) <= 48, "smaller decode")
+    verify(half.FullWidth == w, "full width")
+    if !LibRawAvailable() {
+        note("libraw not available, skipped comparison")
+        return
+    }
+    const other = DecodeLibRaw(path, 0) else error { panic("libraw: " + error.Message()) }
+    const theirs = rawOf(other)
+    note("libraw " + LibRawVersion() + " size " + format.I32(theirs.Camera.Width) + "x" + format.I32(theirs.Camera.Height) + " mul " + num.Fixed(theirs.AsShotMultipliers.R, 3) + " " + num.Fixed(theirs.AsShotMultipliers.B, 3))
+    verify(theirs.Camera.Width == w && theirs.Camera.Height == h, "libraw size")
+    near(theirs.AsShotMultipliers.R, 2.0, 0.01, "libraw r mul")
+    near(theirs.AsShotMultipliers.B, 1.25, 0.01, "libraw b mul")
+    const cameras = meanError(raw.Camera, theirs.Camera, 4)
+    note("libraw vs own camera error " + num.Fixed(cameras, 5))
+    verify(cameras < 0.02, "libraw camera error")
+    const working = meanError(photo.Image, other.Image, 4)
+    note("libraw vs own working error " + num.Fixed(working, 5))
+    verify(working < 0.03, "libraw working error")
+}
+
+test "/raw/dng-cfa" { checkCfa(false) }
+
+test "/raw/dng-cfa-ljpeg" { checkCfa(true) }
+
+test "/raw/damaged" {
+    const dng = CfaDngBytes(mosaic(scene(64, 48), BayerPattern("RGGB")), 64, 48, testLayout(true), NewPhotoMetadata())
+    var samples = num.NewFloats(16 * 8)
+    for i in range(0, samples.Len(), 1) { samples.Set(i, f64.From(i * 97)) }
+    const jpeg = EncodeLosslessJpeg(samples, 16, 8, 1, 16)
+    var random = num.NewRandom(3)
+    for round in range(0, 300, 1) {
+        var a = jpeg.Slice(0, jpeg.Len())
+        var d = dng.Slice(0, dng.Len())
+        const flips = 1 + random.IntRange(0, 6)
+        for _i in range(0, flips, 1) {
+            const first = random.IntRange(0, num.MinInt(a.Len(), 80))
+            a.Set(first, random.IntRange(0, 256))
+            const reach = if round % 2 == 0 { num.MinInt(d.Len(), 1024) } else { d.Len() }
+            const second = random.IntRange(0, reach)
+            d.Set(second, random.IntRange(0, 256))
+        }
+        if round % 3 == 0 {
+            const kept = random.IntRange(2, a.Len())
+            a.Resize(kept)
+        }
+        match DecodeLosslessJpeg(a, 0, a.Len()) {
+            Ok(_): {}
+            Err(_): {}
+        }
+        match DecodeDng(writeFixture("damaged.dng", d), 0) {
+            Ok(_): {}
+            Err(_): {}
+        }
+    }
+}
+
+test "/raw/dng-linear" {
+    var src = scene(40, 30)
+    src.SetPixel(5, 5, pixel(3.5, 2.0, 0.25))
+    for wide in [true, false] {
+        const name = if wide { "linear32.dng" } else { "linear16.dng" }
+        const path = writeFixture(name, LinearDngBytes(src, NewPhotoMetadata(), wide))
+        const photo = DecodeDng(path, 0) else error { panic(error.Message()) }
+        const raw = rawOf(photo)
+        verify(raw.CfaPattern == "linear", "pattern")
+        const err = meanError(src, photo.Image, 0)
+        note(name + " error " + num.Fixed(err, 6))
+        if wide {
+            verify(err < 2e-4, "float error")
+            near(photo.Image.Pixel(5, 5).R, 3.5, 2e-3, "hdr value survives")
+        } else {
+            verify(err < 3e-3, "16-bit error")
+        }
+        if LibRawAvailable() && !wide {
+            match DecodeLibRaw(path, 0) {
+                Ok(other): {
+                    const gap = meanError(raw.Camera, rawOf(other).Camera, 0)
+                    note("libraw linear dng error " + num.Fixed(gap, 5))
+                    verify(gap < 0.01, "libraw linear error")
+                }
+                Err(error): { note("libraw linear dng: " + error.Message()) }
+            }
+        }
+    }
+}
+
+fn putWord(&run num.Octets, value i64) void {
+    for shift in [16777216, 65536, 256, 1] { run.Push(num.IntOf(value / i64.From(shift) % 256)) }
+}
+
+test "/raw/dng-opcodes" {
+    const w = 41
+    const h = 31
+    var t = NewTiffWriter()
+    var version = num.NewOctets(0)
+    for part in [1, 4, 0, 0] { version.Push(part) }
+    t.SetLong(254, [0])
+    t.SetByte(50706, version)
+    t.SetLong(256, [i64.From(w)])
+    t.SetLong(257, [i64.From(h)])
+    t.SetShort(258, [16, 16, 16])
+    t.SetShort(259, [1])
+    t.SetShort(262, [34892])
+    t.SetShort(277, [3])
+    var strip = num.NewOctets(w * h * 6)
+    for i in range(0, w * h * 3, 1) {
+        strip.Set(i * 2, 0xFF)
+        strip.Set(i * 2 + 1, 0x7F)
+    }
+    t.SetStrip(strip)
+    t.SetLong(50717, [65535])
+    t.SetSrational(50721, XyzToWorking())
+    t.SetRational(50728, num.NumbersOf([1.0, 1.0, 1.0]))
+    var ops = num.NewOctets(0)
+    for word in [1, 3, 0x01030000, 0, 56] { putWord(&ops, i64.From(word)) }
+    const highHalves [7]i64 = [3219128320, 0, 0, 0, 0, 1071644672, 1071644672]
+    for half in highHalves {
+        putWord(&ops, half)
+        putWord(&ops, 0)
+    }
+    t.SetUndefined(51022, ops)
+    const photo = DecodeDng(writeFixture("opcode.dng", t.Build()), 0) else error { panic(error.Message()) }
+    const camera = rawOf(photo).Camera.Share()
+    near(camera.Pixel(20, 15).G, 0.5, 0.01, "center unchanged")
+    near(camera.Pixel(0, 0).G, 0.5 * (1.0 - 0.5 * 0.95), 0.03, "corner gain")
+}
+
+test "/raw/codecs" {
+    const path = writeFixture("dispatch.dng", LinearDngBytes(scene(8, 8), NewPhotoMetadata(), true))
+    const photo = LoadPhoto(path, 0) else error { panic(error.Message()) }
+    verify(photo.Format == "dng", "format")
+    verify(IsRawName("IMG_0001.CR3"), "raw name")
+    const kind = DecoderFor("a.nef")
+    match kind {
+        LibRaw: {}
+        _: { panic("a.nef belongs to LibRaw") }
+    }
+    if !LibRawAvailable() {
+        match DecodeLibRaw(path, 0) {
+            Ok(_): { panic("the call should fail") }
+            Err(_): {}
+        }
+    }
+}
+
+fn lensXml() String {
+    "<lensdatabase version=\"1\">\n<lens><maker>Canon</maker><model>Canon EF-S 18-135mm f/3.5-5.6 IS STM</model><mount>Canon EF-S</mount><cropfactor>1.611</cropfactor>\n<calibration>\n<distortion model=\"ptlens\" focal=\"18\" a=\"0.01\" b=\"-0.05\" c=\"0\"/>\n<distortion model=\"ptlens\" focal=\"135\" a=\"0\" b=\"0.01\" c=\"0\"/>\n<tca model=\"linear\" focal=\"18\" kr=\"1.0003\" kb=\"0.9998\"/>\n<vignetting model=\"pa\" focal=\"18\" aperture=\"3.5\" distance=\"10\" k1=\"-0.5\" k2=\"0.1\" k3=\"0\"/>\n<vignetting model=\"pa\" focal=\"18\" aperture=\"8\" distance=\"10\" k1=\"-0.2\" k2=\"0\" k3=\"0\"/>\n</calibration></lens></lensdatabase>"
+}
+
+fn figures(found Option<num.Numbers>) num.Numbers {
+    match found {
+        Some(list): list.Copy()
+        None: { panic("the lens has no such calibration") }
+    }
+}
+
+test "/raw/lens" {
+    var m = NewLensModel()
+    near(m.Distort(0.7), 0.7, 1e-12, "no distortion")
+    m.Distortion = .Poly3
+    m.D1 = 0.05
+    near(m.Distort(1.0), 1.0, 1e-12, "the corner stays")
+    verify(m.Distort(0.5) < 0.5, "poly3")
+    const list = ParseLenses(lensXml(), "")
+    verify(list.Len() == 1, "one lens")
+    AddLenses(list)
+    const found = FindLens("EF-S18-135mm f/3.5-5.6 IS STM", "Canon") else { panic("the lens is not found") }
+    near(figures(found.Interpolate("distortion", 76.5, 0.0)).At(1), (-0.05 + 0.01) / 2.0, 1e-9, "distortion between focals")
+    near(figures(found.Interpolate("vignetting", 18.0, 8.0)).At(0), -0.2, 1e-9, "vignetting at f/8")
+    var image = imaging.NewFloatImage(81, 61)
+    var vm = NewLensModel()
+    vm.HasVignetting = true
+    vm.V1 = -0.5
+    vm.V2 = 0.1
+    vm.V3 = 0.0
+    const cx = 40.5
+    const cy = 30.5
+    const hd = num.Sqrt(cx * cx + cy * cy)
+    for y in range(0, 61, 1) {
+        for x in range(0, 81, 1) {
+            const dx = (f64.From(x) + 0.5 - cx) / hd
+            const dy = (f64.From(y) + 0.5 - cy) / hd
+            const r2 = dx * dx + dy * dy
+            const c = 0.5 * (1.0 - 0.5 * r2 + 0.1 * r2 * r2)
+            image.SetPixel(x, y, pixel(c, c, c))
+        }
+    }
+    near(ApplyLensModel(image, vm).Pixel(0, 0).R, 0.5, 1e-3, "vignetting corner")
+    var meta = NewPhotoMetadata()
+    meta.Make = "Canon"
+    meta.Lens = "EF-S18-135mm f/3.5-5.6 IS STM"
+    meta.FocalLength = 18.0
+    meta.Aperture = 3.5
+    var settings = NewDevelopSettings()
+    verify(!LensNeeded(settings), "nothing to correct")
+    settings.Set("lens.profile", 1.0)
+    verify(LensNeeded(settings), "profile asked")
+    const model = LensModelFor(settings, meta)
+    match model.Distortion {
+        Ptlens: {}
+        _: { panic("the profile uses ptlens") }
+    }
+    near(model.V1, -0.5, 1e-9, "profile vignetting")
+    const ids = FindLensProfiles(meta)
+    verify(ids.Len() >= 1 && ids.At(0) == found.Id(), "profile list")
+    settings.Set("lens.ca.red", 1.0)
+    verify(ApplyLens(filled(64, 64, pixel(0.5, 0.5, 0.5)), settings, meta).Width == 64, "size after correction")
+}
+
+test "/raw/dcp" {
+    var t = NewTiffWriter()
+    t.SetAscii(50708, "Test Body")
+    t.SetSrational(50721, imaging.Matrix3Invert(imaging.Rec709().ToXyz()))
+    t.SetShort(50778, [21])
+    t.SetAscii(50936, "Test Standard")
+    var data = t.Build()
+    data.Set(2, 0x52)
+    data.Set(3, 0x43)
+    const profile = ParseDcpProfile(data) else error { panic(error.Message()) }
+    verify(profile.Name == "Test Standard", "name")
+    verify(profile.CameraModel == "Test Body", "camera")
+    near(profile.Temperature1, 6504.0, 1.0, "temperature")
+    verify(profile.HueSatMap1.IsNone(), "no hue map")
+}
+
+fn putLow(&run num.Octets, value i64, count i32) void {
+    var rest = value
+    for _i in range(0, count, 1) {
+        run.Push(num.IntOf(rest % 256))
+        rest = rest / 256
+    }
+}
+
+/// Writes a profile whose hue map is stored as little endian floats.
+fn floatMapProfile() num.Octets {
+    var map = num.NewOctets(0)
+    for _i in range(0, 12, 1) {
+        for value in [30.0, 1.0, 1.0] { putLow(&map, i64.From(num.SingleBits(value)), 4) }
+    }
+    const matrix = imaging.Matrix3Invert(imaging.Rec709().ToXyz())
+    var out = num.NewOctets(0)
+    for part in [73, 73, 0x52, 0x43] { out.Push(part) }
+    putLow(&out, 8, 4)
+    const n = 3
+    const start = i64.From(8 + 2 + n * 12 + 4)
+    putLow(&out, i64.From(n), 2)
+    putLow(&out, 50721, 2)
+    putLow(&out, 10, 2)
+    putLow(&out, 9, 4)
+    putLow(&out, start, 4)
+    putLow(&out, 50937, 2)
+    putLow(&out, 4, 2)
+    putLow(&out, 3, 4)
+    putLow(&out, start + 72, 4)
+    putLow(&out, 50938, 2)
+    putLow(&out, 11, 2)
+    putLow(&out, i64.From(map.Len() / 4), 4)
+    putLow(&out, start + 84, 4)
+    putLow(&out, 0, 4)
+    for i in range(0, 9, 1) {
+        const scaled = num.Int64(num.Round(matrix.At(i) * 1000000.0))
+        putLow(&out, if scaled < 0 { scaled + 4294967296 } else { scaled }, 4)
+        putLow(&out, 1000000, 4)
+    }
+    putLow(&out, 6, 4)
+    putLow(&out, 2, 4)
+    putLow(&out, 1, 4)
+    out.AppendRange(map, 0, map.Len())
+    out
+}
+
+test "/raw/dcp-map" {
+    const profile = ParseDcpProfile(floatMapProfile()) else error { panic(error.Message()) }
+    verify(profile.HueSatMap1.IsSome(), "the hue map is read")
+    var image = imaging.NewFloatImage(1, 1)
+    image.SetPixel(0, 0, pixel(0.6, 0.1, 0.1))
+    const toWorking = imaging.PrimariesConversion(imaging.ProPhoto(), imaging.Rec2020())
+    imaging.Matrix3ApplyImage(toWorking, &image)
+    profile.ApplyLooks(&image)
+    imaging.Matrix3ApplyImage(imaging.Matrix3Invert(toWorking), &image)
+    const made = image.Pixel(0, 0)
+    verify(made.G > 0.3, "red turns towards yellow")
+    near(made.B, 0.1, 0.01, "hue shift keeps blue")
+}

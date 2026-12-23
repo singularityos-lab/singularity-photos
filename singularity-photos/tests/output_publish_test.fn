@@ -1,0 +1,42 @@
+package photos
+
+import sinty.cells
+import photos.model
+import sinty.platform
+import sinty.rasters
+import sinty.values
+
+fn publishTmpDir() String { scratchFolder("publish") }
+
+fn publishLedger() void {
+    discard platform.SetEnvironment("SINGULARITY_PHOTOS_PUBLISH_DIR", values.JoinPath([publishTmpDir(), "ledger"]), true)
+    const p = values.JoinPath([publishTmpDir(), "a.png"])
+    const done = values.WriteFile(p, model.EncodePng(rasters.NewFloatImageFilled(8, 8, 0.5, 0.5, 0.5, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    const file = platform.FileForPath(p)
+    const s = NewExportSettings()
+    const ledger = NewPublishLedger("account-1")
+    values.Assert(ledger.State(file, s) == PublishState.New)
+    ledger.Record(file, s, "a.jpg")
+    values.Assert(ledger.State(file, s) == PublishState.Published)
+    const done2 = ledger.Save() else fault { panic(fault.Message) }
+    discard done2
+    const reloaded = NewPublishLedger("account-1")
+    values.Assert(reloaded.Count() == 1)
+    values.Assert(cells.IsText(reloaded.RemoteName(file), "a.jpg"))
+    values.Assert(reloaded.State(file, s) == PublishState.Published)
+    values.Assert(NewPublishLedger("account-2").State(file, s) == PublishState.New)
+    const params = model.NewEditParams()
+    params.SetValue(model.Adjustment.Exposure, 0.4)
+    const got = model.EditStoreSave(file, params, "") else fault { panic(fault.Message) }
+    values.Assert(reloaded.State(file, s) == PublishState.Changed)
+    reloaded.Record(file, s, "a.jpg")
+    values.Assert(reloaded.State(file, s) == PublishState.Published)
+    const other = s.Copy()
+    other.SetQuality(50)
+    values.Assert(reloaded.State(file, other) == PublishState.Changed)
+    reloaded.Forget(file)
+    values.Assert(reloaded.State(file, s) == PublishState.New)
+}
+
+test "/output/publish/ledger" { publishLedger() }

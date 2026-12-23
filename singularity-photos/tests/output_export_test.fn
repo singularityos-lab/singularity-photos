@@ -1,0 +1,565 @@
+package photos
+
+import sinty.appcore
+import sinty.cells
+import sinty.i18n
+import photos.engine
+import photos.model
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+fn exportTmpDir() String { scratchFolder("export") }
+
+fn exportNear(got f64, want f64, tolerance f64, what String) void {
+    if numeric.Abs(got - want) > tolerance {
+        panic(what + ": got " + i18n.FormatFixed(got, 6) + " want " + i18n.FormatFixed(want, 6))
+    }
+}
+
+fn exportGradient(w i32, h i32, alpha bool) rasters.FloatImage {
+    const img = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            img.SetPixel(x, y, values.Single(f64.From(x) / f64.From(w - 1)), values.Single(f64.From(y) / f64.From(h - 1)), values.Single(f64.From((x + y) % 7) / 6.0), values.Single(f64.From(x % 4) / 3.0) if alpha else 1.0)
+        }
+    }
+    return img
+}
+
+fn exportPath(name String) String {
+    return values.JoinPath([exportTmpDir(), strings.Copy(name)])
+}
+
+fn exportLe16(d values.Octets, at i32) u16 {
+    return values.UshortOfI32(i32.From(d.At(at)) | (i32.From(d.At(at + 1)) << 8))
+}
+
+fn exportLe32(d values.Octets, at i32) u32 {
+    return ((u32.From(d.At(at)) | (u32.From(d.At(at + 1)) << 8)) | (u32.From(d.At(at + 2)) << 16)) | (u32.From(d.At(at + 3)) << 24)
+}
+
+fn exportExifAscii(tiff values.Octets, ifd u32, tag u16) Option<String> {
+    const n = i32.From(exportLe16(tiff, values.IntOfU32(ifd)))
+    for i in range(0, n, 1) {
+        const e = values.IntOfU32(ifd) + 2 + i * 12
+        if i32.From(exportLe16(tiff, e)) != i32.From(tag) continue
+        const count = exportLe32(tiff, e + 4)
+        const at = e + 8 if count <= 4 else values.IntOfU32(exportLe32(tiff, e + 8))
+        return .Some(values.TextFrom(tiff.Slice(at, values.IntOfU32(values.SubU32(values.AddU32(values.UintOfI32(at), count), 1))), 0))
+    }
+    return .None
+}
+
+fn exportExifLong(tiff values.Octets, ifd u32, tag u16) u32 {
+    const n = i32.From(exportLe16(tiff, values.IntOfU32(ifd)))
+    for i in range(0, n, 1) {
+        const e = values.IntOfU32(ifd) + 2 + i * 12
+        if i32.From(exportLe16(tiff, e)) != i32.From(tag) continue
+        const typeValue = exportLe16(tiff, e + 2)
+        return u32.From(exportLe16(tiff, e + 8)) if i32.From(typeValue) == 3 else exportLe32(tiff, e + 8)
+    }
+    return 0
+}
+
+fn exportExifRational(tiff values.Octets, ifd u32, tag u16, &num u32, &den u32) void {
+    num = 0
+    den = 0
+    const n = i32.From(exportLe16(tiff, values.IntOfU32(ifd)))
+    for i in range(0, n, 1) {
+        const e = values.IntOfU32(ifd) + 2 + i * 12
+        if i32.From(exportLe16(tiff, e)) != i32.From(tag) continue
+        const at = values.IntOfU32(exportLe32(tiff, e + 8))
+        num = exportLe32(tiff, at)
+        den = exportLe32(tiff, at + 4)
+    }
+}
+
+fn exportSampleMeta() model.PhotoMetadata {
+    const m = model.NewPhotoMetadata()
+    m.SetMake("Canon")
+    m.SetModel("Canon EOS R5")
+    m.SetLens("RF 24-70mm F2.8")
+    m.SetExposureTime(1.0 / 250.0)
+    m.SetAperture(2.8)
+    m.SetIso(400)
+    m.SetFocalLength(35.0)
+    m.SetCreator("Ada Lovelace")
+    m.SetCopyright("(c) 2026 Ada")
+    m.SetTitle("Harbour")
+    m.SetKeywords(cells.TextsOf(["sea", "boat"]))
+    m.SetHasGps(true)
+    m.SetLatitude(45.4642)
+    m.SetLongitude(-9.19)
+    m.SetAltitude(120.0)
+    m.SetDateTaken(platform.DateTimeLocal(2026, 5, 17, 10, 30, 0.0))
+    return m
+}
+
+fn exportExifBuilder() void {
+    const m = exportSampleMeta()
+    const tiff = builtExif(m, 640, 480, 300, true, true, true)
+    values.Assert(i32.From(tiff.At(0)) == 73 && i32.From(tiff.At(1)) == 73 && i32.From(tiff.At(2)) == 42)
+    const ifd0 = exportLe32(tiff, 4)
+    values.Assert(cells.IsText(exportExifAscii(tiff, ifd0, 0x010F), "Canon"))
+    values.Assert(cells.IsText(exportExifAscii(tiff, ifd0, 0x0110), "Canon EOS R5"))
+    values.Assert(cells.IsText(exportExifAscii(tiff, ifd0, 0x8298), "(c) 2026 Ada"))
+    values.Assert(exportExifLong(tiff, ifd0, 0x0112) == 1)
+    const sub = exportExifLong(tiff, ifd0, 0x8769)
+    values.Assert(sub > 0)
+    var num u32 = 0
+    var den u32 = 0
+    exportExifRational(tiff, sub, 0x829A, &num, &den)
+    values.Assert(num == 1 && den == 250)
+    exportExifRational(tiff, sub, 0x829D, &num, &den)
+    exportNear(f64.From(num) / f64.From(den), 2.8, 1e-9, "fnumber")
+    values.Assert(exportExifLong(tiff, sub, 0x8827) == 400)
+    values.Assert(cells.IsText(exportExifAscii(tiff, sub, 0x9003), "2026:05:17 10:30:00"))
+    values.Assert(cells.IsText(exportExifAscii(tiff, sub, 0xA434), "RF 24-70mm F2.8"))
+    values.Assert(exportExifLong(tiff, sub, 0xA002) == 640)
+    const gps = exportExifLong(tiff, ifd0, 0x8825)
+    values.Assert(gps > 0)
+    values.Assert(cells.IsText(exportExifAscii(tiff, gps, 0x0001), "N"))
+    values.Assert(cells.IsText(exportExifAscii(tiff, gps, 0x0003), "W"))
+    const bare = builtExif(m, 10, 10, 72, false, false, true)
+    const b0 = exportLe32(bare, 4)
+    values.Assert(exportExifAscii(bare, b0, 0x010F).IsNone())
+    values.Assert(exportExifLong(bare, b0, 0x8825) == 0)
+    values.Assert(cells.IsText(exportExifAscii(bare, b0, 0x8298), "(c) 2026 Ada"))
+    const none = model.EmbeddedMetadataBuild(m, "none", 10, 10, 72)
+    values.Assert(none.ExifTiff().Size() == 0 && none.Xmp() == "")
+}
+
+fn exportHalf() void {
+    const valuesValue = samples.SinglesOf([0.0, 1.0, -2.5, 0.10000000149011612, 65504.0, 9.999999747378752e-06, 0.3330000042915344])
+    for v in valuesValue.Items() {
+        const back = imageHalf(v)
+        exportNear(back, v, numeric.Max(numeric.Abs(v) * 0.001, 1e-7), "half")
+    }
+}
+
+fn exportExrRoundtrip() void {
+    const img = exportGradient(37, 29, true)
+    img.SetPixel(3, 3, 12.5, 0.0010000000474974513, 250.0, 1.0)
+    const compressions = cells.IntsOf([model.CompressionNone(), model.CompressionZip(), engine.ExrZipLine()])
+    for comp in compressions.Items() {
+        for half in values.FlagsOf([true, false]).Items() {
+            const p = exportPath("rt-" + format.I32(comp) + "-" + ("h" if half else "f") + ".exr")
+            const done = model.ExrWrite(img, p, half, comp, .Some(rasters.PrimariesRec2020())) else fault { panic(fault.Message) }
+            discard done
+            const back = readExr(p)
+            values.Assert(back.Image.Width == 37 && back.Image.Height == 29)
+            values.Assert(back.HasChromaticities)
+            exportNear(back.Primaries.Rx, 0.708, 1e-5, "chroma")
+            const pixels = rasters.SinglesOf(back.Image.Data)
+            var i u64 = 0
+            while i < values.UlongOfI32(img.Data().Size()) {
+                const want = img.Data().At(values.IntOfU64(i))
+                exportNear(pixels.At(values.IntOfU64(i)), want, numeric.Max(numeric.Abs(want) * 0.001, 1e-4) if half else 1e-7, "exr")
+                i = values.AddU64(i, 1)
+            }
+        }
+    }
+    values.Assert(engine.IsExr(engineOctets(values.OctetsOfInts([0x76, 0x2F, 0x31, 0x01]))))
+}
+
+fn exportPng() void {
+    const img = exportGradient(40, 30, false)
+    const icc = rasters.IccProfileDisplayP3().ToData()
+    const exif = builtExif(exportSampleMeta(), 40, 30, 300, true, false, true)
+    for depth in cells.IntsOf([8, 16]).Items() {
+        const data = model.EncodePng(img, depth, icc, exif, "", 300)
+        const p = exportPath("rt-" + format.I32(depth) + ".png")
+        const done = values.WriteFile(p, data) else fault { panic(fault.Message) }
+        discard done
+        const got = appcore.ReadTexture(p) else fault { panic(fault.Message) }
+        const tex = got
+        values.Assert(tex.GetWidth() == 40 && tex.GetHeight() == 30)
+        const back = rasters.FloatImageFromTexture(tex, false)
+        const tol = 0.5 / 255.0 + 1e-6 if depth == 8 else 1.0 / 65535.0 + 1e-6
+        for y in range(0, 30, 1) {
+            for x in range(0, 40, 1) {
+                var r = 0.0
+                var g = 0.0
+                var b = 0.0
+                var a = 0.0
+                var r2 = 0.0
+                var g2 = 0.0
+                var b2 = 0.0
+                var a2 = 0.0
+                img.GetPixel(x, y, &r, &g, &b, &a)
+                back.GetPixel(x, y, &r2, &g2, &b2, &a2)
+                exportNear(r2, r, tol, "png r")
+                exportNear(g2, g, tol, "png g")
+                exportNear(b2, b, tol, "png b")
+            }
+        }
+        const gotIcc = octetsOr(engine.IccOfPng(engineOctets(data)))
+        values.Assert(!gotIcc.IsNull() && gotIcc.Size() == icc.Size())
+        values.Assert(values.CompareBytes(gotIcc, 0, icc, 0, icc.Size()) == 0)
+        var hasExif = false
+        var i = 0
+        while i + 4 < data.Size() {
+            if i32.From(data.At(i)) == 101 && i32.From(data.At(i + 1)) == 88 && i32.From(data.At(i + 2)) == 73 && i32.From(data.At(i + 3)) == 102 {
+                hasExif = true
+            }
+            i += 1
+        }
+        values.Assert(hasExif)
+    }
+}
+
+fn exportJpeg() void {
+    const img = exportGradient(64, 48, false)
+    const icc = rasters.IccProfileAdobeRgb().ToData()
+    const meta = model.EmbeddedMetadataBuild(exportSampleMeta(), "all", 64, 48, 240)
+    const got = model.EncodeJpeg(img, 95, icc, meta.ExifTiff(), meta.Xmp(), 240) else fault { panic(fault.Message) }
+    const data = got.Clone()
+    values.Assert(i32.From(data.At(0)) == 0xFF && i32.From(data.At(1)) == 0xD8)
+    const p = exportPath("rt.jpg")
+    const done = values.WriteFile(p, data) else fault { panic(fault.Message) }
+    discard done
+    const got2 = appcore.ReadTexture(p) else fault { panic(fault.Message) }
+    const back = rasters.FloatImageFromTexture(got2, false)
+    var err = 0.0
+    var i u64 = 0
+    while i < back.PixelCount() {
+        for c in range(0, 3, 1) {
+            err += numeric.Abs(values.Single(back.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))) - img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))))
+        }
+        i = values.AddU64(i, 1)
+    }
+    err = err / values.RealOfU64(values.MulU64(back.PixelCount(), 3))
+    values.Assert(err < 0.02)
+    const gotIcc = octetsOr(engine.IccOfJpeg(engineOctets(data)))
+    values.Assert(!gotIcc.IsNull() && gotIcc.Size() == icc.Size())
+    var app1 = -1
+    var i2 = 2
+    while i2 + 10 < data.Size() {
+        if i32.From(data.At(i2)) == 0xFF && i32.From(data.At(i2 + 1)) == 0xE1 && i32.From(data.At(i2 + 4)) == 69 && i32.From(data.At(i2 + 5)) == 120 && i32.From(data.At(i2 + 6)) == 105 && i32.From(data.At(i2 + 7)) == 102 {
+            app1 = i2
+            break
+        }
+        i2 += 1
+    }
+    values.Assert(app1 > 0)
+    const tiff = data.Slice(app1 + 10, data.Size())
+    values.Assert(cells.IsText(exportExifAscii(tiff, exportLe32(tiff, 4), 0x0110), "Canon EOS R5"))
+}
+
+fn exportTiff() void {
+    const img = exportGradient(33, 21, true)
+    img.SetPixel(1, 1, 3.5, -0.25, 0.5, 1.0)
+    const icc = rasters.IccProfileProphoto().ToData()
+    for depth in cells.IntsOf([8, 16, 32]).Items() {
+        const r = NewWriteRequest(img)
+        r.SetFormat("tiff")
+        r.SetBitDepth(depth)
+        r.SetIcc(icc.Copy())
+        r.SetXmp("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>")
+        const p = exportPath("rt-" + format.I32(depth) + ".tif")
+        const done = ImageWritersWrite(r, p) else fault { panic(fault.Message) }
+        discard done
+        var w = 0
+        var h = 0
+        var bits = 0
+        var isFloat = false
+        var px = samples.NoSingles()
+        var gotIcc = values.NoOctets()
+        values.Assert(tiffRead(p, &w, &h, &bits, &isFloat, &px, &gotIcc))
+        values.Assert(w == 33 && h == 21 && bits == depth && isFloat == (depth == 32))
+        values.Assert(gotIcc.Size() == icc.Size())
+        const tol = 0.5 / 255.0 + 1e-6 if depth == 8 else (0.5 / 65535.0 + 1e-6 if depth == 16 else 1e-7)
+        var i u64 = 0
+        while i < values.UlongOfI32(img.Data().Size()) {
+            const want = img.Data().At(values.IntOfU64(i)) if depth == 32 else numeric.Clamp(img.Data().At(values.IntOfU64(i)), 0.0, 1.0)
+            exportNear(px.At(values.IntOfU64(i)), want, tol, "tiff")
+            i = values.AddU64(i, 1)
+        }
+    }
+}
+
+fn exportWebp() void {
+    const img = exportGradient(30, 20, true)
+    const r = NewWriteRequest(img)
+    r.SetFormat("webp")
+    r.SetLossless(true)
+    r.SetIcc(rasters.IccProfileSrgb().ToData())
+    r.SetExif(builtExif(exportSampleMeta(), 30, 20, 72, true, true, true))
+    const p = exportPath("rt.webp")
+    const done = ImageWritersWrite(r, p) else fault { panic(fault.Message) }
+    discard done
+    var data = values.NoOctets()
+    const got = values.ReadFile(p) else fault { panic(fault.Message) }
+    data = got.Clone()
+    var w = 0
+    var h = 0
+    var px = values.NoOctets()
+    var icc = values.NoOctets()
+    values.Assert(webpDecode(data, &w, &h, &px, &icc))
+    values.Assert(w == 30 && h == 20 && icc.Size() == r.Icc().Size())
+    const expect = img.ToRgba8(false)
+    for i in range(0, expect.Size(), 1) {
+        values.Assert(values.AbsI32(i32.From(px.At(i)) - i32.From(expect.At(i))) <= 1 || i32.From(expect.At(i / 4 * 4 + 3)) == 0)
+    }
+    const got2 = model.CodecsLoad(platform.FileForPath(p), 0) else fault { panic(fault.Message) }
+    const photo = got2.Clone()
+    values.Assert(photo.Format() == "webp" && photo.Image().Width() == 30)
+}
+
+fn exportSmooth(w i32, h i32) rasters.FloatImage {
+    const img = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            img.SetPixel(x, y, values.Single(0.20000000298023224 + values.Single(values.Single(0.6000000238418579 * f64.From(x)) / f64.From(w))), values.Single(0.30000001192092896 + values.Single(values.Single(0.4000000059604645 * f64.From(y)) / f64.From(h))), 0.5, 1.0)
+        }
+    }
+    return img
+}
+
+fn exportAvifHeic() void {
+    const img = exportSmooth(64, 48)
+    for fmt in cells.TextsOf(["avif", "heif"]).Items() {
+        const avif = fmt == "avif"
+        if !model.HeifCanEncode(avif) {
+            values.Print("# " + fmt + " encoder not available on this system\n")
+            values.Assert(ExportFormatFind(fmt).Available() == false)
+            continue
+        }
+        const r = NewWriteRequest(img)
+        r.SetFormat(strings.Copy(fmt))
+        r.SetBitDepth(10)
+        r.SetQuality(95)
+        r.SetIcc(rasters.IccProfileDisplayP3().ToData())
+        const p = exportPath("rt." + ("avif" if avif else "heic"))
+        const done = ImageWritersWrite(r, p) else fault { panic(fault.Message) }
+        discard done
+        var w = 0
+        var h = 0
+        var px = samples.NoSingles()
+        var icc = values.NoOctets()
+        var error Option<String> = .None
+        values.Assert(photoFileDecode(p, false, &w, &h, &px, &icc, &error))
+        values.Assert(w == 64 && h == 48)
+        values.Assert(icc.Size() == r.Icc().Size())
+        var err = 0.0
+        var i u64 = 0
+        while i < img.PixelCount() {
+            for c in range(0, 3, 1) {
+                err += numeric.Abs(values.Single(px.At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))) - img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))))
+            }
+            i = values.AddU64(i, 1)
+        }
+        err = err / values.RealOfU64(values.MulU64(img.PixelCount(), 3))
+        values.Print("# " + fmt + " mean error " + i18n.FormatFixed(err, 6) + "\n")
+        values.Assert(err < 0.02)
+        const got = model.CodecsLoad(platform.FileForPath(p), 0) else fault { panic(fault.Message) }
+        const photo = got.Clone()
+        values.Assert(photo.Image().Width() == 64)
+    }
+}
+
+fn exportJxl() void {
+    if !model.JxlAvailable() {
+        values.Print("# libjxl not available on this system\n")
+        return
+    }
+    const img = exportGradient(40, 24, true)
+    const r = NewWriteRequest(img)
+    r.SetFormat("jxl")
+    r.SetBitDepth(16)
+    r.SetLossless(true)
+    r.SetIcc(rasters.IccProfileSrgb().ToData())
+    const p = exportPath("rt.jxl")
+    const done = ImageWritersWrite(r, p) else fault { panic(fault.Message) }
+    discard done
+    var w = 0
+    var h = 0
+    var px = samples.NoSingles()
+    var icc = values.NoOctets()
+    var error Option<String> = .None
+    values.Assert(photoFileDecode(p, true, &w, &h, &px, &icc, &error))
+    values.Assert(w == 40 && h == 24)
+    values.Assert(icc.Size() > 0)
+    var i u64 = 0
+    while i < values.UlongOfI32(img.Data().Size()) {
+        exportNear(px.At(values.IntOfU64(i)), img.Data().At(values.IntOfU64(i)), 1.0 / 65535.0 + 1e-5, "jxl")
+        i = values.AddU64(i, 1)
+    }
+    r.SetLossless(false)
+    r.SetQuality(90)
+    r.SetBitDepth(8)
+    const done2 = ImageWritersWrite(r, exportPath("lossy.jxl")) else fault { panic(fault.Message) }
+    discard done2
+    values.Assert(photoFileDecode(exportPath("lossy.jxl"), true, &w, &h, &px, &icc, &error))
+    values.Assert(w == 40)
+    const got = model.CodecsLoad(platform.FileForPath(p), 0) else fault { panic(fault.Message) }
+    const photo = got.Clone()
+    values.Assert(photo.Format() == "jxl")
+}
+
+fn exportSettingsJson() void {
+    const s = NewExportSettings()
+    s.SetName("Mine")
+    s.SetFormat("tiff")
+    s.SetBitDepth(16)
+    s.SetWatermark(true)
+    s.SetWatermarkText("© Ada")
+    s.SetResize("megapixels")
+    s.SetMegapixels(6.5)
+    const got = ExportSettingsFromJson(s.ToJson()) else fault { panic(fault.Message) }
+    const back = got.Clone()
+    values.Assert(back.Format() == "tiff" && back.BitDepth() == 16 && back.Watermark() && back.WatermarkText() == "© Ada")
+    exportNear(back.Megapixels(), 6.5, 1e-9, "")
+    discard platform.SetEnvironment("SINGULARITY_PHOTOS_PRESET_DIR", exportPath("presets"), true)
+    const got2 = ExportPresetsSave(s) else fault { panic(fault.Message) }
+    const saved = got2.Clone()
+    values.Assert(saved.IdValue() == "user-mine")
+    const found = Find("user-mine")
+    values.Assert(!found.IsNull() && found.Settings().BitDepth() == 16)
+    values.Assert(!Find("web").IsNull() && Find("web").Builtin())
+    Remove("user-mine")
+    values.Assert(Find("user-mine").IsNull())
+}
+
+fn exportSizesAndNames() void {
+    const s = NewExportSettings()
+    var w = 0
+    var h = 0
+    s.SetResize("long")
+    s.SetResizeWidth(1000)
+    TargetSize(s, 4000, 3000, &w, &h)
+    values.Assert(w == 1000 && h == 750)
+    s.SetResize("short")
+    TargetSize(s, 4000, 3000, &w, &h)
+    values.Assert(w == 1333 && h == 1000)
+    s.SetResize("megapixels")
+    s.SetMegapixels(3.0)
+    TargetSize(s, 4000, 3000, &w, &h)
+    values.Assert(w == 2000 && h == 1500)
+    s.SetResize("percent")
+    s.SetPercent(200.0)
+    TargetSize(s, 400, 300, &w, &h)
+    values.Assert(w == 400 && h == 300)
+    s.SetNoEnlarge(false)
+    TargetSize(s, 400, 300, &w, &h)
+    values.Assert(w == 800 && h == 600)
+    s.SetResize("dimensions")
+    s.SetResizeWidth(500)
+    s.SetResizeHeight(500)
+    TargetSize(s, 4000, 3000, &w, &h)
+    values.Assert(w == 500 && h == 375)
+    const m = exportSampleMeta()
+    const n = ExpandName("{date}_{camera}_{seq:4}_{name}", platform.FileForPath("/x/IMG_1.CR3"), m, 7, 20)
+    values.Assert(n == "2026-05-17_Canon EOS R5_0007_IMG_1")
+    values.Assert(ExpandName("a/b:{name}", platform.FileForPath("/x/p.jpg"), m, 1, 1) == "a_b_p")
+}
+
+fn exportExportEngine() void {
+    const src = exportGradient(200, 100, false)
+    const sourcePath = exportPath("source.png")
+    const done = values.WriteFile(sourcePath, model.EncodePng(src, 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    const s = NewExportSettings()
+    s.SetFormat("jpeg")
+    s.SetResize("long")
+    s.SetResizeWidth(80)
+    s.SetSharpen("screen")
+    s.SetWatermark(true)
+    s.SetWatermarkText("Photos")
+    s.SetNaming("{name}-web")
+    s.SetDestination("folder")
+    s.SetFolder(exportPath("out"))
+    s.SetSubfolder("2026")
+    const calls = values.NewIntVar(0)
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(platform.FileForPath(sourcePath))
+    const files = items.Clone()
+    const calls2 = calls.Clone()
+    const results = ExportEngineRun(files, s, streams.NoCancellable(), NewExportProgress(fn(d i32, t i32, f platform.File) void capture($calls2) {
+        calls2.Set(calls2.Get() + 1)
+    }))
+    values.Assert(results.Size() == 1 && results.At(0).Ok())
+    values.Assert(cells.IsText(results.At(0).Target().GetPath(), exportPath("out/2026/source-web.jpg")))
+    values.Assert(calls.Get() >= 2)
+    const got = appcore.ReadTexture(cells.OrEmpty(results.At(0).Target().GetPath())) else fault { panic(fault.Message) }
+    const tex = got
+    values.Assert(tex.GetWidth() == 80 && tex.GetHeight() == 40)
+    const again = ExportEngineRun(files, s, streams.NoCancellable(), NoExportProgress())
+    values.Assert(again.At(0).Ok() && cells.IsText(again.At(0).Target().GetBasename(), "source-web-2.jpg"))
+    s.SetConflict("skip")
+    const skipped = ExportEngineRun(files, s, streams.NoCancellable(), NoExportProgress())
+    values.Assert(skipped.At(0).Skipped() && !skipped.At(0).Ok())
+    s.SetConflict("overwrite")
+    s.SetFormat("exr")
+    s.SetBitDepth(32)
+    s.SetColorSpace("linear-rec2020")
+    s.SetWatermark(false)
+    s.SetSharpen("none")
+    s.SetResize("none")
+    const exr = ExportEngineRun(files, s, streams.NoCancellable(), NoExportProgress())
+    values.Assert(exr.At(0).Ok())
+    const got3 = model.CodecsLoad(exr.At(0).Target(), 0) else fault { panic(fault.Message) }
+    const photo = got3.Clone()
+    const got2 = model.CodecsLoad(platform.FileForPath(sourcePath), 0) else fault { panic(fault.Message) }
+    const direct = got2.Clone()
+    values.Assert(photo.Image().Width() == 200)
+    var i u64 = 0
+    while i < values.UlongOfI32(photo.Image().Data().Size()) {
+        exportNear(photo.Image().Data().At(values.IntOfU64(i)), direct.Image().Data().At(values.IntOfU64(i)), 1e-4, "exr export")
+        i = values.AddU64(i, 97)
+    }
+    s.SetFormat("dng")
+    s.SetBitDepth(32)
+    const dng = ExportEngineRun(files, s, streams.NoCancellable(), NoExportProgress())
+    values.Assert(dng.At(0).Ok() && strings.EndsWith(cells.OrEmpty(dng.At(0).Target().GetBasename()), ".dng"))
+    const got4 = model.CodecsLoad(dng.At(0).Target(), 0) else fault { panic(fault.Message) }
+    const photo = got4.Clone()
+    const got5 = model.CodecsLoad(platform.FileForPath(sourcePath), 0) else fault { panic(fault.Message) }
+    const direct = got5.Clone()
+    values.Assert(photo.Image().Width() == 200 && photo.Image().Height() == 100)
+    var err = 0.0
+    var i u64 = 0
+    while i < photo.Image().PixelCount() {
+        for c in range(0, 3, 1) {
+            err += numeric.Abs(values.Single(photo.Image().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))) - direct.Image().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))))
+        }
+        i = values.AddU64(i, 1)
+    }
+    err = err / values.RealOfU64(values.MulU64(photo.Image().PixelCount(), 3))
+    values.Print("# dng mean error " + i18n.FormatFixed(err, 6) + "\n")
+    values.Assert(err < 0.01)
+    const items2 = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items2.Add(platform.FileForPath(exportPath("missing.png")))
+    const bad = ExportEngineRun(items2, s, streams.NoCancellable(), NoExportProgress())
+    values.Assert(!bad.At(0).Ok() && bad.At(0).Error() != "")
+}
+
+test "/output/exif" { exportExifBuilder() }
+
+test "/output/half" { exportHalf() }
+
+test "/output/exr" { exportExrRoundtrip() }
+
+test "/output/png" { exportPng() }
+
+test "/output/jpeg" { exportJpeg() }
+
+test "/output/tiff" { exportTiff() }
+
+test "/output/webp" { exportWebp() }
+
+test "/output/heif" { exportAvifHeic() }
+
+test "/output/jxl" { exportJxl() }
+
+test "/output/settings" { exportSettingsJson() }
+
+test "/output/names" { exportSizesAndNames() }
+
+test "/output/export" { exportExportEngine() }

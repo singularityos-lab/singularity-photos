@@ -1,6 +1,7 @@
 package photos
 
 import sinty
+import sinty.appcore
 import sinty.cells
 import sinty.fibers
 import sinty.i18n
@@ -68,9 +69,10 @@ fn OutputRowsChoice(title String, labels cells.List<String>, active i32, &dd Ind
 }
 
 fn OutputRowsToast(parent Option<sit.Window>, text String) void {
-    const win = unported("output_export_dialog:26", "cast from Sit.Window? to Singularity.Widgets.Window?")
-    if !win.IsNone() {
-        values.Must(win).AddLiveToast(sinty.NewLiveToast(text))
+    const window = parent else { return }
+    match sinty.AppWindowOf(window) {
+        Some(found): found.AddLiveToast(sinty.NewLiveToast(text))
+        None: {}
     }
 }
 
@@ -83,11 +85,11 @@ struct exportDialogData {
     presetDd IndexChoiceRow
     formatDd IndexChoiceRow
     qualityRow Option<sinty.SpinRow>
-    depthRow Option<sinty.ActionRow>
+    depthRow Option<sit.ListBoxRow>
     depthDd IndexChoiceRow
     losslessRow Option<sinty.SwitchRow>
     spaceDd IndexChoiceRow
-    spaceRow Option<sinty.ActionRow>
+    spaceRow Option<sit.ListBoxRow>
     iccRow Option<sinty.ActionRow>
     resizeDd IndexChoiceRow
     sizeRow Option<sinty.SpinRow>
@@ -97,15 +99,15 @@ struct exportDialogData {
     enlargeRow Option<sinty.SwitchRow>
     ppiRow Option<sinty.SpinRow>
     sharpenDd IndexChoiceRow
-    sharpenAmountRow Option<sinty.ActionRow>
+    sharpenAmountRow Option<sit.ListBoxRow>
     sharpenAmountDd IndexChoiceRow
     metadataDd IndexChoiceRow
     watermarkRow Option<sinty.SwitchRow>
-    wmKindRow Option<sinty.ActionRow>
+    wmKindRow Option<sit.ListBoxRow>
     wmKindDd IndexChoiceRow
     wmTextRow Option<sinty.EntryRow>
     wmImageRow Option<sinty.ActionRow>
-    wmPositionRow Option<sinty.ActionRow>
+    wmPositionRow Option<sit.ListBoxRow>
     wmPositionDd IndexChoiceRow
     wmOpacityRow Option<sinty.SpinRow>
     wmScaleRow Option<sinty.SpinRow>
@@ -121,7 +123,7 @@ struct exportDialogData {
     summary Option<sit.Label>
     destIds cells.List<String>
     filterIds cells.List<String>
-    filterRow Option<sinty.ActionRow>
+    filterRow Option<sit.ListBoxRow>
     filterDd IndexChoiceRow
     filterAmountRow Option<sinty.SpinRow>
     formatIds cells.List<String>
@@ -173,9 +175,9 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
 
     fn SetQualityRow(self, value sinty.SpinRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.qualityRow = .Some(value) }) }
 
-    fn DepthRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data exportDialogData) sinty.ActionRow { values.Must(data.depthRow) }) }
+    fn DepthRow(self) sit.ListBoxRow { cells.Read(self.cell, fn(data exportDialogData) sit.ListBoxRow { values.Must(data.depthRow) }) }
 
-    fn SetDepthRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.depthRow = .Some(value) }) }
+    fn SetDepthRow(self, value sit.ListBoxRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.depthRow = .Some(value) }) }
 
     fn DepthDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data exportDialogData) IndexChoiceRow { data.depthDd.Clone() }) }
 
@@ -189,9 +191,9 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
 
     fn SetSpaceDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.spaceDd = value.Clone() }) }
 
-    fn SpaceRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data exportDialogData) sinty.ActionRow { values.Must(data.spaceRow) }) }
+    fn SpaceRow(self) sit.ListBoxRow { cells.Read(self.cell, fn(data exportDialogData) sit.ListBoxRow { values.Must(data.spaceRow) }) }
 
-    fn SetSpaceRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.spaceRow = .Some(value) }) }
+    fn SetSpaceRow(self, value sit.ListBoxRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.spaceRow = .Some(value) }) }
 
     fn IccRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data exportDialogData) sinty.ActionRow { values.Must(data.iccRow) }) }
 
@@ -229,9 +231,9 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
 
     fn SetSharpenDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.sharpenDd = value.Clone() }) }
 
-    fn SharpenAmountRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data exportDialogData) sinty.ActionRow { values.Must(data.sharpenAmountRow) }) }
+    fn SharpenAmountRow(self) sit.ListBoxRow { cells.Read(self.cell, fn(data exportDialogData) sit.ListBoxRow { values.Must(data.sharpenAmountRow) }) }
 
-    fn SetSharpenAmountRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.sharpenAmountRow = .Some(value) }) }
+    fn SetSharpenAmountRow(self, value sit.ListBoxRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.sharpenAmountRow = .Some(value) }) }
 
     fn SharpenAmountDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data exportDialogData) IndexChoiceRow { data.sharpenAmountDd.Clone() }) }
 
@@ -245,9 +247,9 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
 
     fn SetWatermarkRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.watermarkRow = .Some(value) }) }
 
-    fn WmKindRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data exportDialogData) sinty.ActionRow { values.Must(data.wmKindRow) }) }
+    fn WmKindRow(self) sit.ListBoxRow { cells.Read(self.cell, fn(data exportDialogData) sit.ListBoxRow { values.Must(data.wmKindRow) }) }
 
-    fn SetWmKindRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.wmKindRow = .Some(value) }) }
+    fn SetWmKindRow(self, value sit.ListBoxRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.wmKindRow = .Some(value) }) }
 
     fn WmKindDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data exportDialogData) IndexChoiceRow { data.wmKindDd.Clone() }) }
 
@@ -261,9 +263,9 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
 
     fn SetWmImageRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.wmImageRow = .Some(value) }) }
 
-    fn WmPositionRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data exportDialogData) sinty.ActionRow { values.Must(data.wmPositionRow) }) }
+    fn WmPositionRow(self) sit.ListBoxRow { cells.Read(self.cell, fn(data exportDialogData) sit.ListBoxRow { values.Must(data.wmPositionRow) }) }
 
-    fn SetWmPositionRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.wmPositionRow = .Some(value) }) }
+    fn SetWmPositionRow(self, value sit.ListBoxRow) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.wmPositionRow = .Some(value) }) }
 
     fn WmPositionDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data exportDialogData) IndexChoiceRow { data.wmPositionDd.Clone() }) }
 
@@ -325,9 +327,9 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
 
     fn SetFilterIds(self, value cells.List<String>) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.filterIds = value.Clone() }) }
 
-    fn FilterRow(self) Option<sinty.ActionRow> { cells.Read(self.cell, fn(data exportDialogData) Option<sinty.ActionRow> { data.filterRow }) }
+    fn FilterRow(self) Option<sit.ListBoxRow> { cells.Read(self.cell, fn(data exportDialogData) Option<sit.ListBoxRow> { data.filterRow }) }
 
-    fn SetFilterRow(self, value Option<sinty.ActionRow>) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.filterRow = value }) }
+    fn SetFilterRow(self, value Option<sit.ListBoxRow>) void { self.cell.Edit(fn(&data exportDialogData) void capture(value) { data.filterRow = value }) }
 
     fn FilterDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data exportDialogData) IndexChoiceRow { data.filterDd.Clone() }) }
 
@@ -390,7 +392,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         discard savePreset.OnClicked(fn() void capture($owner) {
             owner.AskPresetName()
         })
-        unported("output_export_dialog:136", "call Singularity.Widgets.ActionRow.add_suffix on Singularity.Widgets.SelectionRow")
+        presetRow.base().Expander.Action.AddSuffix(savePreset)
         const owner2 = self.Clone()
         discard self.PresetDd().OnNotify("selected-index", fn() void capture($owner2) {
             if owner2.Syncing() return
@@ -418,7 +420,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         var result3 IndexChoiceRow = NoIndexChoiceRow()
         const outcome3 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Bit Depth"), cells.TextsOf(["8"]), 0, &result3)
         self.SetDepthDd(result3.Clone())
-        self.SetDepthRow(outcome3.base().AsWidget())
+        self.SetDepthRow(outcome3.base().Row())
         self.OnChange(self.DepthDd())
         fileGroup.AddRow(self.DepthRow().AsWidget())
         self.SetLosslessRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Lossless"), "", false))
@@ -432,7 +434,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         var result4 IndexChoiceRow = NoIndexChoiceRow()
         const outcome4 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Color Space"), self.SpaceLabels(false), 0, &result4)
         self.SetSpaceDd(result4.Clone())
-        self.SetSpaceRow(outcome4.base().AsWidget())
+        self.SetSpaceRow(outcome4.base().Row())
         fileGroup.AddRow(self.SpaceRow().AsWidget())
         self.OnChange(self.SpaceDd())
         self.SetIccRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Profile"), i18n.TrIn("singularity-photos", "Choose an ICC profile")))
@@ -475,7 +477,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         var result7 IndexChoiceRow = NoIndexChoiceRow()
         const outcome7 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Amount"), cells.TextsOf([i18n.TrIn("singularity-photos", "Low"), i18n.TrIn("singularity-photos", "Standard"), i18n.TrIn("singularity-photos", "High")]), 1, &result7)
         self.SetSharpenAmountDd(result7.Clone())
-        self.SetSharpenAmountRow(outcome7.base().AsWidget())
+        self.SetSharpenAmountRow(outcome7.base().Row())
         self.OnChange(self.SharpenAmountDd())
         sharpenGroup.AddRow(self.SharpenAmountRow().AsWidget())
         box.Append(sharpenGroup.AsWidget())
@@ -498,7 +500,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         var result9 IndexChoiceRow = NoIndexChoiceRow()
         const outcome9 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Type"), cells.TextsOf([i18n.TrIn("singularity-photos", "Text"), i18n.TrIn("singularity-photos", "Image")]), 0, &result9)
         self.SetWmKindDd(result9.Clone())
-        self.SetWmKindRow(outcome9.base().AsWidget())
+        self.SetWmKindRow(outcome9.base().Row())
         self.OnChange(self.WmKindDd())
         wmGroup.AddRow(self.WmKindRow().AsWidget())
         self.SetWmTextRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Text"), ""))
@@ -521,7 +523,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         var result10 IndexChoiceRow = NoIndexChoiceRow()
         const outcome10 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Position"), cells.TextsOf([i18n.TrIn("singularity-photos", "Top Left"), i18n.TrIn("singularity-photos", "Top"), i18n.TrIn("singularity-photos", "Top Right"), i18n.TrIn("singularity-photos", "Left"), i18n.TrIn("singularity-photos", "Center"), i18n.TrIn("singularity-photos", "Right"), i18n.TrIn("singularity-photos", "Bottom Left"), i18n.TrIn("singularity-photos", "Bottom"), i18n.TrIn("singularity-photos", "Bottom Right")]), 8, &result10)
         self.SetWmPositionDd(result10.Clone())
-        self.SetWmPositionRow(outcome10.base().AsWidget())
+        self.SetWmPositionRow(outcome10.base().Row())
         self.OnChange(self.WmPositionDd())
         wmGroup.AddRow(self.WmPositionRow().AsWidget())
         self.SetWmOpacityRow(self.Spin(wmGroup, i18n.TrIn("singularity-photos", "Opacity (%)"), 5.0, 100.0, 5.0, 60.0))
@@ -536,7 +538,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
                 fxLabels.Add(f2.Title())
             }
             var dd = NoIndexChoiceRow()
-            self.SetFilterRow(.Some(OutputRowsChoice(i18n.TrIn("singularity-photos", "Filter"), fxLabels, 0, &dd).base().AsWidget()))
+            self.SetFilterRow(.Some(OutputRowsChoice(i18n.TrIn("singularity-photos", "Filter"), fxLabels, 0, &dd).base().Row()))
             self.SetFilterDd(dd.Clone())
             self.OnChange(dd)
             fxGroup.AddRow(values.Must(self.FilterRow()).AsWidget())
@@ -760,25 +762,25 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         const f = self.Settings().FormatInfo()
         self.QualityRow().Row.SetVisible(f.HasQuality() && !self.Settings().Lossless())
         self.LosslessRow().Action.Row.SetVisible(f.CanLossless())
-        self.DepthRow().Row.SetVisible(f.Depths().Size() > 1)
-        self.SpaceRow().Row.SetVisible(self.Settings().Format() != "dng")
+        self.DepthRow().SetVisible(f.Depths().Size() > 1)
+        self.SpaceRow().SetVisible(self.Settings().Format() != "dng")
         self.IccRow().Row.SetVisible(self.Settings().ColorSpace() == "custom")
         if self.Settings().IccPath() != "" {
             self.IccRow().SetSubtitle(values.BaseName(self.Settings().IccPath()))
         }
         const r = self.Settings().Resize()
         self.SizeRow().Row.SetVisible(r == "long" || r == "short" || r == "dimensions")
-        unported("output_export_dialog:420", "assignment to Singularity.Widgets.ActionRow.title")
+        self.SizeRow().Action.SetTitle(i18n.TrIn("singularity-photos", "Width") if r == "dimensions" else i18n.TrIn("singularity-photos", "Pixels"))
         self.HeightRow().Row.SetVisible(r == "dimensions")
         self.MpRow().Row.SetVisible(r == "megapixels")
         self.PercentRow().Row.SetVisible(r == "percent")
         self.EnlargeRow().Action.Row.SetVisible(r != "none")
-        self.SharpenAmountRow().Row.SetVisible(self.Settings().Sharpen() != "none")
+        self.SharpenAmountRow().SetVisible(self.Settings().Sharpen() != "none")
         const wm = self.Settings().Watermark()
-        self.WmKindRow().Row.SetVisible(wm)
+        self.WmKindRow().SetVisible(wm)
         self.WmTextRow().Row.SetVisible(wm && self.Settings().WatermarkKind() == "text")
         self.WmImageRow().Row.SetVisible(wm && self.Settings().WatermarkKind() == "image")
-        self.WmPositionRow().Row.SetVisible(wm)
+        self.WmPositionRow().SetVisible(wm)
         self.WmOpacityRow().Row.SetVisible(wm)
         self.WmScaleRow().Row.SetVisible(wm)
         self.FolderRow().Row.SetVisible(self.Settings().Destination() == "folder" && self.Settings().PluginDestination() == "")
@@ -793,10 +795,12 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         chooser.SetTitle(i18n.TrIn("singularity-photos", "Export To"))
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.SelectFolder(.Some(owner.Clone()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseFolder(.Some(owner.base().Window), chooser) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 owner.Settings().SetFolder(cells.OrEmpty(f.GetPath()))
                 owner.FolderRow().SetSubtitle(owner.Settings().Folder())
@@ -814,14 +818,16 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         filter.AddSuffix("icc")
         filter.AddSuffix("icm")
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        chooser.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(chooser)
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.Open(.Some(owner.Clone()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(.Some(owner.base().Window), chooser) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 const got = rasters.IccProfileFromFile(cells.OrEmpty(f.GetPath())) else fault {
                     failure = .Some(fault)
@@ -847,14 +853,16 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
         filter.SetName(i18n.TrIn("singularity-photos", "Images"))
         filter.AddImageFormats()
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        chooser.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(chooser)
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.Open(.Some(owner.Clone()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(.Some(owner.base().Window), chooser) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 owner.Settings().SetWatermarkImage(cells.OrEmpty(f.GetPath()))
                 owner.WmImageRow().SetSubtitle(cells.OrEmpty(f.GetBasename()))
@@ -865,7 +873,7 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
 
     fn AskPresetName(self) void {
         const dlg = sinty.NewApplicationDialog(sinty.DefaultApplication(), "", -1, true)
-        dlg.Window.SetTransientFor(self.Clone())
+        dlg.Window.SetTransientFor(self.base().Window)
         dlg.Window.SetTitle(i18n.TrIn("singularity-photos", "Save Preset"))
         dlg.Window.SetDefaultSize(420, 200)
         const group = sinty.NewPreferencesGroup("")
@@ -951,23 +959,22 @@ struct ExportDialog implements cells.Handle<ExportDialog> {
             const results = ExportEngineRun(list2, s3, cancellable3, NewExportProgress(fn(done i32, total i32, current platform.File) void capture($owner2) {
                 const owner = owner2.Clone()
                 const current2 = current.Clone()
-                sit.GetUiDispatcher().Post(fn() void capture($owner, total, done, $current2) {
+                discard sit.AddIdle(200, fn() bool capture($owner, total, done, $current2) {
                     owner.Progress().SetFraction(f64.From(done) / f64.From(total) if total > 0 else 1.0)
                     owner.Progress().SetText(cells.OrEmpty(current2.GetBasename()))
+                    return false
                 })
             }))
-            if true {
-                if s3.PluginDestination() != "" {
-                    const owner3 = owner4.Clone()
-                    const results2 = results.Clone()
-                    const s2 = s3.Clone()
-                    const cancellable2 = cancellable3.Clone()
-                    fibers.Start(fn() void capture($owner3, $results2, $s2, $cancellable2) {
-                        owner3.Deliver(results2, s2, cancellable2)
-                    })
-                } else {
-                    owner4.Finish(results, cancellable3.IsCancelled())
-                }
+            if s3.PluginDestination() != "" {
+                const owner3 = owner4.Clone()
+                const results2 = results.Clone()
+                const s2 = s3.Clone()
+                const cancellable2 = cancellable3.Clone()
+                fibers.Start(fn() void capture($owner3, $results2, $s2, $cancellable2) {
+                    owner3.Deliver(results2, s2, cancellable2)
+                })
+            } else {
+                owner4.Finish(results, cancellable3.IsCancelled())
             }
             return
         })

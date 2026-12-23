@@ -1,6 +1,7 @@
 package photos
 
 import sinty
+import sinty.appcore
 import sinty.cells
 import sinty.fibers
 import sinty.i18n
@@ -89,7 +90,7 @@ struct slideshowWindowData {
     secondsSpin Option<sit.SpinButton>
     musicButton Option<sit.Button>
     exportProgress Option<sit.ProgressBar>
-    player Unported_Gst_Element_
+    player SlideshowMusic
     playing bool
     lastFrame i64
     tickId u32
@@ -156,9 +157,9 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
 
     fn SetExportProgress(self, value sit.ProgressBar) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.exportProgress = .Some(value) }) }
 
-    fn Player(self) Unported_Gst_Element_ { cells.Read(self.cell, fn(data slideshowWindowData) Unported_Gst_Element_ { data.player }) }
+    fn Player(self) SlideshowMusic { cells.Read(self.cell, fn(data slideshowWindowData) SlideshowMusic { data.player.Clone() }) }
 
-    fn SetPlayer(self, value Unported_Gst_Element_) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.player = value }) }
+    fn SetPlayer(self, value SlideshowMusic) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.player = value.Clone() }) }
 
     fn Playing(self) bool { cells.Read(self.cell, fn(data slideshowWindowData) bool { data.playing }) }
 
@@ -273,7 +274,7 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
         self.SetHideId(sit.AddTimeoutSeconds(0, 3, fn() bool capture($owner) {
             owner.SetHideId(0)
             if owner.Playing() {
-                discard sinty.Tween(owner.Controls(), "opacity", 0.0, sinty.Duration.Large, sinty.Curve.Exit)
+                discard sinty.Tween(sinty.WidgetProperties(owner.Controls()), "opacity", 0.0, sinty.DurationMs(.Large), sinty.Curve.Exit)
             }
             return false
         }))
@@ -308,13 +309,11 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
                     None: {}
                 }
             }
-            if true {
-                if serial != owner.LoadSerial() return
-                owner.Spinner().SetSpinning(false)
-                owner.Spinner().SetVisible(false)
-                owner.Stage().SetCompositor(comp.Clone())
-                owner.Stage().base.QueueDraw()
-            }
+            if serial != owner.LoadSerial() return
+            owner.Spinner().SetSpinning(false)
+            owner.Spinner().SetVisible(false)
+            owner.Stage().SetCompositor(comp.Clone())
+            owner.Stage().base.QueueDraw()
             return
         })
     }
@@ -323,8 +322,8 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
         self.SetPlaying(!self.Playing())
         self.PlayButton().SetIconName("media-playback-pause-symbolic" if self.Playing() else "media-playback-start-symbolic")
         self.PlayButton().SetTooltipText(i18n.TrIn("singularity-photos", "Pause (Space)") if self.Playing() else i18n.TrIn("singularity-photos", "Play (Space)"))
-        if !self.Player().IsNone() {
-            unported("output_slideshow_window:207", "call Gst.Element.set_state on Gst.Element?")
+        if !self.Player().IsNull() {
+            self.Player().SetPlaying(self.Playing())
         }
         self.RevealControls()
     }
@@ -346,14 +345,16 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
         filter.SetName(i18n.TrIn("singularity-photos", "Audio"))
         filter.AddMimeType("audio/*")
         const filters = sinty.NewFileFilters()
-        filters.Append(filter)
-        chooser.SetFilters(filters)
+        filters.Add(filter)
+        filters.Apply(chooser)
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.Open(.Some(owner.Clone()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseOpen(.Some(owner.base()), chooser) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 owner.Spec().SetMusic(cells.OrEmpty(f.GetPath()))
                 owner.MusicButton().SetTooltipText(cells.OrEmpty(f.GetBasename()))
@@ -366,20 +367,13 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
     fn StartMusic(self) void {
         self.StopMusic()
         if self.Spec().Music() == "" return
-        self.SetPlayer(unported("output_slideshow_window:243", "function Gst.ElementFactory.make"))
-        if self.Player().IsNone() return
-        unported("output_slideshow_window:245", "call GLib.Object.set on Gst.Element?")
-        unported("output_slideshow_window:246", "call GLib.Object.set on Gst.Element?")
-        const bus = unported("output_slideshow_window:247", "call Gst.Pipeline.get_bus on Gst.Pipeline")
-        unported("output_slideshow_window:248", "call Gst.Bus.add_signal_watch on Gst.Bus")
-        unported("output_slideshow_window:249", "signal Gst.Bus.message")
-        unported("output_slideshow_window:252", "call Gst.Element.set_state on Gst.Element?")
+        self.SetPlayer(StartSlideshowMusic(cells.OrEmpty(platform.UriOfPath(self.Spec().Music())), self.Playing()))
     }
 
     fn StopMusic(self) void {
-        if self.Player().IsNone() return
-        unported("output_slideshow_window:257", "call Gst.Element.set_state on Gst.Element?")
-        self.SetPlayer(.None)
+        if self.Player().IsNull() return
+        self.Player().Stop()
+        self.SetPlayer(NoSlideshowMusic())
     }
 
     fn ChooseVideoTarget(self) void {
@@ -394,10 +388,12 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
         const owner = self.Clone()
         const containers2 = containers.Clone()
         fibers.Start(fn() void capture(chooser, $owner, $containers2) {
-            const outcome = chooser.Save(.Some(owner.Clone()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseSave(.Some(owner.base()), chooser) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 var path = f.GetPath()
                 const container = "webm" if strings.EndsWith(values.Down(cells.OrEmpty(path)), ".webm") && containers2.Contains("webm") else containers2.At(0)
@@ -433,8 +429,9 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
                 const owner2 = owner3.Clone()
                 const done = Export(list2, copy2, 1920, 1080, 30, container2, path2, streams.NoCancellable(), NewSlideshowProgress(fn(f f64) void capture($owner2) {
                     const owner = owner2.Clone()
-                    sit.GetUiDispatcher().Post(fn() void capture($owner, f) {
+                    discard sit.AddIdle(200, fn() bool capture($owner, f) {
                         owner.ExportProgress().SetFraction(f)
+                        return false
                     })
                 })) else fault {
                     failure = .Some(fault)
@@ -449,10 +446,8 @@ struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
                 }
                 None: {}
             }
-            if true {
-                owner3.ExportProgress().SetVisible(false)
-                OutputRowsToast(.Some(owner3.ParentWindow()), i18n.Fill1(i18n.TrIn("singularity-photos", "Saved %s"), values.BaseName(path2)) if error.IsNone() else i18n.Fill1(i18n.TrIn("singularity-photos", "Can't export the video: %s"), cells.OrEmpty(error)))
-            }
+            owner3.ExportProgress().SetVisible(false)
+            OutputRowsToast(.Some(owner3.ParentWindow()), i18n.Fill1(i18n.TrIn("singularity-photos", "Saved %s"), values.BaseName(path2)) if error.IsNone() else i18n.Fill1(i18n.TrIn("singularity-photos", "Can't export the video: %s"), cells.OrEmpty(error)))
             return
         })
     }
@@ -474,7 +469,7 @@ fn slideshowWindowFields() slideshowWindowData {
         secondsSpin = .None
         musicButton = .None
         exportProgress = .None
-        player = .None
+        player = NoSlideshowMusic()
         playing = true
         lastFrame = 0
         tickId = 0
@@ -572,7 +567,7 @@ fn NewSlideshowWindow(parent sit.Window, files cells.List<platform.File>) Slides
     made.Reload()
     const owner4 = made.Clone()
     made.SetTickId(made.Stage().base.AddTickCallback(fn(w sit.FrameClock) bool capture($owner4) {
-        const now = unported("output_slideshow_window:105", "member Singularity.Apps.Photos.SlideshowWindow.new._lambda985_.clock of Sit.Window").GetFrameTime()
+        const now = w.GetFrameTime()
         if owner4.LastFrame() != 0 && owner4.Playing() {
             owner4.Stage().SetTime(owner4.Stage().Time() + values.RealOfI64(now - owner4.LastFrame()) / 1000000.0)
         }

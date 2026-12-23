@@ -2,7 +2,9 @@ package photos
 
 import photos.model
 import sinty.cells
+import sinty.collections as col
 import sinty.platform
+import sinty.services
 import sinty.streams
 import sinty.values
 import std.format
@@ -435,7 +437,7 @@ fn PhotoImporterScanSource(source platform.File) cells.List<ImportCandidate> {
             const dt = info.GetModificationDateTime()
             f.SetMtime(dt.ToUnix() if !dt.IsNull() else 0)
             list.Add(PhotoImporterCandidateFor(f))
-            return list
+            return list.Clone()
         }
         match failure {
             Some(e): {
@@ -578,18 +580,13 @@ fn PhotoImporterNowMtime(f platform.File) i64 {
 
 fn PhotoImporterRemovableSources() cells.List<platform.File> {
     const list = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
-    const monitor = unported("catalog_importer:244", "function GLib.VolumeMonitor.get")
-    for mount in unported("catalog_importer:245", "call GLib.VolumeMonitor.get_mounts on GLib.VolumeMonitor").Items() {
-        const root = unported("catalog_importer:246", "call GLib.Mount.get_root on GLib.Mount")
-        if root.IsNull() continue
+    const mounts = services.VolumeMonitorDefault().Mounts()
+    for at in range(0, mounts.Len(), 1) {
+        const mount = col.At(mounts, at)
+        if mount.Path == "" continue
+        const root = platform.FileForPath(mount.Path)
         const dcim = root.GetChild("DCIM")
-        if dcim.QueryExists() {
-            list.Add(dcim.Clone())
-        } else {
-            if unported("catalog_importer:250", "call GLib.Mount.can_unmount on GLib.Mount") {
-                list.Add(root.Clone())
-            }
-        }
+        list.Add(dcim if dcim.QueryExists() else root)
     }
     return list
 }

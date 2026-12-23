@@ -516,7 +516,7 @@ fn Set(key String, valueValue String) void {
     kf.SetString("webdav", key, valueValue)
     var failure2 Option<values.Fault> = .None
     while true {
-        discard values.MakeDirectories(values.DirectoryName(Path()))
+        discard values.MakePrivateDirectories(values.DirectoryName(Path()))
         const got = kf.SaveToFile(Path()) else fault {
             failure2 = .Some(fault)
             break

@@ -376,18 +376,16 @@ struct LibraryIndexer implements cells.Handle<LibraryIndexer> {
                 LibraryIndexerWalk(root, files, c2, 0)
             }
             background.Finish()
-            if true {
-                if !c2.IsCancelled() {
-                    var i = 0
-                    while i < files.Size() {
-                        const chunk = files.Slice(i, numeric.MinInt(files.Size(), i + LibraryIndexerBatch()))
-                        owner.ApplyFiles(chunk, scanRoots2, false)
-                        i += LibraryIndexerBatch()
-                    }
-                    owner.MarkMissingUnder(files, scanRoots2)
+            if !c2.IsCancelled() {
+                var i = 0
+                while i < files.Size() {
+                    const chunk = files.Slice(i, numeric.MinInt(files.Size(), i + LibraryIndexerBatch()))
+                    owner.ApplyFiles(chunk, scanRoots2, false)
+                    i += LibraryIndexerBatch()
                 }
-                owner.ReadMetadataAsync(c2)
+                owner.MarkMissingUnder(files, scanRoots2)
             }
+            owner.ReadMetadataAsync(c2)
             return
         })
     }
@@ -430,29 +428,21 @@ struct LibraryIndexer implements cells.Handle<LibraryIndexer> {
             paths.Set(i, todo.At(i).Path())
             mtimes.Set(i, todo.At(i).Mtime())
         }
-        const feed = unported("catalog_indexer:239", "function Singularity.Async.Feed.spawn")
         const owner = self.Clone()
-        fibers.Start(fn() void capture($owner, feed, total) {
-            owner.ApplyFeed(feed, total)
+        const wanted = c.Clone()
+        fibers.Start(fn() void capture($owner, $wanted, $ids, $paths, $mtimes, total) {
+            var batch = NewMetadataBatch()
+            for i in range(0, total, 1) {
+                if wanted.IsCancelled() break
+                batch.Items().Add(LibraryIndexerReadMetadata(ids.At(i), paths.At(i), mtimes.At(i)))
+                if batch.Items().Size() < 100 && i != total - 1 continue
+                batch.SetReached(i + 1)
+                owner.ApplyMetadata(batch.Items())
+                owner.EmitProgress(batch.Reached(), total)
+                batch = NewMetadataBatch()
+            }
+            owner.Done()
         })
-    }
-
-    fn ApplyFeed(self, feed Unported_Singularity_Async_Feed, total i32) void {
-        while true {
-            var batches = cells.NullList<Unported_GLib_Object>()
-            var failure Option<values.Fault> = .None
-            while true {
-                batches = unported("catalog_indexer:262", "call Singularity.Async.Feed.next on Singularity.Async.Feed")
-                break
-            }
-            if batches.IsNull() break
-            for item in batches.Items() {
-                const batch = unported("catalog_indexer:267", "cast from GLib.Object to Singularity.Apps.Photos.LibraryIndexer.MetadataBatch")
-                self.ApplyMetadata(batch.Items())
-                self.EmitProgress(batch.Reached(), total)
-            }
-        }
-        self.Done()
     }
 
     fn Done(self) void {
@@ -500,6 +490,7 @@ fn LibraryIndexerIndexable(name String) bool {
 
 fn LibraryIndexerWalk(folder platform.File, result cells.List<IndexedFile>, cancellable streams.Cancellable, depth i32) void {
     if depth > 32 || !cancellable.IsNull() && cancellable.IsCancelled() return
+    if fibers.CanPause() { fibers.Yield() }
     var failure Option<values.Fault> = .None
     while true {
         const got = platform.EnumerateChildren(folder, true) else fault {
@@ -539,6 +530,6 @@ fn LibraryIndexerReadMetadata(id i64, path String, mtime i64) IndexedMetadata {
     m.SetIdValue(id)
     m.SetMtime(mtime)
     const file = platform.FileForPath(path)
-    m.SetMeta(model.MetadataReaderRead(file))
+    m.SetMeta(model.MetadataReaderReadApart(file))
     return m
 }

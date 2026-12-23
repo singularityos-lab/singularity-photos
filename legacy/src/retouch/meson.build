@@ -15,7 +15,7 @@ photos_engine_sources += files(
 photos_ui_sources += gnome.compile_resources(
   'photos-retouch-resources',
   'retouch.gresource.xml',
-  source_dir: meson.current_source_dir(),
+  source_dir: meson.project_source_root() / 'data' / 'icons',
 )
 photos_ui_sources += files(
   'retouch_canvas.vala',

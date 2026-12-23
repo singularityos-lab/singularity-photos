@@ -100,7 +100,9 @@ fn PngOfWorking(working imaging.FloatImage, deep bool) Result<num.Octets, PhotoE
 fn PngOfImage(image imaging.FloatImage, deep bool, encode bool) Result<num.Octets, PhotoError> {
     const made = if deep { imaging.ToTexture16(image, encode) } else { imaging.ToTexture(image, encode) }
     const texture = made else { return .Err(.Failed("The image cannot be encoded")) }
-    const data = texture.SaveToPngBytes() else { return .Err(.Failed("The image cannot be encoded")) }
+    const packed = texture.SaveToPngBytes()
+    sit.ReleasePaintable(texture)
+    const data = packed else { return .Err(.Failed("The image cannot be encoded")) }
     const out = num.OctetsOf(data) else { return .Err(.Failed("The image cannot be encoded")) }
     .Ok(out)
 }

@@ -1,0 +1,178 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.fibers
+import sinty.numeric
+import sinty.platform
+import sinty.printing
+import sinty.rasters
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+fn printTmpDir() String { scratchFolder("print") }
+
+fn printMakePhoto(name String, w i32, h i32, r f64, g f64, b f64) platform.File {
+    const img = rasters.NewFloatImageFilled(w, h, r, g, b, 1.0)
+    const p = values.JoinPath([printTmpDir(), strings.Copy(name)])
+    const done = values.WriteFile(p, model.EncodePng(img, 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    return platform.FileForPath(p)
+}
+
+fn printPaginate(src PhotoPrintSource, f printing.PageFormat) i32 {
+    const loop = fibers.NewMainLoop()
+    const pages = values.NewIntVar(-1)
+    const src2 = src.Clone()
+    const f2 = f.Clone()
+    const pages2 = pages.Clone()
+    const loop2 = loop.Clone()
+    fibers.Start(fn() void capture($src2, $f2, $pages2, $loop2) {
+        match src2.Paginate(f2) {
+            Ok(got): { pages2.Set(got) }
+            Err(_): { pages2.Set(-2) }
+        }
+        loop2.Quit()
+    })
+    loop.Run()
+    return pages.Get()
+}
+
+fn printA4() printing.PageFormat {
+    const f = printing.NewPageFormat()
+    f.SetWidth(595.3)
+    f.SetHeight(841.9)
+    f.SetMarginRight(36.0)
+    f.SetMarginLeft(f.MarginRight())
+    f.SetMarginBottom(f.MarginLeft())
+    f.SetMarginTop(f.MarginBottom())
+    return f
+}
+
+fn printRender(src PhotoPrintSource, page i32) drawing.Picture {
+    const surface = drawing.NewPictureOf(sit.SurfaceFormat.Rgb24, 596, 842)
+    const cr = surface.Canvas()
+    cr.SetSourceRgb(1.0, 1.0, 1.0)
+    cr.Paint()
+    src.RenderPage(cr, page)
+    return surface
+}
+
+fn printRgbAt(s drawing.Picture, x i32, y i32, &r i32, &g i32, &b i32) void {
+    const pixel = s.At(x, y)
+    b = values.IntOfU32(pixel & 0xff)
+    g = values.IntOfU32((pixel >> 8) & 0xff)
+    r = values.IntOfU32((pixel >> 16) & 0xff)
+}
+
+fn printLayouts() void {
+    var files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    for i in range(0, 10, 1) {
+        files.Add(printMakePhoto("p" + format.I32(i) + ".png", 300, 200, 0.800000011920929, 0.10000000149011612, 0.10000000149011612))
+    }
+    const src = NewPhotoPrintSource(files)
+    const f = printA4()
+    values.Assert(printPaginate(src, f) == 10)
+    var page = printRender(src, 3)
+    var r = 0
+    var g = 0
+    var b = 0
+    printRgbAt(page, 298, 421, &r, &g, &b)
+    values.Assert(r > 180 && g < 120 && b < 120)
+    printRgbAt(page, 298, 150, &r, &g, &b)
+    values.Assert(r == 255 && g == 255 && b == 255)
+    src.base.ExtraOptions().SetChoice("fit", "fill")
+    page = printRender(src, 0)
+    printRgbAt(page, 298, 150, &r, &g, &b)
+    values.Assert(r > 180 && g < 120)
+    printRgbAt(page, 10, 10, &r, &g, &b)
+    values.Assert(r == 255)
+    src.base.ExtraOptions().SetChoice("layout", "contact")
+    src.base.ExtraOptions().SetNumber("columns", 3.0)
+    const contact = printPaginate(src, f)
+    const per = ContactPerPage(f.ContentWidth(), f.ContentHeight(), 3, 0.0)
+    values.Assert(per == 12)
+    values.Assert(contact == 1)
+    const cellsValue = src.CellsFor(0)
+    values.Assert(cellsValue.Size() == 10)
+    values.Assert(cellsValue.At(9).Photo == 9)
+    src.base.ExtraOptions().SetNumber("columns", 6.0)
+    values.Assert(printPaginate(src, f) == 1)
+    src.base.ExtraOptions().SetNumber("columns", 2.0)
+    const per2 = ContactPerPage(f.ContentWidth(), f.ContentHeight(), 2, 0.0)
+    values.Assert(printPaginate(src, f) == (10 + per2 - 1) / per2)
+    src.base.ExtraOptions().SetChoice("layout", "package")
+    src.base.ExtraOptions().SetChoice("package", "4x3.5x5")
+    values.Assert(printPaginate(src, f) == 10)
+    const pkg = src.CellsFor(2)
+    values.Assert(pkg.Size() == 4)
+    for c in pkg.Items() {
+        values.Assert(c.Photo == 2)
+        values.Assert(c.X >= 36.0 - 0.01 && c.X + c.Width <= 595.3 - 36.0 + 0.6)
+        values.Assert(c.Y >= 36.0 - 0.01 && c.Y + c.Height <= 841.9 - 36.0 + 0.6)
+        values.Assert(numeric.Abs(c.Width - 252.0) < 0.01 && numeric.Abs(c.Height - 360.0) < 0.01 || numeric.Abs(c.Width - 360.0) < 0.01 && numeric.Abs(c.Height - 252.0) < 0.01)
+    }
+    for i in range(0, pkg.Size(), 1) {
+        for j in range(i + 1, pkg.Size(), 1) {
+            values.Assert(pkg.At(i).X + pkg.At(i).Width <= pkg.At(j).X + 0.01 || pkg.At(j).X + pkg.At(j).Width <= pkg.At(i).X + 0.01 || pkg.At(i).Y + pkg.At(i).Height <= pkg.At(j).Y + 0.01 || pkg.At(j).Y + pkg.At(j).Height <= pkg.At(i).Y + 0.01)
+        }
+    }
+    src.base.ExtraOptions().SetChoice("package", "8wallet")
+    values.Assert(src.CellsFor(0).Size() == 8)
+    src.base.ExtraOptions().SetChoice("package", "2x5x7")
+    const two = src.CellsFor(0)
+    values.Assert(two.Size() == 2)
+    values.Assert(numeric.Abs(two.At(0).Width - two.At(1).Width) < 0.01 && numeric.Abs(two.At(0).Width / two.At(0).Height - 5.0 / 7.0) < 0.01 || numeric.Abs(two.At(0).Width / two.At(0).Height - 7.0 / 5.0) < 0.01)
+}
+
+fn printPdfAndProof() void {
+    const iccPath = values.JoinPath([printTmpDir(), "printer.icc"])
+    const done = values.WriteFile(iccPath, rasters.IccProfileAdobeRgb().ToData()) else fault { panic(fault.Message) }
+    discard done
+    const photo = printMakePhoto("green.png", 200, 200, 0.0, 0.8999999761581421, 0.10000000149011612)
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(photo.Clone())
+    const src = NewPhotoPrintSource(items)
+    src.AddProfile(iccPath)
+    const f = printA4()
+    values.Assert(printPaginate(src, f) == 1)
+    const plain = printRender(src, 0)
+    var r0 = 0
+    var g0 = 0
+    var b0 = 0
+    printRgbAt(plain, 298, 421, &r0, &g0, &b0)
+    src.base.ExtraOptions().SetChoice("profile", "file:" + iccPath)
+    src.base.ExtraOptions().SetBool("proof", false)
+    const device = printRender(src, 0)
+    var r1 = 0
+    var g1 = 0
+    var b1 = 0
+    printRgbAt(device, 298, 421, &r1, &g1, &b1)
+    values.Print("# plain " + format.I32(r0) + " " + format.I32(g0) + " " + format.I32(b0) + " device " + format.I32(r1) + " " + format.I32(g1) + " " + format.I32(b1) + "\n")
+    values.Assert(r1 > r0 + 20)
+    src.base.ExtraOptions().SetBool("proof", true)
+    const proofed = printRender(src, 0)
+    var r2 = 0
+    var g2 = 0
+    var b2 = 0
+    printRgbAt(proofed, 298, 421, &r2, &g2, &b2)
+    values.Print("# proofed " + format.I32(r2) + " " + format.I32(g2) + " " + format.I32(b2) + "\n")
+    values.Assert(values.AbsI32(g2 - g0) <= 6 && values.AbsI32(r2 - r0) <= 12)
+    const pdf = values.JoinPath([printTmpDir(), "out.pdf"])
+    const surface = drawing.NewPdfPicture(pdf, f.Width(), f.Height())
+    const cr = surface.Canvas()
+    src.RenderPage(cr, 0)
+    cr.ShowPage()
+    surface.Surface().Finish()
+    var data = values.NoOctets()
+    const got = values.ReadFile(pdf) else fault { panic(fault.Message) }
+    data = got.Clone()
+    values.Assert(data.Size() > 500 && i32.From(data.At(0)) == 37 && i32.From(data.At(1)) == 80)
+}
+
+test "/output/print/layouts" { printLayouts() }
+
+test "/output/print/proof" { printPdfAndProof() }

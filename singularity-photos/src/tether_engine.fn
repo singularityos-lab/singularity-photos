@@ -3,7 +3,6 @@ package photos
 import photos.model
 import sinty.cells
 import sinty.i18n
-import sinty.model
 import sinty.platform
 import sinty.values
 import std.text as strings
@@ -43,9 +42,9 @@ fn Imported(camera model.TetherCamera) cells.Set<String> {
     return set
 }
 
-fn Remember(camera model.TetherCamera, paths cells.List<String>) void {
+fn Remember(camera model.TetherCamera, paths cells.Set<String>) void {
     const b = cells.NewWriter()
-    for p in paths.Items() {
+    for p in paths.Keys().Items() {
         b.Append(p + "\n")
     }
     var failure Option<values.Fault> = .None

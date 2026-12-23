@@ -25,7 +25,7 @@ fn problemOn(pipe media.Element) Option<String> {
     while true {
         const message = bus.Pop(0) else { return .None }
         match message.Kind() {
-            Error: { return .Some(message.Problem().Text) }
+            Error: { return .Some(message.Problem().Text + "") }
             _: {}
         }
     }
@@ -149,7 +149,7 @@ fn cutNow(cut VideoCut, stopped numeric.IntsView) Result<void, engine.PhotoError
         const message = bus.Pop(200000000) else { continue }
         const name = message.Name()
         if name == "error" {
-            failure = message.Problem().Text
+            failure = message.Problem().Text + ""
             break
         }
         if name == "eos" break

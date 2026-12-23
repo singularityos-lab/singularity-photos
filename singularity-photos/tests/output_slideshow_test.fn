@@ -1,0 +1,130 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+
+fn slideshowTmpDir() String { scratchFolder("slideshow") }
+
+fn slideshowPhoto(i i32, r f64, g f64, b f64) platform.File {
+    const p = values.JoinPath([slideshowTmpDir(), "s" + format.I32(i) + ".png"])
+    const done = values.WriteFile(p, model.EncodePng(rasters.NewFloatImageFilled(320, 240, r, g, b, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+    discard done
+    return platform.FileForPath(p)
+}
+
+fn slideshowWav(seconds f64) String {
+    const p = values.JoinPath([slideshowTmpDir(), "tone.wav"])
+    const samplesValue = values.IntOfF64(seconds * 48000.0)
+    const b = values.NewOctets(0)
+    const head = values.NewOctets(44)
+    b.AddAll(head)
+    for i in range(0, samplesValue, 1) {
+        const v = values.ShortOfF64(numeric.Sin(2.0 * numeric.Pi() * 440.0 * f64.From(i) / 48000.0) * 8000.0)
+        const frame = values.OctetsOfInts([i32.From(values.ByteOfI32(i32.From(v) & 0xFF)), i32.From(values.ByteOfI32(i32.From(v >> 8) & 0xFF)), i32.From(values.ByteOfI32(i32.From(v) & 0xFF)), i32.From(values.ByteOfI32(i32.From(v >> 8) & 0xFF))])
+        b.AddAll(frame)
+    }
+    const d = b.Clone()
+    const dataLen = values.UintOfI32(samplesValue * 4)
+    const items = cells.NewList<u32>(fn(value u32) u32 { value }, fn(left u32, right u32) bool { left == right })
+    items.Add(0x46464952)
+    items.Add(values.AddU32(u32.From(36), dataLen))
+    items.Add(0x45564157)
+    items.Add(0x20746d66)
+    items.Add(16)
+    const fields = items.Clone()
+    for i in range(0, 5, 1) {
+        for k in range(0, 4, 1) {
+            d.Set(i * 4 + k, values.ByteOfU32((fields.At(i) >> values.UintOfI32(8 * k)) & 0xFF))
+        }
+    }
+    d.Set(20, 1)
+    d.Set(21, 0)
+    d.Set(22, 2)
+    d.Set(23, 0)
+    const rate u32 = 48000
+    const byteRate = values.UintOfI32(48000 * 4)
+    for k in range(0, 4, 1) {
+        d.Set(24 + k, values.ByteOfU32((rate >> values.UintOfI32(8 * k)) & 0xFF))
+        d.Set(28 + k, values.ByteOfU32((byteRate >> values.UintOfI32(8 * k)) & 0xFF))
+    }
+    d.Set(32, 4)
+    d.Set(33, 0)
+    d.Set(34, 16)
+    d.Set(35, 0)
+    d.Set(36, 100)
+    d.Set(37, 97)
+    d.Set(38, 116)
+    d.Set(39, 97)
+    for k in range(0, 4, 1) {
+        d.Set(40 + k, values.ByteOfU32((dataLen >> values.UintOfI32(8 * k)) & 0xFF))
+    }
+    const done = values.WriteFile(p, d) else fault { panic(fault.Message) }
+    discard done
+    return p
+}
+
+fn slideshowCompositor() void {
+    const spec = NewSlideshowSpec()
+    spec.SetSlideSeconds(2.0)
+    spec.SetTransitionSeconds(1.0)
+    const comp = NewSlideCompositor(spec, 64, 48)
+    comp.AddImage(rasters.NewFloatImageFilled(64, 48, 1.0, 0.0, 0.0, 1.0), "")
+    comp.AddImage(rasters.NewFloatImageFilled(64, 48, 0.0, 0.0, 1.0, 1.0), "")
+    const surface = drawing.NewPictureOf(sit.SurfaceFormat.Rgb24, 64, 48)
+    const cr = surface.Canvas()
+    const times = samples.DoublesOf([0.5, 1.5, 2.5])
+    const reds = values.IntsFilled(3, 0)
+    const blues = values.IntsFilled(3, 0)
+    for i in range(0, 3, 1) {
+        comp.Draw(cr, times.At(i))
+        const pixel = surface.At(32, 24)
+        blues.Set(i, values.IntOfU32(pixel & 0xff))
+        reds.Set(i, values.IntOfU32((pixel >> 16) & 0xff))
+    }
+    values.Assert(reds.At(0) > 240 && blues.At(0) < 10)
+    values.Assert(reds.At(1) > 60 && reds.At(1) < 200 && blues.At(1) > 60 && blues.At(1) < 200)
+    values.Assert(blues.At(2) > 240 && reds.At(2) < 10)
+}
+
+fn slideshowVideo() void {
+    const containers = AvailableContainers()
+    values.Assert(containers.Size() > 0)
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(slideshowPhoto(0, 0.8999999761581421, 0.10000000149011612, 0.10000000149011612))
+    items.Add(slideshowPhoto(1, 0.10000000149011612, 0.8999999761581421, 0.10000000149011612))
+    items.Add(slideshowPhoto(2, 0.10000000149011612, 0.10000000149011612, 0.8999999761581421))
+    const files = items.Clone()
+    const spec = NewSlideshowSpec()
+    spec.SetSlideSeconds(1.0)
+    spec.SetTransitionSeconds(0.4)
+    spec.SetCaption("filename")
+    spec.SetMusic(slideshowWav(1.3))
+    for c in containers.Items() {
+        const outPath = values.JoinPath([slideshowTmpDir(), "show." + c])
+        const last = values.NewRealVar(0.0)
+        const last2 = last.Clone()
+        const done = Export(files, spec, 160, 90, 10, c, outPath, streams.NoCancellable(), NewSlideshowProgress(fn(f f64) void capture($last2) {
+            last2.Set(f)
+        })) else fault { panic(fault.Message) }
+        discard done
+        values.Assert(last.Get() == 1.0)
+        var lastPts u64 = 0
+        const frames = countFrames(outPath, &lastPts)
+        values.Print("# " + c + ": " + format.I32(frames) + " frames, last pts " + i18n.FormatFixed(values.RealOfU64(lastPts) / 1000000000.0, 2) + " s\n")
+        values.Assert(frames >= 28 && frames <= 31)
+    }
+}
+
+test "/output/slideshow/compositor" { slideshowCompositor() }
+
+test "/output/slideshow/video" { slideshowVideo() }

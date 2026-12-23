@@ -233,7 +233,7 @@ struct LrcatImporter implements cells.Handle<LrcatImporter> {
             while st.Step() == sqlite.Row() {
                 const r = values.ValueOr<PhotoRecord>(imageMap.Get(st.ColumnInt64(0)), NoPhotoRecord())
                 const kid = values.ValueOr<i64>(kwMap.Get(st.ColumnInt64(1)), 0)
-                if !r.IsNull() && !values.IsGap(kid) && kid != 0 {
+                if !r.IsNull() && kid != 0 {
                     self.Catalog().AssignKeyword(r, kid)
                 }
             }

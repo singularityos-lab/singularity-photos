@@ -1,6 +1,5 @@
 package photos
 
-import photos.model
 import sinty
 import sinty.cells
 import sinty.i18n
@@ -145,16 +144,16 @@ struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
     fn RefreshValues(self) void {
         self.SetSyncing(true)
         self.SetCameras(self.Catalog().DistinctValues("camera"))
-        SetLibraryFilterBarLenses(self.Catalog().DistinctValues("lens"))
+        self.SetLenses(self.Catalog().DistinctValues("lens"))
         const ys = self.Catalog().DistinctValues("year")
         var rev = cells.Texts()
         for i in range(ys.Size() - 1, 0 - 1, -1) {
             rev.Add(ys.At(i))
         }
         self.SetYears(rev.Copy())
-        self.CameraDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Cameras"), self.Cameras())))
-        self.LensDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Lenses"), model.Lenses())))
-        self.YearDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Dates"), self.Years())))
+        self.CameraDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Cameras"), self.Cameras()).AsListModel()))
+        self.LensDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Lenses"), self.Lenses()).AsListModel()))
+        self.YearDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Dates"), self.Years()).AsListModel()))
         const kwNames = cells.Texts()
         var ids = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
         const all = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
@@ -169,9 +168,9 @@ struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
             kwNames.Add(values.Replaced(self.Catalog().KeywordPath(id), "|", " / "))
         }
         self.SetKeywordIds(ids.Copy())
-        self.KeywordDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Keywords"), kwNames.Copy())))
+        self.KeywordDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Keywords"), kwNames.Copy()).AsListModel()))
         self.CameraDd().Button.SetVisible(self.Cameras().Size() > 0)
-        self.LensDd().Button.SetVisible(model.Lenses().Size() > 0)
+        self.LensDd().Button.SetVisible(self.Lenses().Size() > 0)
         self.KeywordDd().Button.SetVisible(self.KeywordIds().Size() > 0)
         self.YearDd().Button.SetVisible(self.Years().Size() > 0)
         self.SetSyncing(false)
@@ -214,7 +213,7 @@ struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
             entry.SetActive(on)
         }
         self.CameraDd().SetSelected(LibraryFilterBarIndexOf(self.Cameras(), self.Filter().Camera()))
-        self.LensDd().SetSelected(LibraryFilterBarIndexOf(model.Lenses(), self.Filter().Lens()))
+        self.LensDd().SetSelected(LibraryFilterBarIndexOf(self.Lenses(), self.Filter().Lens()))
         self.YearDd().SetSelected(0 if self.Filter().Year() == 0 else LibraryFilterBarIndexOf(self.Years(), format.I32(self.Filter().Year())))
         var kw u32 = 0
         for i in range(0, self.KeywordIds().Size(), 1) {
@@ -368,7 +367,7 @@ fn NewLibraryFilterBar(filter LibraryFilter, catalog Catalog) LibraryFilterBar {
     const filter8 = filter.Clone()
     discard made.LensDd().Button.OnNotify("selected", fn() void capture($owner7, $filter8) {
         if owner7.Syncing() return
-        owner7.Filter().SetLens("" if owner7.LensDd().Selected() == 0 || owner7.LensDd().Selected() > values.UintOfI32(model.Lenses().Size()) else model.Lenses().At(values.IntOfU32(values.SubU32(owner7.LensDd().Selected(), 1))))
+        owner7.Filter().SetLens("" if owner7.LensDd().Selected() == 0 || owner7.LensDd().Selected() > values.UintOfI32(owner7.Lenses().Size()) else owner7.Lenses().At(values.IntOfU32(values.SubU32(owner7.LensDd().Selected(), 1))))
         owner7.EmitChanged()
     })
     row2.Append(made.LensDd().AsWidget())
@@ -437,7 +436,7 @@ var libraryFilterBarSortKeysKept cells.List<String> = cells.TextsOf(["captured",
 fn LibraryFilterBarSortKeys() cells.List<String> { libraryFilterBarSortKeysKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
 
 fn LibraryFilterBarWithAll(all String, valuesValue cells.List<String>) sit.StringList {
-    const list = sit.NewStringList(texts.NewList())
+    const list = sit.NewStringList([])
     list.Append(all)
     for v in valuesValue.Items() {
         list.Append(v)

@@ -141,6 +141,12 @@ fn Clear(x XmpPacket) void { x.change(fn(&packet engine.XmpPacket) void { engine
 
 fn HasSettings(x XmpPacket) bool { engine.HasCrsSettings(x.plain()) }
 
+/// Reads what a photo says of itself on another thread when the running work can pause.
+fn MetadataReaderReadApart(file platform.File) PhotoMetadata {
+    const path = pathOf(file)
+    metadataOf(heavy<engine.PhotoMetadata>(fn() engine.PhotoMetadata capture($path) { engine.ReadMetadata(path) }))
+}
+
 /// Reads what a photo says of itself.
 fn MetadataReaderRead(file platform.File) PhotoMetadata {
     const path = pathOf(file)

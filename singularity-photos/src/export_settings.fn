@@ -7,6 +7,7 @@ import sinty.jsondoc
 import sinty.numeric
 import sinty.platform
 import sinty.values
+import sit.gio
 import std.text as strings
 
 struct exportFormatData {
@@ -358,7 +359,7 @@ struct ExportSettings implements cells.Handle<ExportSettings> {
     }
 
     fn ToJson(self) String {
-        const node = unported("output_export_settings:113", "function Json.gobject_serialize")
+        const node = exportSettingsNode(self)
         const gen = jsondoc.NewGenerator()
         gen.SetPretty(true)
         gen.SetRoot(node)
@@ -419,6 +420,120 @@ fn NewExportSettings() ExportSettings {
     made
 }
 
+/// Writes the settings that differ from the ones of a new preset.
+fn exportSettingsNode(settings ExportSettings) jsondoc.Node {
+    const plain = NewExportSettings()
+    const o = jsondoc.NewObject()
+    if settings.Name() != plain.Name() { o.SetStringMember("name", settings.Name()) }
+    if settings.Format() != plain.Format() { o.SetStringMember("format", settings.Format()) }
+    if settings.Quality() != plain.Quality() { o.SetIntMember("quality", i64.From(settings.Quality())) }
+    if settings.BitDepth() != plain.BitDepth() { o.SetIntMember("bit-depth", i64.From(settings.BitDepth())) }
+    if settings.Lossless() != plain.Lossless() { o.SetBooleanMember("lossless", settings.Lossless()) }
+    if settings.Compress() != plain.Compress() { o.SetBooleanMember("compress", settings.Compress()) }
+    if settings.ColorSpace() != plain.ColorSpace() { o.SetStringMember("color-space", settings.ColorSpace()) }
+    if settings.IccPath() != plain.IccPath() { o.SetStringMember("icc-path", settings.IccPath()) }
+    if settings.Intent() != plain.Intent() { o.SetStringMember("intent", settings.Intent()) }
+    if settings.Resize() != plain.Resize() { o.SetStringMember("resize", settings.Resize()) }
+    if settings.ResizeWidth() != plain.ResizeWidth() { o.SetIntMember("resize-width", i64.From(settings.ResizeWidth())) }
+    if settings.ResizeHeight() != plain.ResizeHeight() { o.SetIntMember("resize-height", i64.From(settings.ResizeHeight())) }
+    if settings.Megapixels() != plain.Megapixels() { o.SetDoubleMember("megapixels", settings.Megapixels()) }
+    if settings.Percent() != plain.Percent() { o.SetDoubleMember("percent", settings.Percent()) }
+    if settings.NoEnlarge() != plain.NoEnlarge() { o.SetBooleanMember("no-enlarge", settings.NoEnlarge()) }
+    if settings.Resolution() != plain.Resolution() { o.SetIntMember("resolution", i64.From(settings.Resolution())) }
+    if settings.Sharpen() != plain.Sharpen() { o.SetStringMember("sharpen", settings.Sharpen()) }
+    if settings.SharpenAmount() != plain.SharpenAmount() { o.SetStringMember("sharpen-amount", settings.SharpenAmount()) }
+    if settings.Metadata() != plain.Metadata() { o.SetStringMember("metadata", settings.Metadata()) }
+    if settings.Watermark() != plain.Watermark() { o.SetBooleanMember("watermark", settings.Watermark()) }
+    if settings.WatermarkKind() != plain.WatermarkKind() { o.SetStringMember("watermark-kind", settings.WatermarkKind()) }
+    if settings.WatermarkText() != plain.WatermarkText() { o.SetStringMember("watermark-text", settings.WatermarkText()) }
+    if settings.WatermarkImage() != plain.WatermarkImage() { o.SetStringMember("watermark-image", settings.WatermarkImage()) }
+    if settings.WatermarkPosition() != plain.WatermarkPosition() { o.SetStringMember("watermark-position", settings.WatermarkPosition()) }
+    if settings.WatermarkOpacity() != plain.WatermarkOpacity() { o.SetDoubleMember("watermark-opacity", settings.WatermarkOpacity()) }
+    if settings.WatermarkScale() != plain.WatermarkScale() { o.SetDoubleMember("watermark-scale", settings.WatermarkScale()) }
+    if settings.Naming() != plain.Naming() { o.SetStringMember("naming", settings.Naming()) }
+    if settings.SequenceStart() != plain.SequenceStart() { o.SetIntMember("sequence-start", i64.From(settings.SequenceStart())) }
+    if settings.Destination() != plain.Destination() { o.SetStringMember("destination", settings.Destination()) }
+    if settings.Folder() != plain.Folder() { o.SetStringMember("folder", settings.Folder()) }
+    if settings.Subfolder() != plain.Subfolder() { o.SetStringMember("subfolder", settings.Subfolder()) }
+    if settings.Conflict() != plain.Conflict() { o.SetStringMember("conflict", settings.Conflict()) }
+    if settings.Filter() != plain.Filter() { o.SetStringMember("filter", settings.Filter()) }
+    if settings.FilterAmount() != plain.FilterAmount() { o.SetDoubleMember("filter-amount", settings.FilterAmount()) }
+    if settings.PluginDestination() != plain.PluginDestination() { o.SetStringMember("plugin-destination", settings.PluginDestination()) }
+    jsondoc.ObjectNode(o)
+}
+
+/// Finds a member under its name with dashes or with underscores.
+fn exportMember(o jsondoc.Object, name String) jsondoc.Node {
+    if o.HasMember(name) return o.GetMember(name)
+    o.GetMember(values.Replaced(name, "-", "_"))
+}
+
+fn textMember(o jsondoc.Object, name String, fallback String) String {
+    const node = exportMember(o, name)
+    if node.IsNull() || node.GetValueKind() != .Text return strings.Copy(fallback)
+    node.Text()
+}
+
+fn wholeMember(o jsondoc.Object, name String, fallback i32) i32 {
+    const node = exportMember(o, name)
+    if node.IsNull() || node.GetValueKind() != .Int return fallback
+    values.IntOfI64(node.GetInt())
+}
+
+fn realMember(o jsondoc.Object, name String, fallback f64) f64 {
+    const node = exportMember(o, name)
+    if node.IsNull() return fallback
+    const kind = node.GetValueKind()
+    if kind != .Real && kind != .Int return fallback
+    node.GetDouble()
+}
+
+fn switchMember(o jsondoc.Object, name String, fallback bool) bool {
+    const node = exportMember(o, name)
+    if node.IsNull() || node.GetValueKind() != .Bool return fallback
+    node.GetBoolean()
+}
+
+fn exportSettingsRead(o jsondoc.Object) ExportSettings {
+    const s = NewExportSettings()
+    s.SetName(textMember(o, "name", s.Name()))
+    s.SetFormat(textMember(o, "format", s.Format()))
+    s.SetQuality(wholeMember(o, "quality", s.Quality()))
+    s.SetBitDepth(wholeMember(o, "bit-depth", s.BitDepth()))
+    s.SetLossless(switchMember(o, "lossless", s.Lossless()))
+    s.SetCompress(switchMember(o, "compress", s.Compress()))
+    s.SetColorSpace(textMember(o, "color-space", s.ColorSpace()))
+    s.SetIccPath(textMember(o, "icc-path", s.IccPath()))
+    s.SetIntent(textMember(o, "intent", s.Intent()))
+    s.SetResize(textMember(o, "resize", s.Resize()))
+    s.SetResizeWidth(wholeMember(o, "resize-width", s.ResizeWidth()))
+    s.SetResizeHeight(wholeMember(o, "resize-height", s.ResizeHeight()))
+    s.SetMegapixels(realMember(o, "megapixels", s.Megapixels()))
+    s.SetPercent(realMember(o, "percent", s.Percent()))
+    s.SetNoEnlarge(switchMember(o, "no-enlarge", s.NoEnlarge()))
+    s.SetResolution(wholeMember(o, "resolution", s.Resolution()))
+    s.SetSharpen(textMember(o, "sharpen", s.Sharpen()))
+    s.SetSharpenAmount(textMember(o, "sharpen-amount", s.SharpenAmount()))
+    s.SetMetadata(textMember(o, "metadata", s.Metadata()))
+    s.SetWatermark(switchMember(o, "watermark", s.Watermark()))
+    s.SetWatermarkKind(textMember(o, "watermark-kind", s.WatermarkKind()))
+    s.SetWatermarkText(textMember(o, "watermark-text", s.WatermarkText()))
+    s.SetWatermarkImage(textMember(o, "watermark-image", s.WatermarkImage()))
+    s.SetWatermarkPosition(textMember(o, "watermark-position", s.WatermarkPosition()))
+    s.SetWatermarkOpacity(realMember(o, "watermark-opacity", s.WatermarkOpacity()))
+    s.SetWatermarkScale(realMember(o, "watermark-scale", s.WatermarkScale()))
+    s.SetNaming(textMember(o, "naming", s.Naming()))
+    s.SetSequenceStart(wholeMember(o, "sequence-start", s.SequenceStart()))
+    s.SetDestination(textMember(o, "destination", s.Destination()))
+    s.SetFolder(textMember(o, "folder", s.Folder()))
+    s.SetSubfolder(textMember(o, "subfolder", s.Subfolder()))
+    s.SetConflict(textMember(o, "conflict", s.Conflict()))
+    s.SetFilter(textMember(o, "filter", s.Filter()))
+    s.SetFilterAmount(realMember(o, "filter-amount", s.FilterAmount()))
+    s.SetPluginDestination(textMember(o, "plugin-destination", s.PluginDestination()))
+    s
+}
+
 fn ExportSettingsFromJson(text String) Result<ExportSettings, values.Fault> {
     const parser = jsondoc.NewParser()
     const got = parser.LoadFromData(text) else fault { return .Err(fault) }
@@ -426,7 +541,7 @@ fn ExportSettingsFromJson(text String) Result<ExportSettings, values.Fault> {
     if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
         return .Err(values.NewFault("GLib.IOError.INVALID_DATA", "Not an export preset"))
     }
-    const s = unported("output_export_settings:125", "cast from GLib.Object to Singularity.Apps.Photos.ExportSettings")
+    const s = exportSettingsRead(root.GetObject())
     s.SetQuality(numeric.ClampInt(s.Quality(), 1, 100))
     s.SetWatermarkOpacity(numeric.Clamp(s.WatermarkOpacity(), 0.0, 1.0))
     s.SetWatermarkScale(numeric.Clamp(s.WatermarkScale(), 0.02, 1.0))
@@ -576,7 +691,7 @@ fn User() cells.List<ExportPreset> {
         break
     }
     list.Sort(fn(a ExportPreset, b ExportPreset) i32 {
-        strings.Compare(unported("output_export_settings:210", "call string.collate_key on string"), unported("output_export_settings:210", "call string.collate_key on string"))
+        strings.Compare(values.CollationKey(a.Settings().Name(), ""), values.CollationKey(b.Settings().Name(), ""))
     })
     return list
 }
@@ -596,7 +711,7 @@ fn Find(id String) ExportPreset {
 
 fn Slug(name String) String {
     const b = cells.NewWriter()
-    const ascii = unported("output_export_settings:227", "call string.to_ascii on string")
+    const ascii = gio.StrToAscii(values.Down(name), .None)
     for i in range(0, cells.Length(ascii), 1) {
         const c = cells.ByteAt(ascii, i)
         if cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(c))) {

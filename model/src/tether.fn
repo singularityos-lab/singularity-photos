@@ -52,10 +52,7 @@ struct TetherSession implements cells.Handle<TetherSession> {
 
     fn held(self) Option<engine.CameraLink> {
         cells.Read<sessionState, Option<engine.CameraLink>>(self.cell, fn(state sessionState) Option<engine.CameraLink> {
-            match state.link {
-                Some(link): .Some(link.Share())
-                None: .None
-            }
+            cells.Peek<engine.CameraLink, Option<engine.CameraLink>>(state.link, .None, fn(link engine.CameraLink) Option<engine.CameraLink> { .Some(link.Share()) })
         })
     }
 
@@ -69,7 +66,7 @@ struct TetherSession implements cells.Handle<TetherSession> {
         const port = self.Camera().Port()
         const made = heavy<Result<engine.CameraLink, engine.PhotoError>>(fn() Result<engine.CameraLink, engine.PhotoError> capture($model, $port) { engine.OpenCamera(model, port) }) else error {
             const fault = FaultOf(error)
-            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", if fault.Message != "" { fault.Message } else { refused + "" }))
+            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", if fault.Message != "" { fault.Message + "" } else { refused + "" }))
         }
         const other = self.held()
         match other {
@@ -120,7 +117,7 @@ struct TetherSession implements cells.Handle<TetherSession> {
     fn CameraFiles(self, words TetherWords) Result<cells.List<String>, values.Fault> {
         const link = self.opened(words.Refused) else fault { return .Err(fault) }
         const found = heavy<col.Vec<String>>(fn() col.Vec<String> capture($link) { link.Files() })
-        .Ok(listOf(found))
+        .Ok(namesOf(found))
     }
 
     /// Copies a file of the camera into a folder.
@@ -154,7 +151,13 @@ struct TetherWords {
 
 fn cameraFault(error engine.PhotoError, code String, message String) values.Fault {
     const fault = FaultOf(error)
-    values.NewFault("GLib.IOError." + code, if fault.Message != "" { fault.Message } else { message + "" })
+    values.NewFault("GLib.IOError." + code, if fault.Message != "" { fault.Message + "" } else { message + "" })
+}
+
+fn namesOf(names col.Vec<String>) cells.List<String> {
+    const made = cells.Texts()
+    for at in range(0, names.Len(), 1) { names.Visit(at, fn(name String) void capture(made) { made.Add(name + "") }) }
+    made
 }
 
 fn readyFolder(folder platform.File) String {
@@ -171,7 +174,7 @@ fn NewTetherSession(camera TetherCamera) TetherSession {
 
 /// Lists the connected cameras.
 fn DetectCameras() cells.List<TetherCamera> {
-    const parts = listOf(heavy<col.Vec<String>>(fn() col.Vec<String> { engine.ListCameras() }))
+    const parts = namesOf(heavy<col.Vec<String>>(fn() col.Vec<String> { engine.ListCameras() }))
     const made = cells.Handles<TetherCamera>()
     var at = 0
     while at + 1 < parts.Size() {

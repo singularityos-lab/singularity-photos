@@ -1,0 +1,145 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.platform
+import sinty.rasters
+import sinty.values
+import sinty.xmldoc
+import sinty.xmldoc
+import std.format
+import std.text as strings
+
+fn bookTmpDir() String { scratchFolder("book") }
+
+fn bookPhotos(n i32) cells.List<platform.File> {
+    var files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    for i in range(0, n, 1) {
+        const p = values.JoinPath([bookTmpDir(), "b" + values.PadZero(format.I32(i), 2) + ".png"])
+        const w = 200 if i % 3 == 0 else 300
+        const h = 300 if i % 3 == 0 else 200
+        const done = values.WriteFile(p, model.EncodePng(rasters.NewFloatImageFilled(w, h, values.Single(f64.From(i) / f64.From(n)), 0.5, 0.20000000298023224, 1.0), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault { panic(fault.Message) }
+        discard done
+        files.Add(platform.FileForPath(p))
+    }
+    return files.Copy()
+}
+
+fn bookCount(hay String, needle String) i32 {
+    var n = 0
+    var at = 0
+    while true {
+        at = cells.IndexOf(hay, needle, at)
+        if !(at >= 0) break
+        n += 1
+        at += cells.Length(needle)
+    }
+    return n
+}
+
+fn bookLayouts() void {
+    const files = bookPhotos(10)
+    const book = NewPhotoBookDocument(files)
+    book.SetTemplate("four")
+    book.Layout()
+    values.Assert(book.PageCount() == 3)
+    values.Assert(book.Page(2).Cells().Size() == 2)
+    book.SetTemplate("single")
+    book.Layout()
+    values.Assert(book.PageCount() == 10)
+    book.SetTemplate("auto")
+    book.SetTitle("Summer")
+    book.Layout()
+    values.Assert(book.Page(0).Template() == "cover")
+    var placed = 0
+    var i = 0
+    while i < book.PageCount() {
+        placed += book.Page(i).Cells().Size()
+        i += 1
+    }
+    values.Assert(placed == 10)
+    const seen = values.FlagsFilled(10, false)
+    var i2 = 0
+    while i2 < book.PageCount() {
+        for c in book.Page(i2).Cells().Items() {
+            seen.Set(c.Photo, true)
+        }
+        i2 += 1
+    }
+    for s in seen.Items() {
+        values.Assert(s)
+    }
+    book.SetTemplate("three")
+    book.SetTitle("")
+    book.Layout()
+    var pw = 0.0
+    var ph = 0.0
+    book.PageSize(&pw, &ph)
+    for c in book.Page(0).Cells().Items() {
+        values.Assert(c.X >= 0.0 && c.Y >= 0.0 && c.X + c.Width <= pw + 0.01 && c.Y + c.Height <= ph + 0.01)
+    }
+}
+
+fn bookOutputs() void {
+    const files = bookPhotos(5)
+    const book = NewPhotoBookDocument(files)
+    book.SetTitle("Trip")
+    book.SetCaptions(true)
+    book.Layout()
+    const pdf = values.JoinPath([bookTmpDir(), "book.pdf"])
+    const done = book.SavePdf(pdf) else fault { panic(fault.Message) }
+    discard done
+    var text Option<String> = .None
+    var data = values.NoOctets()
+    const got = values.ReadFile(pdf) else fault { panic(fault.Message) }
+    data = got.Clone()
+    const sb = cells.NewWriter()
+    sb.Append(cells.Substring(values.TextFrom(data, 0), 0, data.Size()))
+    text = .Some(sb.Text())
+    values.Assert(strings.StartsWith(cells.OrEmpty(text), "%PDF") && data.Size() > 1000)
+    values.Assert(book.PageCount() == 4)
+    const sla = values.JoinPath([bookTmpDir(), "book.sla"])
+    const got2 = book.SavePublish(sla) else fault { panic(fault.Message) }
+    const mediaValue = strings.Copy(got2)
+    const doc = xmldoc.Parse(textOfFile(sla), 0)
+    values.Assert(!doc.IsNull())
+    const root = doc.Root()
+    values.Assert(root.Name() == "SCRIBUSUTF8NEW")
+    var dn = root.Children()
+    while !dn.IsNull() && dn.Name() != "DOCUMENT" {
+        dn = dn.Next()
+    }
+    values.Assert(!dn.IsNull())
+    var pages = 0
+    var images = 0
+    var textsValue = 0
+    var c = dn.Children()
+    while !c.IsNull() {
+        if c.Kind() != xmldoc.ElementNode() {
+            c = c.Next()
+            continue
+        }
+        if c.Name() == "PAGE" {
+            pages += 1
+        }
+        if c.Name() == "PAGEOBJECT" {
+            if cells.IsText(c.Prop("PTYPE"), "2") {
+                images += 1
+                values.Assert(values.IsRegularFile(cells.OrEmpty(c.Prop("PFILE"))))
+                values.Assert(strings.StartsWith(cells.OrEmpty(c.Prop("PFILE")), mediaValue))
+            } else {
+                if cells.IsText(c.Prop("PTYPE"), "4") {
+                    textsValue += 1
+                }
+            }
+        }
+        c = c.Next()
+    }
+    values.Assert(pages == book.PageCount())
+    values.Assert(images == 5)
+    values.Assert(textsValue == 1)
+}
+
+test "/output/book/layouts" { bookLayouts() }
+
+test "/output/book/outputs" { bookOutputs() }

@@ -5,6 +5,7 @@ import sinty.cells
 import sinty.i18n
 import sinty.values
 import sit
+import std.text as strings
 
 struct photosWindowData {
     sidebarScroll Option<sinty.AppSidebar>
@@ -13,7 +14,7 @@ struct photosWindowData {
     contentOverlay Option<sit.Overlay>
     gridScroll Option<sit.ScrolledWindow>
     sideHost Option<sit.Box>
-    stage sinty.DetailPane
+    stage Option<sinty.DetailPane>
     mediaBin MediaBin
     sideAllowed bool
     sideWanted bool
@@ -58,9 +59,9 @@ struct PhotosWindow implements cells.Handle<PhotosWindow> {
 
     fn SetSideHost(self, value sit.Box) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.sideHost = .Some(value) }) }
 
-    fn Stage(self) sinty.DetailPane { cells.Read(self.cell, fn(data photosWindowData) sinty.DetailPane { data.stage }) }
+    fn Stage(self) sinty.DetailPane { cells.Read(self.cell, fn(data photosWindowData) sinty.DetailPane { values.Must(data.stage) }) }
 
-    fn SetStage(self, value sinty.DetailPane) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.stage = value }) }
+    fn SetStage(self, value sinty.DetailPane) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.stage = .Some(value) }) }
 
     fn MediaBin(self) MediaBin { cells.Read(self.cell, fn(data photosWindowData) MediaBin { data.mediaBin.Clone() }) }
 
@@ -106,7 +107,7 @@ fn photosWindowFields() photosWindowData {
         contentOverlay = .None
         gridScroll = .None
         sideHost = .None
-        stage = sinty.DetailPane { Widget = sit.NoWidget() }
+        stage = .None
         mediaBin = NoMediaBin()
         sideAllowed = true
         sideWanted = false
@@ -114,17 +115,34 @@ fn photosWindowFields() photosWindowData {
     }
 }
 
-fn freshPhotosWindow() PhotosWindow {
-    const base = unported("src_window.vala", "base widget Singularity.Widgets.Window")
+fn freshPhotosWindow(base sinty.AppWindow) PhotosWindow {
     PhotosWindow { native = .Some(base) cell = cells.NewCell(photosWindowFields()) }
 }
 
-fn NewPhotosWindow(app sit.Application) PhotosWindow {
-    const made = freshPhotosWindow()
-    made.base().Window.SetApplication(app)
-    made.base().SetTitle(i18n.TrIn("singularity-photos", "Photos"))
-    made.base().Window.SetDefaultSize(1100, 700)
-    made.SetSidebarScroll(unported("window:32", "NewAppSidebar wants width i32"))
+@threadlocal
+var photosWindows cells.Map<String, PhotosWindow> = cells.TextMap<PhotosWindow>(fn(value PhotosWindow) PhotosWindow { value.Clone() })
+
+/// Returns the Photos window behind a plain window, or none.
+fn PhotosWindowOf(window Option<sit.Window>) PhotosWindow {
+    const wanted = window else { return NoPhotosWindow() }
+    const key = sinty.WidgetKey(wanted)
+    const known = photosWindows.With(fn(held cells.Map<String, PhotosWindow>) Option<PhotosWindow> capture(key) { held.Get(key) })
+    const found = known else { return NoPhotosWindow() }
+    found
+}
+
+fn keepPhotosWindow(made PhotosWindow) void {
+    const key = sinty.WidgetKey(made.base().Window)
+    photosWindows.With(fn(held cells.Map<String, PhotosWindow>) void capture(key, made) { held.Set(strings.Copy(key), made.Clone()) })
+    discard made.base().Window.AsWidget().OnDestroy(fn() void capture($key) {
+        photosWindows.With(fn(held cells.Map<String, PhotosWindow>) void capture(key) { discard held.Unset(key) })
+    })
+}
+
+fn NewPhotosWindow(host sinty.AppHost) PhotosWindow {
+    const made = freshPhotosWindow(host.NewWindow(i18n.TrIn("singularity-photos", "Photos"), 1100, 700))
+    keepPhotosWindow(made)
+    made.SetSidebarScroll(sinty.NewAppSidebar(200))
     made.base().SetSidebar(made.SidebarScroll().Root)
     made.base().SetSidebarVisible(true)
     made.SetContentBox(sit.NewBox(sit.Orientation.Vertical, 0))
@@ -140,7 +158,7 @@ fn NewPhotosWindow(app sit.Application) PhotosWindow {
     made.Stage().SetPanelWidth(340)
     made.SetSideHost(sit.NewBox(sit.Orientation.Horizontal, 0))
     made.Stage().SetPanel(.Some(made.SideHost().AsWidget()))
-    made.Stage().AttachBackBubble(made.Clone())
+    made.Stage().AttachBackBubble(made.base())
     const owner = made.Clone()
     discard made.Stage().OnPanelClosed(fn() void capture($owner) {
         if owner.SideWanted() && owner.SideAllowed() {

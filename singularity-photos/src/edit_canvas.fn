@@ -230,6 +230,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
     fn Edited(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.edited }) }
 
     fn SetEdited(self, value Option<sit.Texture>) void {
+        FreeTexture(self.Edited())
         self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.edited = value })
         self.EmitNotice("edited")
     }
@@ -237,6 +238,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
     fn Before(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.before }) }
 
     fn SetBefore(self, value Option<sit.Texture>) void {
+        FreeTexture(self.Before())
         self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.before = value })
         self.EmitNotice("before")
     }
@@ -244,6 +246,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
     fn Uncropped(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.uncropped }) }
 
     fn SetUncropped(self, value Option<sit.Texture>) void {
+        FreeTexture(self.Uncropped())
         self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.uncropped = value })
         self.EmitNotice("uncropped")
     }
@@ -282,6 +285,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
     fn MaskOverlay(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.maskOverlay }) }
 
     fn SetMaskOverlay(self, value Option<sit.Texture>) void {
+        FreeTexture(self.MaskOverlay())
         self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.maskOverlay = value })
         self.EmitNotice("mask-overlay")
     }
@@ -513,7 +517,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
 
     fn DrawTag(self, snapshot sit.Snapshot, text String, x f64, y f64, visible bool, fromRight bool) void {
         if !visible return
-        const layout = self.base.CreatePangoLayout(text)
+        const layout = drawing.WidgetTextLayout(self.base, text)
         var lw = 0
         var lh = 0
         const size = layout.PixelSize()
@@ -548,7 +552,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
         var p = sit.WidgetPoint { X = 0.0 Y = 0.0 }
         p = sit.WidgetPoint { X = values.Single(left + 8.0) Y = values.Single(y + 3.0) }
         snapshot.Translate(p.X, p.Y)
-        snapshot.AppendLayout(layout, fg)
+        layout.AppendTo(snapshot, fg)
         snapshot.Restore()
     }
 
@@ -1214,7 +1218,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
                         var cx = ax + dx * t
                         var cy = ay + dy * t
                         if t == 0.5 {
-                            drawing.SetDash(cr, samples.DoublesOf([6.0, 4.0]), 0.0)
+                            drawing.SetDash(cr, cells.RealsOf([6.0, 4.0]), 0.0)
                         } else {
                             cr.SetSolid()
                         }
@@ -1255,7 +1259,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
                             cr.Scale(numeric.Max(rx * inner, 1.0), numeric.Max(ry * inner, 1.0))
                             cr.Arc(0.0, 0.0, 1.0, 0.0, 2.0 * numeric.Pi())
                             cr.Restore()
-                            drawing.SetDash(cr, samples.DoublesOf([5.0, 4.0]), 0.0)
+                            drawing.SetDash(cr, cells.RealsOf([5.0, 4.0]), 0.0)
                             cr.Stroke()
                             cr.SetSolid()
                         }
@@ -1323,7 +1327,7 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
                     cr.Stroke()
                     discard drawn.SourceToWidget(sp.SourceX(), sp.SourceY(), &sx, &sy)
                     if sp.Mode() != "fill" {
-                        drawing.SetDash(cr, samples.DoublesOf([4.0, 3.0]), 0.0)
+                        drawing.SetDash(cr, cells.RealsOf([4.0, 3.0]), 0.0)
                         cr.Arc(sx, sy, r, 0.0, 2.0 * numeric.Pi())
                         cr.Stroke()
                         const d = numeric.Hypot(sx - wx, sy - wy)

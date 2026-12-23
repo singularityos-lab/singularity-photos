@@ -606,7 +606,5 @@ fn SmartRulesRuleMatches(rule SmartRule, r PhotoRecord, catalog Catalog) bool {
         if d.IsNull() return false
         return r.Captured() < d.ToUnix() if rule.Op() == "before" else r.Captured() >= d.ToUnix()
     }
-    if subject != "rating" && subject != "flag" && subject != "label" && subject != "keyword" && subject != "camera" && subject != "lens" && subject != "folder" && subject != "text" && subject != "kind" && subject != "edited" && subject != "person" && subject != "gps" && subject != "date" {
-        return false
-    }
+    false
 }

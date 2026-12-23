@@ -5,7 +5,7 @@ import sinty.values
 import sit
 
 @threadlocal
-var storedPhotos cells.Map<u64, PhotoItem> = cells.NewMap<u64, PhotoItem>(cells.SameLong, cells.LongHash, fn(value PhotoItem) PhotoItem { value.Clone() })
+var storedPhotos cells.Map<u64, PhotoItem> = cells.NewMap<u64, PhotoItem>(fn(key u64) u64 { key }, fn(left u64, right u64) bool { left == right }, fn(key u64) u64 { key }, fn(value PhotoItem) PhotoItem { value.Clone() })
 
 /// The photo behind an entry of the photo list.
 fn PhotoItemFrom(entry Option<sit.ModelItem>) PhotoItem {
@@ -30,11 +30,9 @@ fn PhotoItemFrom(entry Option<sit.ModelItem>) PhotoItem {
 
 /// Puts the photos in the list in place of those it holds.
 fn FillPhotoStore(store sit.ListStore, items cells.List<PhotoItem>) void {
-    var fresh = 0
     storedPhotos.With(fn(held cells.Map<u64, PhotoItem>) void capture(items) {
         for item in items.Items() { held.Set(item.Id(), item.Clone()) }
     })
-    discard fresh
     store.SpliceWith(0, store.GetNItems(), values.UintOfI32(items.Size()), fn(index u32) sit.ModelItem capture(items) { .Key(items.At(values.IntOfU32(index)).Id()) })
     storedPhotos.With(fn(held cells.Map<u64, PhotoItem>) void capture(items) {
         held.Clear()

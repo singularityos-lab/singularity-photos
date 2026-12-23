@@ -1,0 +1,159 @@
+package photossampletools
+
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.values
+import sit.gio as gio
+import std.text
+import texts
+
+fn tr(message String) String { i18n.TrIn("singularity-photos", message) }
+
+fn warmFilmId() String { "sample-warm-film" }
+
+fn copyFolderId() String { "sample-copy-folder" }
+
+fn fileFactsId() String { "sample-file-facts" }
+
+fn partOf(id String, title String) jsondoc.Object {
+    const made = jsondoc.NewObject()
+    made.SetStringMember("id", id)
+    made.SetStringMember("title", title)
+    made
+}
+
+fn listOf(part jsondoc.Object) jsondoc.Array {
+    const made = jsondoc.NewArray()
+    made.AddObjectElement(part)
+    made
+}
+
+/// What the plugin brings, as JSON.
+fn description() String {
+    const facts = partOf(fileFactsId(), tr("File Facts"))
+    const fields = jsondoc.NewArray()
+    fields.AddObjectElement(partOf("size", tr("File Size")))
+    fields.AddObjectElement(partOf("extension", tr("Extension")))
+    facts.SetArrayMember("fields", fields)
+    const root = jsondoc.NewObject()
+    root.SetArrayMember("filters", listOf(partOf(warmFilmId(), tr("Warm Film"))))
+    root.SetArrayMember("destinations", listOf(partOf(copyFolderId(), tr("Copy to Exported Photos"))))
+    root.SetArrayMember("providers", listOf(facts))
+    const generator = jsondoc.NewGenerator()
+    generator.SetRoot(jsondoc.ObjectNode(root))
+    generator.ToData()
+}
+
+/// Copies a text into a buffer of the caller and returns the length of the whole text.
+fn give(value String, target *u8, room u64) i64 {
+    const data = values.OctetsOfText(value)
+    const length = data.Size()
+    var index = 0
+    while index < length {
+        const at = u64.From(index) else { break }
+        if at >= room break
+        const place = usize.From(index) else { break }
+        // SAFETY: place is below room, the size of the buffer.
+        unsafe { *(target + place) = data.At(index) }
+        index += 1
+    }
+    i64.From(length)
+}
+
+fn textAt(source *const u8) String {
+    // SAFETY: the caller hands over a text that ends with a zero.
+    unsafe { return texts.TextFromPointer(source) }
+}
+
+extern c fn PluginAbi() i32 as photos_plugin_abi { 1 }
+
+extern c fn PluginDescribe(target *u8, room u64) i64 as photos_plugin_describe {
+    i18n.BindDomain("singularity-photos", i18n.ProgramLocaleDirectory())
+    give(description(), target, room)
+}
+
+extern c fn PluginApply(name *const u8, pixels *f32, width i32, height i32, amount f64) void as photos_plugin_apply {
+    if !text.Equal(textAt(name), warmFilmId()) return
+    warmFilm(pixels, width, height, amount)
+}
+
+/// Pulls the colours of a picture towards a warm tint of their brightness.
+fn warmFilm(pixels *f32, width i32, height i32, amount f64) void {
+    var strength = amount
+    if strength < 0.0 { strength = 0.0 }
+    if strength > 1.0 { strength = 1.0 }
+    const k = f32.From(strength)
+    const count = usize.From(i64.From(width) * i64.From(height)) else { return }
+    var index usize = 0
+    while index < count {
+        // SAFETY: the picture holds four numbers for each of its pixels.
+        unsafe {
+            const at = pixels + index * 4
+            const r = *at
+            const g = *(at + 1)
+            const b = *(at + 2)
+            const l f32 = 0.2627 * r + 0.678 * g + 0.0593 * b
+            *at = r + k * (l * 1.12 - r) * 0.5
+            *(at + 1) = g + k * (l - g) * 0.5
+            *(at + 2) = b + k * (l * 0.82 - b) * 0.5
+        }
+        index += 1
+    }
+}
+
+/// The folder that receives the copies.
+fn exportFolder() String {
+    const forced = cells.OrEmpty(values.EnvironmentText("PHOTOS_SAMPLE_EXPORT_DIR"))
+    if forced != "" return forced
+    const pictures = cells.Or(gio.GetUserSpecialDir(.Pictures), values.HomeDirectory())
+    values.JoinPath([pictures, tr("Exported Photos")])
+}
+
+extern c fn PluginDeliver(name *const u8, paths *const u8, stopped *const i32, problem *u8, room u64) i32 as photos_plugin_deliver {
+    if !text.Equal(textAt(name), copyFolderId()) {
+        discard give("unknown destination\0", problem, room)
+        return 1
+    }
+    const parser = jsondoc.NewParser()
+    const read = parser.LoadFromData(textAt(paths)) else fault {
+        discard give(fault.Message + "\0", problem, room)
+        return 1
+    }
+    discard read
+    const folder = platform.FileForPath(exportFolder())
+    discard values.MakeDirectories(cells.OrEmpty(folder.GetPath()))
+    for node in parser.GetRoot().GetArray().GetElements().Items() {
+        var halted i32 = 0
+        // SAFETY: the flag of the caller stays alive for the call.
+        unsafe { halted = *stopped }
+        if halted != 0 return 2
+        const file = platform.FileForPath(node.Text())
+        const copied = platform.CopyFile(file, folder.GetChild(cells.OrEmpty(file.GetBasename())), gio.FileCopyFlagsOverwrite()) else fault {
+            discard give(fault.Message + "\0", problem, room)
+            return 1
+        }
+        discard copied
+    }
+    0
+}
+
+/// Reads a fact about a file, when it is known.
+fn factOf(path String, field String) Option<String> {
+    if field == "extension" {
+        const name = values.BaseName(path)
+        const dot = cells.LastIndexOf(name, ".", 0)
+        if dot < 0 return .Some("")
+        return .Some(values.Down(cells.Substring(name, dot + 1, -1)))
+    }
+    const info = platform.QueryInfo(platform.FileForPath(path), true) else { return .None }
+    const size = u64.From(info.GetSize()) else { return .None }
+    .Some(gio.FormatSize(size))
+}
+
+extern c fn PluginRead(name *const u8, path *const u8, field *const u8, target *u8, room u64) i64 as photos_plugin_read {
+    if !text.Equal(textAt(name), fileFactsId()) return -1
+    const fact = factOf(textAt(path), textAt(field)) else { return -1 }
+    give(fact, target, room)
+}

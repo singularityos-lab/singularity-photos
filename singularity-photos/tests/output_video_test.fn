@@ -1,0 +1,75 @@
+package photos
+
+import sinty.cells
+import sinty.i18n
+import photos.model
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+fn videoTmpDir() String { scratchFolder("video") }
+
+fn videoMakeVideo(name String, mux String, seconds f64) String {
+    const path = values.JoinPath([videoTmpDir(), strings.Copy(name)])
+    const frames = values.IntOfF64(seconds * 30.0)
+    const desc = "videotestsrc num-buffers=" + format.I32(frames) + " pattern=smpte ! video/x-raw,width=320,height=240,framerate=30/1 ! videoconvert ! video/x-raw,format=I420 ! x264enc speed-preset=ultrafast ! h264parse ! queue ! " + mux + " name=mux ! filesink location=\"" + path + "\" audiotestsrc num-buffers=" + format.I32(values.IntOfF64(seconds * 30.0)) + " samplesperbuffer=1600 ! audio/x-raw,rate=48000,channels=2 ! audioconvert ! voaacenc ! queue ! mux."
+    values.Assert(runPipeline(desc))
+    return path
+}
+
+fn videoVideoTools() void {
+    const clip = platform.FileForPath(videoMakeVideo("VID_0001.mp4", "mp4mux", 3.0))
+    const got = Probe(clip) else fault { panic(fault.Message) }
+    const info = got.Clone()
+    values.Print("# probe video=" + format.Bool(info.HasVideo) + " audio=" + format.Bool(info.HasAudio) + " " + format.I32(info.Width) + "x" + format.I32(info.Height) + "\n")
+    values.Assert(info.HasVideo && info.HasAudio && info.Width == 320 && info.Height == 240)
+    values.Assert(numeric.Abs(values.RealOfI64(info.Duration) / 1e9 - 3.0) < 0.2)
+    const got2 = Poster(clip, 1.0, 160) else fault { panic(fault.Message) }
+    const poster = got2.Clone()
+    values.Assert(poster.Width() == 160 && poster.Height() == 120)
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var a = 0.0
+    poster.GetPixel(10, 30, &r, &g, &b, &a)
+    values.Assert(values.Single(values.Single(r + g) + b) > 0.30000001192092896)
+    const cached = CachedPoster(clip, 200)
+    values.Assert(!cached.IsNull() && cached.QueryExists())
+    const got3 = Trim(clip, 1000000000, 2500000000, platform.NoFile(), streams.NoCancellable()) else fault { panic(fault.Message) }
+    const trimmed = got3.Clone()
+    values.Assert(cells.IsText(trimmed.GetBasename(), "VID_0001 (Trimmed).mp4"))
+    const got4 = Probe(trimmed) else fault { panic(fault.Message) }
+    const tinfo = got4.Clone()
+    values.Print("# trimmed duration " + i18n.FormatFixed(values.RealOfI64(tinfo.Duration) / 1e9, 2) + " s\n")
+    values.Assert(numeric.Abs(values.RealOfI64(tinfo.Duration) / 1e9 - 1.5) < 0.25)
+    values.Assert(tinfo.HasAudio && tinfo.Width == 320)
+    values.Assert(clip.QueryExists())
+    const got5 = Trim(clip, 0, 1000000000, platform.NoFile(), streams.NoCancellable()) else fault { panic(fault.Message) }
+    const again = got5.Clone()
+    values.Assert(cells.IsText(again.GetBasename(), "VID_0001 (Trimmed 2).mp4"))
+    match Trim(clip, 1000000000, 1020000000, platform.NoFile(), streams.NoCancellable()) {
+        Ok(_): { panic("the call should fail") }
+        Err(e): { values.Assert(e.Matches("GLib.IOError.INVALID_ARGUMENT")) }
+    }
+}
+
+fn videoLivePair() void {
+    const mov = videoMakeVideo("IMG_0100.MOV", "qtmux", 1.5)
+    const still = values.JoinPath([videoTmpDir(), "IMG_0100.JPG"])
+    const got = Poster(platform.FileForPath(mov), 0.2, 0) else fault { panic(fault.Message) }
+    const frame = got.Clone()
+    const got2 = model.EncodeJpeg(model.ToSrgbEncoded(frame), 90, values.NewOctets(0), values.NewOctets(0), "", 72) else fault { panic(fault.Message) }
+    const done = values.WriteFile(still, got2) else fault { panic(fault.Message) }
+    discard done
+    const playable = PlayableFor(platform.FileForPath(still))
+    values.Assert(!playable.IsNull() && cells.IsText(playable.GetPath(), mov))
+    const got3 = Probe(playable) else fault { panic(fault.Message) }
+    values.Assert(got3.HasVideo)
+}
+
+test "/output/video/tools" { videoVideoTools() }
+
+test "/output/video/live-pair" { videoLivePair() }

@@ -431,8 +431,7 @@ struct PhotoPrintSource implements cells.Handle<PhotoPrintSource> {
     fn IsPreview(self, cr sit.Canvas) bool {
         if self.ForceProof() return true
         if self.RenderingForPrint() return false
-        const typeValue = unported("output_print_layout:373", "call Cairo.Surface.get_type on Cairo.Surface")
-        return typeValue.Same(unported("output_print_layout:374", "enum value Cairo.SurfaceType.IMAGE")) || typeValue.Same(unported("output_print_layout:374", "enum value Cairo.SurfaceType.RECORDING"))
+        !cr.GetTarget().IsVector()
     }
 
     fn RenderPage(self, cr sit.Canvas, index i32) void {
@@ -507,6 +506,16 @@ fn freshPhotoPrintSource() PhotoPrintSource {
 fn NewPhotoPrintSource(files cells.List<platform.File>) PhotoPrintSource {
     const made = freshPhotoPrintSource()
     printing.BuildPageSource(made.base)
+    const pages = made.cell.Clone()
+    made.base.RoutePaginate(fn(node printing.PageSource, layout printing.PageFormat) Result<i32, values.Fault> capture($pages) {
+        const source = PhotoPrintSource { base = node.Clone() cell = pages.Clone() }
+        source.Paginate(layout)
+    })
+    const drawn = made.cell.Clone()
+    made.base.RouteRenderPage(fn(node printing.PageSource, canvas sit.Canvas, index i32) void capture($drawn) {
+        const source = PhotoPrintSource { base = node.Clone() cell = drawn.Clone() }
+        source.RenderPage(canvas, index)
+    })
     made.SetFiles(files.Copy())
     made.base.SetTitle(cells.Or(files.At(0).GetBasename(), i18n.TrIn("singularity-photos", "Photo")) if files.Size() == 1 else i18n.Fill1(i18n.TrIn("singularity-photos", "%d Photos"), format.I32(files.Size())))
     made.BuildOptions()
@@ -523,23 +532,27 @@ fn PhotoPrintSourceProfileDirs() cells.List<String> {
     return dirs.Copy()
 }
 
+fn premultiplied(value f64, alpha f64) u32 {
+    u32.From(values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(value, 0.0, 1.0) * alpha) * 255.0) + 0.5)))
+}
+
 fn PhotoPrintSourceToSurface(encoded rasters.FloatImage) drawing.Picture {
     const w = encoded.Width()
     const h = encoded.Height()
     const surface = drawing.NewPicture(w, h)
-    const px = unported("output_print_layout:308", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface")
-    const stride = unported("output_print_layout:309", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface")
+    const px = surface.Load()
+    const data = encoded.Data()
     for y in range(0, h, 1) {
         for x in range(0, w, 1) {
-            const s = encoded.Offset(x, y)
-            const a = numeric.Clamp(encoded.Data().At(values.IntOfU64(values.AddU64(s, 3))), 0.0, 1.0)
-            const o = y * stride + x * 4
-            px.Set(o, values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(encoded.Data().At(values.IntOfU64(values.AddU64(s, 2))), 0.0, 1.0) * a) * 255.0) + 0.5)))
-            px.Set(o + 1, values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(encoded.Data().At(values.IntOfU64(values.AddU64(s, 1))), 0.0, 1.0) * a) * 255.0) + 0.5)))
-            px.Set(o + 2, values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(encoded.Data().At(values.IntOfU64(s)), 0.0, 1.0) * a) * 255.0) + 0.5)))
-            px.Set(o + 3, values.ByteOfF64(values.Single(values.Single(a * 255.0) + 0.5)))
+            const s = values.IntOfU64(encoded.Offset(x, y))
+            const a = numeric.Clamp(data.At(s + 3), 0.0, 1.0)
+            const red = premultiplied(data.At(s), a)
+            const green = premultiplied(data.At(s + 1), a)
+            const blue = premultiplied(data.At(s + 2), a)
+            px.Set(x, y, (premultiplied(1.0, a) << 24) | (red << 16) | (green << 8) | blue)
         }
     }
+    surface.Store(px)
     return surface
 }
 

@@ -1,0 +1,33 @@
+package photos
+
+import sit
+
+/// Gives back a texture the application made; a widget that shows it keeps it until it shows another.
+fn FreeTexture(texture Option<sit.Texture>) void {
+    match texture {
+        Some(held): { sit.ReleasePaintable(held) }
+        None: {}
+    }
+}
+
+/// Shows a texture made only for a picture, or nothing.
+fn ShowTexture(picture sit.Picture, texture Option<sit.Texture>) void {
+    match texture {
+        Some(made): {
+            picture.SetPaintable(made)
+            sit.ReleasePaintable(made)
+        }
+        None: { picture.UnsetPaintable() }
+    }
+}
+
+/// Shows a texture made only for an image, or nothing.
+fn ShowThumbnail(image sit.Image, texture Option<sit.Texture>) void {
+    match texture {
+        Some(made): {
+            image.SetFromPaintable(made)
+            sit.ReleasePaintable(made)
+        }
+        None: { image.UnsetFromPaintable() }
+    }
+}

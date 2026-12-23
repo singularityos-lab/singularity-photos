@@ -3,11 +3,14 @@ package photos
 import photos.model
 import sinty.appcore
 import sinty.cells
+import sinty.drawing
 import sinty.i18n
 import sinty.platform
 import sinty.rasters
 import sinty.values
 import sit
+import sit.gio
+import sinty.collections as col
 import std.format
 import std.text as strings
 
@@ -77,16 +80,14 @@ struct RetouchExternal implements cells.Handle<RetouchExternal> {
     }
 
     fn Send(self, doc model.RetouchDocument, target String, stem String) Result<bool, values.Fault> {
-        const app = RetouchExternalFindApp(target)
-        if app.IsNone() {
+        const app = RetouchExternalFindApp(target) else {
             return .Err(values.NewFault("GLib.IOError.NOT_FOUND", i18n.TrIn("singularity-photos", "No app is available to open this image")))
         }
+        const appName = app.GetDisplayName()
         const got = self.Prepare(doc, target, stem, .None) else fault { return .Err(fault) }
-        self.SetAppName(unported("retouch_retouch_external:52", "call GLib.AppInfo.get_display_name on GLib.AppInfo?"))
-        const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
-        files.Add(self.File())
-        unported("retouch_retouch_external:55", "call GLib.AppInfo.launch on GLib.AppInfo?")
-        .Ok(true)
+        discard got
+        self.SetAppName(appName)
+        LaunchFile(app, self.File())
     }
 
     fn Prepare(self, doc model.RetouchDocument, target String, stem String, folder Option<String>) Result<platform.File, values.Fault> {
@@ -96,7 +97,7 @@ struct RetouchExternal implements cells.Handle<RetouchExternal> {
         self.SetWidth(doc.Width())
         self.SetHeight(doc.Height())
         const dir = cells.Or(folder, values.JoinPath([values.UserCacheDirectory(), "singularity-photos", "external", values.NewUuid()]))
-        discard values.MakeDirectories(dir)
+        discard values.MakePrivateDirectories(dir)
         if self.Vector() {
             self.SetFile(platform.FileForPath(values.JoinPath([strings.Copy(dir), stem + ".svg"])))
             const got = RetouchExternalSvgWithImage(doc.Composite(), stem) else fault { return .Err(fault) }
@@ -111,8 +112,29 @@ struct RetouchExternal implements cells.Handle<RetouchExternal> {
         self.SetLastStamp(self.Stamp())
         const got = platform.MonitorFile(self.File().GetParent(), true) else fault { return .Err(fault) }
         self.SetMonitor(got.Clone())
-        unported("retouch_retouch_external:75", "signal GLib.FileMonitor.changed")
+        const owner = self.Clone()
+        discard self.Monitor().OnChanged(fn(changed platform.File, other platform.File, event platform.FileChange) void capture($owner) {
+            owner.noticeChange(changed, other, event)
+        })
         return .Ok(self.File())
+    }
+
+    /// Reads the edited file again when it has been at rest for a while.
+    fn noticeChange(self, changed platform.File, other platform.File, event platform.FileChange) void {
+        const wanted = cells.OrEmpty(self.File().GetBasename())
+        const ours = cells.IsText(changed.GetBasename(), wanted) || !other.IsNull() && cells.IsText(other.GetBasename(), wanted)
+        if !ours return
+        if !event.Same(.ChangesDone) && !event.Same(.Changed) && !event.Same(.Created) && !event.Same(.Renamed) && !event.Same(.MovedIn) return
+        if self.Debounce() != 0 { discard sit.RemoveSource(self.Debounce()) }
+        const owner = self.Clone()
+        self.SetDebounce(sit.AddTimeout(0, 700, fn() bool capture($owner) {
+            owner.SetDebounce(0)
+            const now = owner.Stamp()
+            if now == owner.LastStamp() return false
+            owner.SetLastStamp(now)
+            owner.Reload()
+            false
+        }))
     }
 
     fn Stamp(self) String {
@@ -139,6 +161,7 @@ struct RetouchExternal implements cells.Handle<RetouchExternal> {
             const got = appcore.ReadTexture(cells.OrEmpty(self.File().GetPath())) else fault { return .Err(fault) }
             const tex = got
             var img = model.FromTexture(tex)
+            FreeTexture(.Some(tex))
             if img.Width() != self.Width() || img.Height() != self.Height() {
                 img = img.Resized(self.Width(), self.Height())
             }
@@ -210,23 +233,33 @@ fn NewRetouchExternal() RetouchExternal {
 
 fn RetouchExternalDrawId() String { "dev.sinty.draw" }
 
-fn RetouchExternalFindApp(id String) Unported_GLib_AppInfo_ {
-    for info in unported("retouch_retouch_external:20", "function GLib.AppInfo.get_all").Items() {
-        if cells.IsText(unported("retouch_retouch_external:21", "call GLib.AppInfo.get_id on GLib.AppInfo"), id + ".desktop") return .Some(info)
-    }
-    const path = unported("retouch_retouch_external:23", "function GLib.Environment.find_program_in_path")
-    if path.IsNone() return .None
-    var failure Option<values.Fault> = .None
-    while true {
-        return .Some(unported("retouch_retouch_external:26", "function GLib.AppInfo.create_from_commandline"))
-    }
-    match failure {
-        Some(e): {
-            return .None
+fn RetouchExternalFindApp(id String) Option<gio.AppInfo> {
+    var known = gio.AppInfoGetAll()
+    var place = -1
+    const wanted = id + ".desktop"
+    known.Each(fn(index i32, info gio.AppInfo) void capture(&place, wanted) {
+        if place < 0 && cells.IsText(info.GetId(), wanted) { place = index }
+    })
+    if place >= 0 return .Some(known.Take(place))
+    const path = gio.FindProgramInPath("singularity-draw")
+    if path == "" return .None
+    match gio.AppInfoCreateFromCommandline(path, .Some("Draw"), 0) {
+        Ok(made): .Some(made)
+        Err(problem): {
+            discard problem
+            .None
         }
-        None: {}
     }
-    panic("not reached")
+}
+
+/// Opens a file with an application.
+fn LaunchFile(app gio.AppInfo, file platform.File) Result<bool, values.Fault> {
+    var uris = col.NewVec<String>()
+    uris.Push(file.GetUri())
+    match app.Launch(uris) {
+        Ok: .Ok(true)
+        Err(problem): .Err(platform.FaultOfIo(problem))
+    }
 }
 
 fn RetouchExternalAvailable(id String) bool {
@@ -234,7 +267,9 @@ fn RetouchExternalAvailable(id String) bool {
 }
 
 fn RetouchExternalSvgWithImage(working rasters.FloatImage, title String) Result<String, values.Fault> {
-    const png = unported("retouch_retouch_external:37", "SaveToPngBytes returns Result<own bytes.Bytes, sit.TextureError>")
+    const texture = model.ToTexture8(working)
+    const png = drawing.PictureOfTexture(texture).Png()
+    FreeTexture(.Some(texture))
     const b64 = values.EncodeBase64(png)
     const sb = cells.NewWriter()
     sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")

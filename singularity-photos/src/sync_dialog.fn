@@ -1,10 +1,8 @@
 package photos
 
-import photos.engine
 import sinty
+import sinty.appcore
 import sinty.cells
-import sinty.collections
-import sinty.collections as col
 import sinty.fibers
 import sinty.i18n
 import sinty.numeric
@@ -236,10 +234,12 @@ struct SyncDialog implements cells.Handle<SyncDialog> {
         chooser.SetTitle(i18n.TrIn("singularity-photos", "Sync Folder"))
         const owner = self.Clone()
         fibers.Start(fn() void capture(chooser, $owner) {
-            const outcome = chooser.SelectFolder(.Some(owner.Clone()), .None)
             var failure Option<values.Fault> = .None
             while true {
-                const f = outcome
+                const f = appcore.ChooseFolder(.Some(owner.base().Window), chooser) else fault {
+                    failure = .Some(fault)
+                    break
+                }
                 if f.IsNull() return
                 owner.SetFolder(cells.OrEmpty(f.GetPath()))
                 owner.FolderRow().SetSubtitle(owner.Folder())
@@ -250,11 +250,11 @@ struct SyncDialog implements cells.Handle<SyncDialog> {
     }
 
     fn ChooseBackup(self) void {
-        const engine = NewSyncEngine(cells.OrEmpty(self.Library().GetPath()), self.MakeRemote())
+        const syncing = NewSyncEngine(cells.OrEmpty(self.Library().GetPath()), self.MakeRemote())
         const devices = values.NewVar<cells.List<String>>(cells.NullList<String>(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
         var failure Option<values.Fault> = .None
         while true {
-            const got = engine.CatalogBackups(streams.NoCancellable()) else fault {
+            const got = syncing.CatalogBackups(streams.NoCancellable()) else fault {
                 failure = .Some(fault)
                 break
             }
@@ -273,7 +273,7 @@ struct SyncDialog implements cells.Handle<SyncDialog> {
             return
         }
         const dlg = sinty.NewApplicationDialog(sinty.DefaultApplication(), "", -1, true)
-        dlg.Window.SetTransientFor(self.Clone())
+        dlg.Window.SetTransientFor(self.base().Window)
         dlg.Window.SetTitle(i18n.TrIn("singularity-photos", "Restore Catalog"))
         dlg.Window.SetDefaultSize(420, 260)
         const group = sinty.NewDescribedPreferencesGroup("", i18n.TrIn("singularity-photos", "The current catalog is kept beside it. Photos uses the restored catalog after a restart."))
@@ -297,7 +297,7 @@ struct SyncDialog implements cells.Handle<SyncDialog> {
         go.AddCssClass("destructive-action")
         const devices2 = devices.Clone()
         const dd2 = dd.Clone()
-        const engine3 = engine.Clone()
+        const engine3 = syncing.Clone()
         const owner2 = self.Clone()
         discard go.OnClicked(fn() void capture($devices2, $dd2, dlg, $engine3, $owner2) {
             const device = devices2.Get().At(numeric.ClampInt(values.IntOfU32(dd2.Get().SelectedIndex()), 0, devices2.Get().Size() - 1))
@@ -306,10 +306,9 @@ struct SyncDialog implements cells.Handle<SyncDialog> {
             const device2 = strings.Copy(device)
             const owner = owner2.Clone()
             fibers.Start(fn() void capture($engine2, $device2, $owner) {
-                const outcome2 = engine2.RestoreCatalog(device2, CatalogDefaultPath(), streams.NoCancellable())
                 var failure2 Option<values.Fault> = .None
                 while true {
-                    const done = outcome2 else fault {
+                    const done = engine2.RestoreCatalog(device2, CatalogDefaultPath(), streams.NoCancellable()) else fault {
                         failure2 = .Some(fault)
                         break
                     }
@@ -335,12 +334,12 @@ struct SyncDialog implements cells.Handle<SyncDialog> {
         self.Update()
         self.Result().SetLabel(i18n.TrIn("singularity-photos", "Syncing…"))
         const remote = self.MakeRemote()
-        const engine = NewSyncEngine(cells.OrEmpty(self.Library().GetPath()), remote)
-        engine.SetOriginals(self.OriginalsRow().GetActive())
-        engine.SetCatalogSnapshot(self.CatalogRow().GetActive())
+        const syncing = NewSyncEngine(cells.OrEmpty(self.Library().GetPath()), remote)
+        syncing.SetOriginals(self.OriginalsRow().GetActive())
+        syncing.SetCatalogSnapshot(self.CatalogRow().GetActive())
         var failure Option<values.Fault> = .None
         while true {
-            const got = engine.Sync(streams.NoCancellable()) else fault {
+            const got = syncing.Sync(streams.NoCancellable()) else fault {
                 failure = .Some(fault)
                 break
             }
@@ -398,14 +397,10 @@ fn NewSyncDialog(parent sit.Window, library platform.File) SyncDialog {
     made.base().Window.SetTransientFor(parent)
     made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Sync Photos"))
     made.base().Window.SetDefaultSize(500, 460)
-    const found = sinty.AccountsManagerDefault().GetAccountsFor(sinty.AccountsCapability.Photos)
-    const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() })
-    for at in range(0, found.Len(), 1) {
-        each.Add(col.At(found, at))
-    }
+    const each = photoAccounts(sinty.AccountsManagerDefault())
     for a in each.Items() {
         if PhotoSourceApiOf(a) == "nextcloud" {
-            made.Accounts().Add(a)
+            made.Accounts().Add(a.Clone())
         }
     }
     made.Build()

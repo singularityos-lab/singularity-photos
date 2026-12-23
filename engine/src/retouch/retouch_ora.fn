@@ -4,6 +4,7 @@ import sinty.collections as col
 import sinty.imaging
 import sinty.numeric as num
 import sinty.xmldoc as xml
+import sit
 import sit.gio as gio
 import std.text
 
@@ -126,13 +127,15 @@ fn propOr(node xml.Node, name String, fallback String) String {
 fn loadPng(zip RetouchZipReader, name String) Result<imaging.FloatImage, PhotoError> {
     const data = zip.Read(name) else error { return .Err(error) }
     const texture = TextureOfOctets(data) else error { return .Err(error) }
-    .Ok(WorkingFromTexture(texture))
+    const image = WorkingFromTexture(texture)
+    sit.ReleasePaintable(texture)
+    .Ok(image)
 }
 
 fn loadMask(zip RetouchZipReader, name String, w i32, h i32) Result<num.Floats, PhotoError> {
     const data = zip.Read(name) else error { return .Err(error) }
     const texture = TextureOfOctets(data) else error { return .Err(error) }
-    const image = imaging.FromTexture(texture, false)
+    const image = pixelsOf(texture, false)
     var plane = num.NewFloats(w * h)
     var y = 0
     while y < num.MinInt(h, image.Height) {

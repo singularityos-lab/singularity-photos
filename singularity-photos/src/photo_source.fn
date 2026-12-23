@@ -135,13 +135,11 @@ fn freshOnlinePhoto() OnlinePhoto {
 
 fn NewOnlinePhoto(source PhotoSource, remoteId String, name String, modified platform.DateTime, size i64, local platform.File) OnlinePhoto {
     const made = freshOnlinePhoto()
-    const info = unported("online_photo_source:21", "new GLib.FileInfo (GLib.FileInfo)")
-    unported("online_photo_source:22", "call GLib.FileInfo.set_name on GLib.FileInfo")
-    unported("online_photo_source:23", "call GLib.FileInfo.set_size on GLib.FileInfo")
-    if !modified.IsNull() {
-        unported("online_photo_source:24", "call GLib.FileInfo.set_modification_date_time on GLib.FileInfo")
-    }
-    unported("online_photo_source:25", "chained constructor")
+    made.base.SetFile(local.Clone())
+    made.base.SetPath(cells.Or(local.GetPath(), ""))
+    made.base.SetName(name)
+    made.base.SetModified(modified.Clone())
+    made.base.SetFileSize(size if size > 0 else 0)
     made.SetSource(source.Clone())
     made.SetRemoteId(strings.Copy(remoteId))
     made
@@ -233,9 +231,9 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
 
     fn SetPlain(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data photoSourceData) void capture(value) { data.plain = value.Clone() }) }
 
-    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data photoSourceData) sinty.Account { values.Must(data.account) }) }
+    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data photoSourceData) sinty.Account { values.Must(cells.Kept(data.account)) }) }
 
-    fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data photoSourceData) void capture(value) { data.account = .Some(value) }) }
+    fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data photoSourceData) void capture(value) { data.account = .Some(value.Clone()) }) }
 
     fn Title(self) String {
         if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().Title()
@@ -450,7 +448,8 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
                     if self.Account().Auth() != "oauth2" {
                         return .Err(e.Clone())
                     }
-                    unported("online_photo_source:182", "GetCredentials wants capability AccountsCapability, refresh bool, done fn(Result<AccountsCredentials, String>) void")
+                    const renewed = accountweb.CredentialsOf(self.Account(), .Photos, true) else fault { return .Err(fault) }
+                    discard renewed
                     const got = self.Http().SendOk(method, url, contentType, body, headers, cancellable) else fault { return .Err(fault) }
                     return .Ok(got.Clone())
                 } else {
@@ -529,7 +528,8 @@ fn PhotoSourceWriteFile(target platform.File, data values.Octets, cancellable st
         const got = platform.MakeDirectoryWithParents(parent) else fault { return .Err(fault) }
     }
     const tmp = parent.GetChild("." + cells.OrEmpty(target.GetBasename()) + ".part")
-    unported("online_photo_source:140", "call GLib.File.replace_contents_async on GLib.File")
+    const written = values.WriteFile(cells.OrEmpty(tmp.GetPath()), data) else fault { return .Err(fault) }
+    discard written
     const got = platform.MoveFile(tmp, target, 1) else fault { return .Err(fault) }
     .Ok(true)
 }
@@ -545,8 +545,8 @@ fn PhotoSourceMember(o jsondoc.Object, key String) String {
     const n = o.GetMember(key)
     if n.GetNodeType() != jsondoc.NodeType.Value return ""
     const v = n
-    if v.GetValueKind() == jsondoc.ValueKind.Text return unported("online_photo_source:203", "call GLib.Value.get_string on GLib.Value")
-    if v.GetValueKind() == jsondoc.ValueKind.Int return format.I64(unported("online_photo_source:204", "call GLib.Value.get_int64 on GLib.Value"))
+    if v.GetValueKind() == jsondoc.ValueKind.Text return v.Text()
+    if v.GetValueKind() == jsondoc.ValueKind.Int return format.I64(v.GetInt())
     return ""
 }
 
@@ -558,8 +558,7 @@ fn PhotoSourceIsImageType(typeValue String, name String) bool {
 }
 
 fn PhotoSourceContentTypeOf(file platform.File) String {
-    var uncertain = false
-    const guess = unported("online_photo_source:218", "function GLib.ContentType.guess")
+    const guess = platform.GuessContentType(cells.OrEmpty(file.GetBasename()), values.NoOctets())
     const found = gio.ContentTypeGetMimeType(guess)
-    return strings.Copy(found) if !false else "application/octet-stream"
+    return found if found != "" else "application/octet-stream"
 }

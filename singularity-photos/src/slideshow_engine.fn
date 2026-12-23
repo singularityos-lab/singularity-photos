@@ -339,7 +339,7 @@ fn drainSource(source media.Element, bus media.Bus, most i64) Option<String> {
 fn errorOn(bus media.Bus) Option<String> {
     while true {
         const message = bus.Pop(0) else { return .None }
-        if message.Name() == "error" return .Some(message.Problem().Text)
+        if message.Name() == "error" return .Some(message.Problem().Text + "")
     }
     .None
 }
@@ -351,7 +351,7 @@ fn finishOn(bus media.Bus, seconds i32) Option<String> {
         match found {
             Some(message): {
                 if message.Name() == "eos" return .None
-                if message.Name() == "error" return .Some(message.Problem().Text)
+                if message.Name() == "error" return .Some(message.Problem().Text + "")
             }
             None: {
                 fibers.Sleep(50)
@@ -360,6 +360,30 @@ fn finishOn(bus media.Bus, seconds i32) Option<String> {
         }
     }
     .Some(i18n.TrIn("singularity-photos", "The video encoder did not finish"))
+}
+
+/// Gives a source the next piece of music and returns where the following one starts.
+fn pushSound(sounds Option<media.Element>, music values.Octets, at i32, step i32) i32 {
+    match sounds {
+        Some(source): {
+            if at >= music.Size() return at
+            const end = numeric.MinInt(music.Size(), at + step)
+            const chunk = values.NewOctets(end - at)
+            chunk.Write(0, music, at, end - at)
+            const from = i64.From(at / 4) * media.MediaSecond() / 48000
+            const long = i64.From((end - at) / 4) * media.MediaSecond() / 48000
+            discard source.Push(chunk.ToBytes(), values.UlongOfI64(from), values.UlongOfI64(long))
+            end
+        }
+        None: at
+    }
+}
+
+fn endSound(sounds Option<media.Element>) void {
+    match sounds {
+        Some(source): { discard source.PushEnd() }
+        None: {}
+    }
 }
 
 /// Writes the slideshow as a video, one frame after the other, while the window keeps working.
@@ -416,20 +440,7 @@ fn Export(files cells.List<platform.File>, spec SlideshowSpec, width i32, height
         comp.Draw(cr, f64.From(i) / f64.From(fps))
         const start = i64.From(i) * media.MediaSecond() / i64.From(fps)
         if !pictures.Push(surface.Load().Octets().ToBytes(), values.UlongOfI64(start), values.UlongOfI64(media.MediaSecond() / i64.From(fps))) { failed = true }
-        match sounds {
-            Some(source): {
-                if audioPos < music.Size() {
-                    const end = numeric.MinInt(music.Size(), audioPos + audioStep)
-                    const chunk = values.NewOctets(end - audioPos)
-                    chunk.Write(0, music, audioPos, end - audioPos)
-                    const from = i64.From(audioPos / 4) * media.MediaSecond() / 48000
-                    const long = i64.From((end - audioPos) / 4) * media.MediaSecond() / 48000
-                    discard source.Push(chunk.ToBytes(), values.UlongOfI64(from), values.UlongOfI64(long))
-                    audioPos = end
-                }
-            }
-            None: {}
-        }
+        audioPos = pushSound(sounds, music, audioPos, audioStep)
         if !progress.IsNull() { progress.Call(f64.From(i + 1) / f64.From(frames)) }
         fibers.Yield()
         match errorOn(bus) {
@@ -440,10 +451,7 @@ fn Export(files cells.List<platform.File>, spec SlideshowSpec, width i32, height
         i += 1
     }
     discard pictures.PushEnd()
-    match sounds {
-        Some(source): { discard source.PushEnd() }
-        None: {}
-    }
+    endSound(sounds)
     if !failed { error = finishOn(bus, 60) }
     discard pipe.SetState(.Null)
     spec.SetLoop(looping)
