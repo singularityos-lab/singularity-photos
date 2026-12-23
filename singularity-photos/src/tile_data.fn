@@ -1,0 +1,94 @@
+package photos
+
+import sinty
+import sinty.cells
+import sit
+
+struct tileRecord {
+    img Option<sit.Image>
+    clip ThumbClip
+    spinner Option<sit.Spinner>
+    top Option<sit.Box>
+    bottom Option<sit.Box>
+    strip Option<sit.Box>
+    label Option<sit.Label>
+    photo PhotoItem
+    item Option<sit.ListItem>
+}
+
+struct photoTile implements cells.Handle<photoTile> {
+    cell cells.Cell<tileRecord>
+
+    fn Clone(self) photoTile { photoTile { cell = self.cell.Clone() } }
+
+    fn Same(self, other photoTile) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+}
+
+@threadlocal
+var photoTiles cells.Map<String, photoTile> = cells.TextMap<photoTile>(fn(value photoTile) photoTile { value.Clone() })
+
+/// The parts of a grid tile, kept until its box goes away.
+fn tileOf(box sit.Box) photoTile {
+    const key = sinty.WidgetKey(box)
+    const known = photoTiles.With(fn(held cells.Map<String, photoTile>) Option<photoTile> capture(key) { held.Get(key) })
+    match known {
+        Some(found): { return found }
+        None: {}
+    }
+    const made = photoTile {
+        cell = cells.NewCell<tileRecord>(tileRecord {
+            img = .None
+            clip = NoThumbClip()
+            spinner = .None
+            top = .None
+            bottom = .None
+            strip = .None
+            label = .None
+            photo = NoPhotoItem()
+            item = .None
+        })
+    }
+    photoTiles.With(fn(held cells.Map<String, photoTile>) void capture(key, made) { held.Set(key, made.Clone()) })
+    discard box.AsWidget().OnDestroy(fn() void capture($key) {
+        photoTiles.With(fn(held cells.Map<String, photoTile>) void capture(key) { discard held.Unset(key) })
+    })
+    made
+}
+
+fn SetTileThumbImg(box sit.Box, value sit.Image) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.img = .Some(value) }) }
+
+fn TileThumbImg(box sit.Box) Option<sit.Image> { cells.Read(tileOf(box).cell, fn(data tileRecord) Option<sit.Image> { data.img }) }
+
+fn SetTileThumbClip(box sit.Box, value ThumbClip) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.clip = value.Clone() }) }
+
+fn TileThumbClip(box sit.Box) ThumbClip { cells.Read(tileOf(box).cell, fn(data tileRecord) ThumbClip { data.clip.Clone() }) }
+
+fn SetTileThumbSpinner(box sit.Box, value sit.Spinner) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.spinner = .Some(value) }) }
+
+fn TileThumbSpinner(box sit.Box) Option<sit.Spinner> { cells.Read(tileOf(box).cell, fn(data tileRecord) Option<sit.Spinner> { data.spinner }) }
+
+fn SetTileBadgesTop(box sit.Box, value sit.Box) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.top = .Some(value) }) }
+
+fn TileBadgesTop(box sit.Box) Option<sit.Box> { cells.Read(tileOf(box).cell, fn(data tileRecord) Option<sit.Box> { data.top }) }
+
+fn SetTileBadgesBottom(box sit.Box, value sit.Box) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.bottom = .Some(value) }) }
+
+fn TileBadgesBottom(box sit.Box) Option<sit.Box> { cells.Read(tileOf(box).cell, fn(data tileRecord) Option<sit.Box> { data.bottom }) }
+
+fn SetTileLabelStrip(box sit.Box, value sit.Box) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.strip = .Some(value) }) }
+
+fn TileLabelStrip(box sit.Box) Option<sit.Box> { cells.Read(tileOf(box).cell, fn(data tileRecord) Option<sit.Box> { data.strip }) }
+
+fn SetTileNameLabel(box sit.Box, value sit.Label) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.label = .Some(value) }) }
+
+fn TileNameLabel(box sit.Box) Option<sit.Label> { cells.Read(tileOf(box).cell, fn(data tileRecord) Option<sit.Label> { data.label }) }
+
+fn SetTilePhotoItem(box sit.Box, value PhotoItem) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.photo = value.Clone() }) }
+
+fn TilePhotoItem(box sit.Box) PhotoItem { cells.Read(tileOf(box).cell, fn(data tileRecord) PhotoItem { data.photo.Clone() }) }
+
+fn SetTileListItem(box sit.Box, value sit.ListItem) void { tileOf(box).cell.Edit(fn(&data tileRecord) void capture(value) { data.item = .Some(value) }) }
+
+fn TileListItem(box sit.Box) Option<sit.ListItem> { cells.Read(tileOf(box).cell, fn(data tileRecord) Option<sit.ListItem> { data.item }) }
