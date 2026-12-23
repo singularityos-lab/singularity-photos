@@ -1,4 +1,9 @@
 #include "compat.h"
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <jpeglib.h>
 #include <tiffio.h>
 #include <webp/encode.h>
 #include <webp/decode.h>
@@ -988,4 +993,98 @@ photos_heif_decode (const char *path, int32_t jxl, int32_t *size, uint64_t icc, 
       return 0;
     }
   return photos_floats_from (rgba, count);
+}
+
+struct jpeg_failure
+{
+  struct jpeg_error_mgr base;
+  jmp_buf leave;
+};
+
+static void
+jpeg_leave (j_common_ptr info)
+{
+  longjmp (((struct jpeg_failure *) info->err)->leave, 1);
+}
+
+static void
+jpeg_quiet (j_common_ptr info)
+{
+  (void) info;
+}
+
+static void
+jpeg_write_profile (struct jpeg_compress_struct *info, const uint8_t *icc, size_t length)
+{
+  const size_t most = 65519;
+  size_t count = (length + most - 1) / most;
+  size_t part;
+
+  if (count > 255)
+    return;
+  for (part = 0; part < count; part++)
+    {
+      size_t size = length - part * most < most ? length - part * most : most;
+      const char *mark = "ICC_PROFILE";
+      size_t i;
+
+      jpeg_write_m_header (info, JPEG_APP0 + 2, (unsigned int) (size + 14));
+      for (i = 0; i < 12; i++)
+        jpeg_write_m_byte (info, mark[i]);
+      jpeg_write_m_byte (info, (int) part + 1);
+      jpeg_write_m_byte (info, (int) count);
+      for (i = 0; i < size; i++)
+        jpeg_write_m_byte (info, icc[part * most + i]);
+    }
+}
+
+uint64_t
+photos_jpeg_encode (const uint8_t *rgb, int32_t width, int32_t height, int32_t quality, uint64_t icc)
+{
+  struct jpeg_compress_struct info;
+  struct jpeg_failure failure;
+  unsigned char *volatile out = NULL;
+  unsigned char *buffer = NULL;
+  unsigned long length = 0;
+  uint8_t *copy;
+
+  info.err = jpeg_std_error (&failure.base);
+  failure.base.error_exit = jpeg_leave;
+  failure.base.output_message = jpeg_quiet;
+  if (setjmp (failure.leave))
+    {
+      jpeg_destroy_compress (&info);
+      free (buffer);
+      return 0;
+    }
+  jpeg_create_compress (&info);
+  jpeg_mem_dest (&info, &buffer, &length);
+  info.image_width = (JDIMENSION) width;
+  info.image_height = (JDIMENSION) height;
+  info.input_components = 3;
+  info.in_color_space = JCS_RGB;
+  jpeg_set_defaults (&info);
+  jpeg_set_quality (&info, quality, TRUE);
+  info.smoothing_factor = 0;
+  info.optimize_coding = TRUE;
+  jpeg_start_compress (&info, TRUE);
+  if (sinty_octets_length (icc) > 0)
+    jpeg_write_profile (&info, sinty_octets_data (icc), (size_t) sinty_octets_length (icc));
+  while (info.next_scanline < info.image_height)
+    {
+      JSAMPROW row = (JSAMPROW) (rgb + (size_t) info.next_scanline * (size_t) width * 3);
+      jpeg_write_scanlines (&info, &row, 1);
+    }
+  jpeg_finish_compress (&info);
+  jpeg_destroy_compress (&info);
+  out = buffer;
+  copy = photos_copy (out, length);
+  free (out);
+  return photos_octets_from (copy, (int) length);
+}
+
+uint64_t
+photos_float_bytes (const float *samples, uint64_t count)
+{
+  return photos_octets_from (photos_copy (samples, (size_t) count * sizeof (float)), (int) (count * sizeof (float)));
 }

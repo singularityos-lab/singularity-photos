@@ -531,7 +531,7 @@ struct LibraryInfoPanel implements cells.Handle<LibraryInfoPanel> {
                     drop.Add(k)
                 }
             }
-            unported("library_info_panel:427", "call Gee.Collection.remove_all on Gee.HashSet<int64?>")
+            for k in drop.Items() { discard common.Remove(k) }
         }
         const ids = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
         ids.AddAll(common.Keys())

@@ -1,10 +1,16 @@
 package photos
 
+import photos.model
+import sinty
+import sinty.appcore
 import sinty.cells
+import sinty.fibers
 import sinty.jsondoc
+import sinty.numeric
 import sinty.platform
 import sinty.values
 import std.format
+import std.text as strings
 
 struct photosIntentsData {
     made bool
@@ -170,10 +176,154 @@ fn PhotosIntentsAlbum(c CollectionRecord) jsondoc.Node {
 }
 
 fn PhotosIntentsInstall(app PhotosApp) void {
-    const agent = unported("agent_intents:90", "member Singularity.Application.agent of Singularity.Application")
-    unported("agent_intents:92", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
-    unported("agent_intents:108", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
-    unported("agent_intents:118", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
-    unported("agent_intents:132", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
-    unported("agent_intents:160", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
+    const agent = app.Host()
+    appcore.AddIntent(agent, "photos_search", "Find photos in the library by words (title, caption, keywords, file name, people), minimum rating, flag (pick, reject), colour label, kind (photo, video, raw), camera, place, year, month, keyword or edited state.", "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},\"min_rating\":{\"type\":\"integer\"},\"flag\":{\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"kind\":{\"type\":\"string\"},\"camera\":{\"type\":\"string\"},\"place\":{\"type\":\"string\"},\"year\":{\"type\":\"integer\"},\"month\":{\"type\":\"integer\"},\"keyword\":{\"type\":\"string\"},\"edited\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\"}}}", sinty.IntentRisk.Read, fn(args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+        const found = PhotosIntentsCatalog().Query(PhotosIntentsFilterFrom(args))
+        const limit i64 = values.ClampI64(args.GetIntMember("limit"), 1, 500) if args.HasMember("limit") else 100
+        const list = jsondoc.NewArray()
+        for r in found.Items() {
+            if i64.From(list.GetLength()) == limit break
+            list.AddObjectElement(PhotosIntentsBrief(r))
+        }
+        const o = jsondoc.NewObject()
+        o.SetIntMember("matches", i64.From(found.Size()))
+        o.SetArrayMember("photos", list)
+        return .Ok(PhotosIntentsObj(o))
+    })
+    appcore.AddIntent(agent, "photos_albums", "List the albums with how many photos each holds.", "{\"type\":\"object\",\"properties\":{}}", sinty.IntentRisk.Read, fn(args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+        const list = jsondoc.NewArray()
+        for c in PhotosIntentsCatalog().Collections().Values().Items() {
+            list.AddElement(PhotosIntentsAlbum(c))
+        }
+        const o = jsondoc.NewObject()
+        o.SetArrayMember("albums", list)
+        return .Ok(PhotosIntentsObj(o))
+    })
+    appcore.AddIntent(agent, "photos_album_create", "Create an album, or add to an existing one with the same name, filled with the given photos (ids or paths).", "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"photos\":{\"type\":\"array\"}},\"required\":[\"name\"]}", sinty.IntentRisk.Undoable, fn(args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+        const name = cells.Strip(PhotosIntentsText(args, "name"))
+        if name == "" {
+            return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "the album needs a name"))
+        }
+        const c = PhotosIntentsCatalog()
+        var target = NoCollectionRecord()
+        for colValue in c.Collections().Values().Items() {
+            if !colValue.IsSmart() && strings.Equal(colValue.Name(), name) {
+                target = colValue.Clone()
+            }
+        }
+        var chosen cells.List<PhotoRecord> = cells.NullList<PhotoRecord>()
+        if args.HasMember("photos") {
+            const got = PhotosIntentsPhotosArg(args) else fault { return .Err(fault) }
+            chosen = got.Clone()
+        } else {
+            chosen = cells.Handles<PhotoRecord>()
+        }
+        const add = chosen.Clone()
+        if target.IsNull() {
+            target = c.CreateCollection(name, "manual", 0, "")
+        }
+        for r in add.Items() {
+            c.AddToCollection(target, r)
+        }
+        return .Ok(PhotosIntentsAlbum(target))
+    })
+    appcore.AddIntent(agent, "photos_tag", "Set rating (0-5), flag (pick, reject, none), colour label, title, caption and add keywords on one or more photos.", "{\"type\":\"object\",\"properties\":{\"photos\":{\"type\":\"array\"},\"photo\":{},\"rating\":{\"type\":\"integer\"},\"flag\":{\"type\":\"string\"},\"label\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"caption\":{\"type\":\"string\"},\"keywords\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}", sinty.IntentRisk.Undoable, fn(args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+        const c = PhotosIntentsCatalog()
+        const list = jsondoc.NewArray()
+        const got = PhotosIntentsPhotosArg(args) else fault { return .Err(fault) }
+        for r in got.Items() {
+            if args.HasMember("rating") {
+                r.SetRating(numeric.ClampInt(values.IntOfI64(args.GetIntMember("rating")), 0, 5))
+            }
+            if args.HasMember("flag") {
+                const f = PhotosIntentsText(args, "flag")
+                r.SetFlag(1 if f == "pick" else (-1 if f == "reject" else 0))
+            }
+            if args.HasMember("label") {
+                r.SetLabel(PhotosIntentsText(args, "label"))
+            }
+            if args.HasMember("title") {
+                r.SetTitle(PhotosIntentsText(args, "title"))
+            }
+            if args.HasMember("caption") {
+                r.SetCaption(PhotosIntentsText(args, "caption"))
+            }
+            if args.HasMember("keywords") {
+                for k in args.GetArrayMember("keywords").GetElements().Items() {
+                    const word = cells.Strip(cells.OrEmpty(k.GetString()))
+                    if word != "" {
+                        c.AssignKeyword(r, c.EnsureKeywordPath(word).IdValue())
+                    }
+                }
+            }
+            c.Save(r)
+            list.AddObjectElement(PhotosIntentsBrief(r))
+        }
+        const o = jsondoc.NewObject()
+        o.SetArrayMember("photos", list)
+        return .Ok(PhotosIntentsObj(o))
+    })
+    appcore.AddIntent(agent, "photos_edit", "Apply non-destructive edits to a photo: adjustments by name (exposure -2.5..2.5; brightness, contrast, highlights, shadows, saturation, vibrance, warmth, tint, vignette, whites, blacks, texture, clarity, dehaze -1..1; sharpness 0..1), a filter preset, quarter turns, flip, a crop (x, y, w, h from 0 to 1), or reset to the original.", "{\"type\":\"object\",\"properties\":{\"photo\":{},\"adjustments\":{\"type\":\"object\"},\"filter\":{\"type\":\"string\"},\"rotate\":{\"type\":\"integer\"},\"flip\":{\"type\":\"boolean\"},\"crop\":{\"type\":\"object\"},\"reset\":{\"type\":\"boolean\"}},\"required\":[\"photo\"]}", sinty.IntentRisk.Undoable, fn(args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+        const got = PhotosIntentsPhoto(args.GetMember("photo")) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const file = platform.FileForPath(r.Path())
+        if args.HasMember("reset") && args.GetBooleanMember("reset") {
+            model.EditStoreRevert(file, "")
+            r.SetEdited(false)
+            PhotosIntentsCatalog().Save(r)
+            return .Ok(PhotosIntentsObj(PhotosIntentsBrief(r)))
+        }
+        const found = model.EditStoreLoad(file, "")
+        const p = found.Clone() if !found.IsNull() else model.NewEditParams()
+        const applied = jsondoc.NewObject()
+        if args.HasMember("adjustments") {
+            const adj = args.GetObjectMember("adjustments")
+            for key in adj.GetMembers().Items() {
+                const a = model.AdjustmentFromKey(key)
+                if a.IsNone() {
+                    return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "unknown adjustment " + key))
+                }
+                const v = numeric.Clamp(adj.GetDoubleMember(key), values.Must(a).MinValue(), values.Must(a).MaxValue())
+                p.SetValue(values.Must(a), v)
+                applied.SetDoubleMember(key, v)
+            }
+        }
+        if args.HasMember("filter") {
+            const id = PhotosIntentsText(args, "filter")
+            if id != "none" && model.FilterPresetFind(id).IsNull() {
+                var ids = cells.Texts()
+                for fp in model.FilterPresetAll().Items() {
+                    ids.Add(fp.IdValue())
+                }
+                return .Err(values.NewFault("GLib.IOError.NOT_FOUND", "no filter " + id + ", use one of " + cells.Join(", ", ids)))
+            }
+            p.SetFilter(strings.Copy(id))
+            applied.SetStringMember("filter", id)
+        }
+        if args.HasMember("rotate") {
+            p.SetQuarterTurns(values.IntOfI64(((i64.From(p.QuarterTurns()) + args.GetIntMember("rotate")) % 4 + 4) % 4))
+        }
+        if args.HasMember("flip") {
+            p.SetFlip(args.GetBooleanMember("flip"))
+        }
+        if args.HasMember("crop") {
+            const cr = args.GetObjectMember("crop")
+            p.SetCrop(cr.GetDoubleMember("x"), cr.GetDoubleMember("y"), cr.GetDoubleMember("w"), cr.GetDoubleMember("h"))
+        }
+        const got2 = model.EditStoreSave(file, p, "") else fault { return .Err(fault) }
+        r.SetEdited(!p.IsIdentity())
+        PhotosIntentsCatalog().Save(r)
+        const copy = p.Copy()
+        const file2 = file.Clone()
+        const copy2 = copy.Clone()
+        fibers.Start(fn() void capture($file2, $copy2) {
+            discard model.RenderToCache(file2, copy2, "")
+            return
+        })
+        const o = PhotosIntentsBrief(r)
+        o.SetObjectMember("applied", applied)
+        o.SetStringMember("sidecar", cells.OrEmpty(model.EditStoreFindSidecar(file, "").GetPath() if !model.EditStoreFindSidecar(file, "").IsNull() else .Some("")))
+        o.SetBooleanMember("verified", model.EditStoreHasEdits(file, ""))
+        return .Ok(PhotosIntentsObj(o))
+    })
 }

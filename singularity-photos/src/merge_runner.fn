@@ -165,7 +165,7 @@ fn MergeRunnerRun(kind String, records cells.List<PhotoRecord>, projection Strin
         }
         match failure {
             Some(e): {
-                err = .Some(i18n.Fill1(i18n.TrIn("singularity-photos", "%s is not available on this system yet"), Title(kind2))) if unported("library_merge_runner:86", "call GLib.Error.matches on GLib.Error") else .Some(strings.Copy(e.Message))
+                err = .Some(i18n.Fill1(i18n.TrIn("singularity-photos", "%s is not available on this system yet"), Title(kind2))) if e.Matches("GLib.IOError.NOT_SUPPORTED") else .Some(strings.Copy(e.Message))
             }
             None: {}
         }

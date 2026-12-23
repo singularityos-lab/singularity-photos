@@ -147,7 +147,7 @@ struct NextcloudPhotosSource implements cells.Handle<NextcloudPhotosSource> {
         }
         const headers = cells.TextTable()
         headers.Set("Depth", "infinity")
-        const body = unported("online_nextcloud_photos:108", "format that is not a literal")
+        const body = i18n.Fill2(NextcloudPhotosSourceSearch(), accountweb.DavClientXmlEscape(self.ScopeHref()), "2000")
         const got = self.base.Http().SendOk("SEARCH", self.DavRoot(), .Some("text/xml; charset=utf-8"), values.OctetsOfText(body), headers, cancellable) else fault { return .Err(fault) }
         const response = got.Clone()
         const got2 = accountweb.MultistatusParse(response.Text()) else fault { return .Err(fault) }

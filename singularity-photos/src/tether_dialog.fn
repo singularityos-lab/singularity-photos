@@ -25,9 +25,9 @@ struct tetherDialogData {
     lastShot Option<sit.Picture>
     status Option<sit.Label>
     captureButton Option<sit.Button>
-    cameras cells.List<TetherCamera>
+    cameras cells.List<model.TetherCamera>
     presets cells.List<model.DevelopPreset>
-    session TetherSession
+    session model.TetherSession
     busy bool
     watching bool
     captured i32
@@ -95,17 +95,17 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
 
     fn SetCaptureButton(self, value sit.Button) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.captureButton = .Some(value) }) }
 
-    fn Cameras(self) cells.List<TetherCamera> { cells.Read(self.cell, fn(data tetherDialogData) cells.List<TetherCamera> { data.cameras.Clone() }) }
+    fn Cameras(self) cells.List<model.TetherCamera> { cells.Read(self.cell, fn(data tetherDialogData) cells.List<model.TetherCamera> { data.cameras.Clone() }) }
 
-    fn SetCameras(self, value cells.List<TetherCamera>) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.cameras = value.Clone() }) }
+    fn SetCameras(self, value cells.List<model.TetherCamera>) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.cameras = value.Clone() }) }
 
     fn Presets(self) cells.List<model.DevelopPreset> { cells.Read(self.cell, fn(data tetherDialogData) cells.List<model.DevelopPreset> { data.presets.Clone() }) }
 
     fn SetPresets(self, value cells.List<model.DevelopPreset>) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.presets = value.Clone() }) }
 
-    fn Session(self) TetherSession { cells.Read(self.cell, fn(data tetherDialogData) TetherSession { data.session.Clone() }) }
+    fn Session(self) model.TetherSession { cells.Read(self.cell, fn(data tetherDialogData) model.TetherSession { data.session.Clone() }) }
 
-    fn SetSession(self, value TetherSession) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.session = value.Clone() }) }
+    fn SetSession(self, value model.TetherSession) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.session = value.Clone() }) }
 
     fn Busy(self) bool { cells.Read(self.cell, fn(data tetherDialogData) bool { data.busy }) }
 
@@ -163,7 +163,7 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
             if !owner2.Session().IsNull() {
                 owner2.Session().Close()
             }
-            owner2.SetSession(NoTetherSession())
+            owner2.SetSession(model.NoTetherSession())
             owner2.Probe()
         })
         self.SetFolderRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Save To"), cells.OrEmpty(self.Folder().GetPath())))
@@ -230,7 +230,7 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
         self.Status().SetLabel(i18n.TrIn("singularity-photos", "Looking for cameras…"))
         const owner = self.Clone()
         fibers.Start(fn() void capture($owner) {
-            const found = TetherSessionDetect()
+            const found = model.DetectCameras()
             if true {
                 owner.SetCameras(found.Clone())
                 var names = cells.Texts()
@@ -249,9 +249,9 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
         })
     }
 
-    fn CurrentSession(self) TetherSession {
+    fn CurrentSession(self) model.TetherSession {
         if self.Session().IsNull() {
-            self.SetSession(NewTetherSession(self.Cameras().At(numeric.ClampInt(values.IntOfU32(self.CameraDd().SelectedIndex()), 0, self.Cameras().Size() - 1))))
+            self.SetSession(model.NewTetherSession(self.Cameras().At(numeric.ClampInt(values.IntOfU32(self.CameraDd().SelectedIndex()), 0, self.Cameras().Size() - 1))))
         }
         return self.Session()
     }
@@ -267,12 +267,12 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
             var error Option<String> = .None
             var failure Option<values.Fault> = .None
             while true {
-                const got = s2.CanCapture() else fault {
+                const got = s2.CanCapture(TetherWords()) else fault {
                     failure = .Some(fault)
                     break
                 }
                 captureValue = got
-                const got2 = s2.CanPreview() else fault {
+                const got2 = s2.CanPreview(TetherWords()) else fault {
                     failure = .Some(fault)
                     break
                 }
@@ -322,7 +322,7 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
                 var error Option<String> = .None
                 var failure Option<values.Fault> = .None
                 while true {
-                    const got = s2.Preview() else fault {
+                    const got = s2.Preview(TetherWords()) else fault {
                         failure = .Some(fault)
                         break
                     }
@@ -468,7 +468,7 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
             var error Option<String> = .None
             var failure Option<values.Fault> = .None
             while true {
-                const got = s2.Capture(dir2) else fault {
+                const got = s2.Capture(dir2, TetherWords()) else fault {
                     failure = .Some(fault)
                     break
                 }
@@ -506,7 +506,28 @@ struct TetherDialog implements cells.Handle<TetherDialog> {
         const s = self.CurrentSession()
         const dir = self.Folder()
         const preset = self.PresetId()
-        unported("output_tether_dialog:289", "new GLib.Thread<void> (GLib.Thread)")
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($s, $dir, $preset, $owner) {
+            while owner.Watching() {
+                if owner.Busy() {
+                    fibers.Sleep(200)
+                    continue
+                }
+                const shot = s.Wait(dir, 1000, TetherWords()) else fault {
+                    owner.Status().SetLabel(fault.Message)
+                    owner.WatchRow().SetActive(false)
+                    break
+                }
+                if shot.IsNull() continue
+                const applied = TetherImportApplyPreset(shot, preset) else fault {
+                    owner.Status().SetLabel(fault.Message)
+                    owner.WatchRow().SetActive(false)
+                    break
+                }
+                discard applied
+                owner.Imported(shot)
+            }
+        })
     }
 }
 
@@ -527,9 +548,9 @@ fn tetherDialogFields() tetherDialogData {
         lastShot = .None
         status = .None
         captureButton = .None
-        cameras = cells.Handles<TetherCamera>()
+        cameras = cells.Handles<model.TetherCamera>()
         presets = cells.NullList<model.DevelopPreset>()
-        session = NoTetherSession()
+        session = model.NoTetherSession()
         busy = false
         watching = false
         captured = 0
@@ -543,7 +564,7 @@ fn freshTetherDialog() TetherDialog {
 
 fn NewTetherDialog(parent sit.Window, folder platform.File) TetherDialog {
     const made = freshTetherDialog()
-    unported("output_tether_dialog:27", "base constructor")
+    made.base().SetShowCloseButton(false)
     made.SetFolder(folder.Clone())
     made.base().Window.SetTransientFor(parent)
     made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Tethered Capture"))

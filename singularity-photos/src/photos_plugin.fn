@@ -1,0 +1,284 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.streams
+import sinty.values
+import std.text as strings
+import texts
+
+/// The version of the functions a plugin exports.
+fn PluginAbi() i32 { 1 }
+
+/// The functions of an open plugin module; their addresses stay valid while the program runs.
+struct pluginCalls {
+    Describe usize
+    Apply usize
+    Deliver usize
+    Read usize
+}
+
+fn callable(module sinty.FnModule, name String) usize {
+    const address = sinty.ModuleSymbol(module, name) else { return 0 }
+    address
+}
+
+fn pluginCallsOf(module sinty.FnModule) Result<pluginCalls, String> {
+    const abi = sinty.ModuleSymbol(module, "photos_plugin_abi") else problem { return .Err(strings.Copy(problem)) }
+    var version i32 = 0
+    // SAFETY: photos_plugin_abi takes nothing and returns the version as a 32 bit number.
+    unsafe {
+        const entry = pointerFromAddress<extern c fn() i32>(abi)
+        version = entry()
+    }
+    if version != PluginAbi() return .Err("the module was made for another version of Photos")
+    const describe = sinty.ModuleSymbol(module, "photos_plugin_describe") else problem { return .Err(strings.Copy(problem)) }
+    .Ok(pluginCalls {
+        Describe = describe
+        Apply = callable(module, "photos_plugin_apply")
+        Deliver = callable(module, "photos_plugin_deliver")
+        Read = callable(module, "photos_plugin_read")
+    })
+}
+
+fn textIn(buffer numeric.Octets, length i64) String {
+    const kept = numeric.IntOf(length)
+    if kept <= 0 return ""
+    plainText(buffer, numeric.MinInt(kept, buffer.Len()))
+}
+
+fn plainText(buffer numeric.Octets, length i32) String {
+    const data = buffer.Slice(0, length).ToBytes() else { return "" }
+    const made = data.Text() else { return "" }
+    made
+}
+
+/// Returns what a plugin says of itself, as JSON.
+fn describePlugin(calls pluginCalls) String {
+    var size = 4096
+    while true {
+        var buffer = numeric.NewOctets(size)
+        var length i64 = 0
+        const room = numeric.WideOf(i64.From(size))
+        // SAFETY: the plugin writes at most size bytes into the buffer and returns the length of the whole text.
+        unsafe {
+            const entry = pointerFromAddress<extern c fn(*u8, u64) i64>(calls.Describe)
+            length = entry(buffer.MutableData(), room)
+        }
+        if length <= i64.From(size) return textIn(buffer, length)
+        size = numeric.IntOf(length)
+    }
+    ""
+}
+
+struct pluginEntry {
+    calls pluginCalls
+    id String
+    title String
+    fields cells.List<String>
+    fieldTitles cells.Map<String, String>
+}
+
+fn entryText(cell cells.Cell<pluginEntry>, id bool) String {
+    cells.Read(cell, fn(entry pluginEntry) String capture(id) { strings.Copy(entry.id if id else entry.title) })
+}
+
+fn entryCalls(cell cells.Cell<pluginEntry>) pluginCalls {
+    cells.Read(cell, fn(entry pluginEntry) pluginCalls { entry.calls })
+}
+
+/// A place of a plugin that takes exported photos.
+struct ExportDestination implements cells.Handle<ExportDestination> {
+    cell cells.Cell<pluginEntry>
+
+    fn Clone(self) ExportDestination { ExportDestination { cell = self.cell.Clone() } }
+
+    fn Same(self, other ExportDestination) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn IdValue(self) String { entryText(self.cell, true) }
+
+    fn Title(self) String { entryText(self.cell, false) }
+
+    /// Hands files over, pausing the running work meanwhile.
+    fn Deliver(self, files cells.List<platform.File>, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const calls = entryCalls(self.cell)
+        if calls.Deliver == 0 return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", self.Title()))
+        const builder = jsondoc.NewBuilder()
+        discard builder.BeginArray()
+        for file in files.Items() { builder.AddStringValue(cells.OrEmpty(file.GetPath())) }
+        discard builder.EndArray()
+        const generator = jsondoc.NewGenerator()
+        generator.SetRoot(builder.GetRoot())
+        const paths = generator.ToData()
+        const id = self.IdValue()
+        const flag = numeric.NewInts(1)
+        const stopped = flag.View()
+        var watch u64 = 0
+        if !cancellable.IsNull() {
+            if cancellable.IsCancelled() { stopped.Set(0, 1) }
+            watch = cancellable.OnCancelled(fn() void capture(stopped) { stopped.Set(0, 1) })
+        }
+        const address = calls.Deliver
+        const answer = fibers.InWorker<deliveryAnswer>(fn() deliveryAnswer capture($id, $paths, stopped, address) { deliver(address, id, paths, stopped) })
+        if !cancellable.IsNull() { cancellable.Disconnect(watch) }
+        if answer.Code == 0 return .Ok(true)
+        if answer.Code == 2 return .Err(values.NewFault("GLib.IOError.CANCELLED", "Operation was cancelled"))
+        .Err(values.NewFault("GLib.IOError.FAILED", answer.Message))
+    }
+}
+
+@concurrent.Transferable()
+struct deliveryAnswer {
+    Code i32
+    Message String
+}
+
+fn deliver(address usize, id String, paths String, stopped numeric.IntsView) deliveryAnswer {
+    const name = texts.NewCText(id)
+    const list = texts.NewCText(paths)
+    var problem = numeric.NewOctets(4096)
+    var code i32 = 0
+    // SAFETY: the texts, the flag and the buffer are alive for the call, and the plugin ends the message with a zero.
+    unsafe {
+        const entry = pointerFromAddress<extern c fn(*const u8, *const u8, *const i32, *u8, u64) i32>(address)
+        code = entry(name.Pointer(), list.Pointer(), stopped.DataAt(0), problem.MutableData(), 4096)
+    }
+    var length = 0
+    while length < problem.Len() && problem.At(length) != 0 { length += 1 }
+    deliveryAnswer { Code = code Message = textIn(problem, i64.From(length)) }
+}
+
+fn NoExportDestination() ExportDestination { ExportDestination { cell = cells.NullCell<pluginEntry>() } }
+
+/// A look of a plugin for exported photos.
+struct ImageFilter implements cells.Handle<ImageFilter> {
+    cell cells.Cell<pluginEntry>
+
+    fn Clone(self) ImageFilter { ImageFilter { cell = self.cell.Clone() } }
+
+    fn Same(self, other ImageFilter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn IdValue(self) String { entryText(self.cell, true) }
+
+    fn Title(self) String { entryText(self.cell, false) }
+
+    /// Changes the pixels of a picture in place.
+    fn Apply(self, img rasters.FloatImage, amount f64) void {
+        const address = entryCalls(self.cell).Apply
+        if address == 0 return
+        const name = texts.NewCText(self.IdValue())
+        var image = img.Image()
+        const width = image.Width
+        const height = image.Height
+        // SAFETY: the image holds four numbers for each of its pixels and stays alive for the call.
+        unsafe {
+            const entry = pointerFromAddress<extern c fn(*const u8, *f32, i32, i32, f64) void>(address)
+            entry(name.Pointer(), image.Data.MutableData(), width, height, amount)
+        }
+        img.SetData(rasters.SinglesOf(image.Data))
+    }
+}
+
+fn NoImageFilter() ImageFilter { ImageFilter { cell = cells.NullCell<pluginEntry>() } }
+
+/// Facts of a plugin about files.
+struct MetadataProvider implements cells.Handle<MetadataProvider> {
+    cell cells.Cell<pluginEntry>
+
+    fn Clone(self) MetadataProvider { MetadataProvider { cell = self.cell.Clone() } }
+
+    fn Same(self, other MetadataProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn IdValue(self) String { entryText(self.cell, true) }
+
+    fn Title(self) String { entryText(self.cell, false) }
+
+    fn Fields(self) cells.List<String> { cells.Read(self.cell, fn(entry pluginEntry) cells.List<String> { entry.fields.Copy() }) }
+
+    fn FieldTitle(self, field String) String {
+        cells.Read(self.cell, fn(entry pluginEntry) String capture(field) { cells.Or(entry.fieldTitles.Get(field), "") })
+    }
+
+    /// Reads a fact about a file, when the plugin knows it.
+    fn ReadField(self, file platform.File, field String) Option<String> {
+        const address = entryCalls(self.cell).Read
+        if address == 0 return .None
+        const name = texts.NewCText(self.IdValue())
+        const path = texts.NewCText(cells.OrEmpty(file.GetPath()))
+        const wanted = texts.NewCText(field)
+        var buffer = numeric.NewOctets(4096)
+        var length i64 = 0
+        // SAFETY: the texts and the buffer are alive for the call, which writes at most 4096 bytes.
+        unsafe {
+            const entry = pointerFromAddress<extern c fn(*const u8, *const u8, *const u8, *u8, u64) i64>(address)
+            length = entry(name.Pointer(), path.Pointer(), wanted.Pointer(), buffer.MutableData(), 4096)
+        }
+        if length < 0 return .None
+        .Some(textIn(buffer, length))
+    }
+}
+
+fn NoMetadataProvider() MetadataProvider { MetadataProvider { cell = cells.NullCell<pluginEntry>() } }
+
+/// What an open plugin brings.
+struct PluginParts {
+    Destinations cells.List<ExportDestination>
+    Filters cells.List<ImageFilter>
+    Providers cells.List<MetadataProvider>
+}
+
+fn entriesOf(calls pluginCalls, told jsondoc.Object, kind String) cells.List<cells.Cell<pluginEntry>> {
+    const made = cells.NewList<cells.Cell<pluginEntry>>(fn(value cells.Cell<pluginEntry>) cells.Cell<pluginEntry> { value.Clone() }, fn(left cells.Cell<pluginEntry>, right cells.Cell<pluginEntry>) bool { left.Same(right) })
+    if !told.HasMember(kind) return made
+    for node in told.GetArrayMember(kind).GetElements().Items() {
+        const entry = node.GetObject()
+        const fields = cells.Texts()
+        const titles = cells.TextTable()
+        if entry.HasMember("fields") {
+            for item in entry.GetArrayMember("fields").GetElements().Items() {
+                const field = item.GetObject()
+                fields.Add(field.GetStringMember("id"))
+                titles.Set(field.GetStringMember("id"), field.GetStringMember("title"))
+            }
+        }
+        made.Add(cells.NewCell<pluginEntry>(pluginEntry {
+            calls = calls
+            id = entry.GetStringMember("id")
+            title = entry.GetStringMember("title")
+            fields = fields
+            fieldTitles = titles
+        }))
+    }
+    made
+}
+
+/// Opens the module of a plugin and lists what it brings.
+fn OpenPhotosPlugin(path String) Result<PluginParts, String> {
+    const module = sinty.ModuleOpen(path) else problem { return .Err(strings.Copy(problem)) }
+    const calls = pluginCallsOf(module) else problem {
+        discard sinty.ModuleClose(module)
+        return .Err(strings.Copy(problem))
+    }
+    const parser = jsondoc.NewParser()
+    const read = parser.LoadFromData(describePlugin(calls)) else fault { return .Err(strings.Copy(fault.Message)) }
+    discard read
+    const root = parser.GetRoot()
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return .Err("the plugin does not describe itself")
+    const told = root.GetObject()
+    const parts = PluginParts { Destinations = cells.Handles<ExportDestination>() Filters = cells.Handles<ImageFilter>() Providers = cells.Handles<MetadataProvider>() }
+    for entry in entriesOf(calls, told, "destinations").Items() { parts.Destinations.Add(ExportDestination { cell = entry.Clone() }) }
+    for entry in entriesOf(calls, told, "filters").Items() { parts.Filters.Add(ImageFilter { cell = entry.Clone() }) }
+    for entry in entriesOf(calls, told, "providers").Items() { parts.Providers.Add(MetadataProvider { cell = entry.Clone() }) }
+    .Ok(parts)
+}

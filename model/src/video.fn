@@ -1,0 +1,228 @@
+package photos.model
+
+import photos.engine
+import sinty.imaging
+import sinty.media
+import sinty.numeric
+import sinty.rasters
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+/// What a video file holds.
+struct VideoFacts {
+    Duration i64
+    Width i32
+    Height i32
+    HasAudio bool
+    HasVideo bool
+}
+
+fn failed(message String) engine.PhotoError { .Failed(strings.Copy(message)) }
+
+fn problemOn(pipe media.Element) Option<String> {
+    const bus = pipe.Bus() else { return .None }
+    while true {
+        const message = bus.Pop(0) else { return .None }
+        match message.Kind() {
+            Error: { return .Some(message.Problem().Text) }
+            _: {}
+        }
+    }
+    .None
+}
+
+fn pictureOf(sample media.Sample) Option<imaging.FloatImage> {
+    const facts = sample.Picture() else { return .None }
+    const data = sample.Data()
+    const length = data.Len() else { return .None }
+    if facts.Width <= 0 || facts.Height <= 0 || length == 0 return .None
+    const stride = numeric.IntOfWide(length) / facts.Height
+    var image = imaging.FromRgba8(data, facts.Width, facts.Height, stride, true, true)
+    engine.FromLinearSrgb(&image)
+    .Some(image)
+}
+
+fn posterOf(uri String, seconds f64, maxSide i32, empty String) Result<imaging.FloatImage, engine.PhotoError> {
+    const pipe = media.ParsePipeline("uridecodebin name=src src. ! audio/x-raw ! fakesink sync=false async=false src. ! video/x-raw ! videoconvert ! videoscale add-borders=false ! videoflip video-direction=auto ! videoconvert ! video/x-raw,format=RGBA ! appsink name=sink sync=false") else problem { return .Err(failed(problem)) }
+    const source = pipe.Find("src") else { return .Err(failed(empty)) }
+    const sink = pipe.Find("sink") else { return .Err(failed(empty)) }
+    discard source.SetText("uri", uri)
+    discard sink.SetWhole("max-buffers", 0)
+    discard sink.SetFlag("drop", false)
+    discard pipe.SetState(.Playing)
+    const target = numeric.WideOfReal(seconds * 1000000000.0)
+    var chosen Option<media.Sample> = .None
+    while true {
+        const sample = sink.Pull(10 * media.MediaSecond()) else { break }
+        const time = sample.Pts()
+        chosen = .Some(sample)
+        if time != media.NoTime() && time >= target break
+    }
+    const problem = problemOn(pipe)
+    var image Option<imaging.FloatImage> = .None
+    match chosen {
+        Some(sample): { image = pictureOf(sample) }
+        None: {}
+    }
+    discard pipe.SetState(.Null)
+    const found = replace image with .None else {
+        match problem {
+            Some(message): { return .Err(failed(message)) }
+            None: { return .Err(failed(empty)) }
+        }
+    }
+    if maxSide > 0 return .Ok(found.ScaledToFit(maxSide))
+    .Ok(found)
+}
+
+/// Returns the picture shown at a moment of a video, in the working space; empty is what to say of a video without pictures.
+fn VideoPoster(uri String, seconds f64, maxSide i32, empty String) Result<rasters.FloatImage, values.Fault> {
+    const address = uri + ""
+    const message = empty + ""
+    imageResult(heavy<Result<imaging.FloatImage, engine.PhotoError>>(fn() Result<imaging.FloatImage, engine.PhotoError> capture($address, seconds, maxSide, $message) { posterOf(address, seconds, maxSide, message) }))
+}
+
+fn factsOf(uri String) Result<VideoFacts, engine.PhotoError> {
+    const info = media.DiscoverMedia(uri, 15 * media.MediaSecond()) else problem { return .Err(failed(problem)) }
+    if !info.Ok() return .Err(failed(""))
+    const video = info.VideoCount() > 0
+    var width = 0
+    var height = 0
+    if video {
+        const shown = info.Video(0)
+        width = shown.Width
+        height = shown.Height
+    }
+    .Ok(VideoFacts { Duration = info.Duration() Width = width Height = height HasAudio = info.AudioCount() > 0 HasVideo = video })
+}
+
+/// Reads the length, the size and the streams of a video.
+fn ReadVideoFacts(uri String) Result<VideoFacts, values.Fault> {
+    const address = uri + ""
+    match heavy<Result<VideoFacts, engine.PhotoError>>(fn() Result<VideoFacts, engine.PhotoError> capture($address) { factsOf(address) }) {
+        Ok(facts): .Ok(facts)
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+/// A cut to make in a video; the texts are what to say when it fails.
+struct VideoCut {
+    Uri String
+    Target String
+    Description String
+    Start i64
+    End i64
+    NotOpened String
+    NotCut String
+    Cancelled String
+}
+
+fn cutNow(cut VideoCut, stopped numeric.IntsView) Result<void, engine.PhotoError> {
+    const pipe = media.ParsePipeline(cut.Description) else problem { return .Err(failed(problem)) }
+    const source = pipe.Find("src") else { return .Err(failed(cut.NotOpened)) }
+    const out = pipe.Find("out") else { return .Err(failed(cut.NotOpened)) }
+    const queue = pipe.Find("vq") else { return .Err(failed(cut.NotOpened)) }
+    const bus = pipe.Bus() else { return .Err(failed(cut.NotOpened)) }
+    discard source.SetText("uri", cut.Uri)
+    discard out.SetText("location", cut.Target)
+    discard pipe.SetState(.Paused)
+    if !paused(pipe) {
+        const problem = problemOn(pipe)
+        discard pipe.SetState(.Null)
+        match problem {
+            Some(message): { return .Err(failed(message)) }
+            None: { return .Err(failed(cut.NotOpened)) }
+        }
+    }
+    if !queue.SeekPad("src", 1.0, media.SeekFlush() | media.SeekAccurate(), cut.Start, cut.End) {
+        discard pipe.SetState(.Null)
+        return .Err(failed(cut.NotCut))
+    }
+    discard pipe.SetState(.Playing)
+    var failure = ""
+    while true {
+        if stopped.At(0) != 0 {
+            failure = strings.Copy(cut.Cancelled)
+            break
+        }
+        const message = bus.Pop(200000000) else { continue }
+        const name = message.Name()
+        if name == "error" {
+            failure = message.Problem().Text
+            break
+        }
+        if name == "eos" break
+    }
+    discard pipe.SetState(.Null)
+    if failure != "" return .Err(failed(failure))
+    .Ok
+}
+
+fn paused(pipe media.Element) bool {
+    if !pipe.WaitState(15 * media.MediaSecond()) return false
+    match pipe.State() {
+        Paused: true
+        Playing: true
+        _: false
+    }
+}
+
+/// Writes a part of a video into another file, until it is done or cancelled.
+fn CutVideo(cut VideoCut, cancellable streams.Cancellable) Result<bool, values.Fault> {
+    const flag = numeric.NewInts(1)
+    const stopped = flag.View()
+    var watch u64 = 0
+    if !cancellable.IsNull() {
+        if cancellable.IsCancelled() { stopped.Set(0, 1) }
+        watch = cancellable.OnCancelled(fn() void capture(stopped) { stopped.Set(0, 1) })
+    }
+    const job = VideoCut {
+        Uri = cut.Uri + ""
+        Target = cut.Target + ""
+        Description = cut.Description + ""
+        Start = cut.Start
+        End = cut.End
+        NotOpened = cut.NotOpened + ""
+        NotCut = cut.NotCut + ""
+        Cancelled = cut.Cancelled + ""
+    }
+    const done = fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($job, stopped) { cutNow(job, stopped) }))
+    if !cancellable.IsNull() { cancellable.Disconnect(watch) }
+    done
+}
+
+fn musicOf(uri String, wanted i32) Result<numeric.Octets, engine.PhotoError> {
+    const pipe = media.ParsePipeline("uridecodebin uri=\"" + uri + "\" ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,channels=2,rate=48000,layout=interleaved ! appsink name=sink sync=false") else problem { return .Err(failed(problem)) }
+    const sink = pipe.Find("sink") else { return .Err(failed("")) }
+    discard pipe.SetState(.Playing)
+    var pcm = numeric.NewOctets(0)
+    while pcm.Len() < wanted {
+        const sample = sink.Pull(10 * media.MediaSecond()) else { break }
+        discard pcm.AppendBytes(sample.Data())
+    }
+    discard pipe.SetState(.Null)
+    if pcm.Len() == 0 return .Ok(pcm)
+    var looped = numeric.NewOctets(0)
+    while looped.Len() < wanted { looped.AppendRange(pcm, 0, numeric.MinInt(pcm.Len(), wanted - looped.Len())) }
+    const fade = numeric.MinInt(2 * 48000 * 4, wanted)
+    var f = 0
+    while f + 1 < fade {
+        const i = wanted - fade + f
+        const raw = looped.At(i) | (looped.At(i + 1) << 8)
+        const v = if raw > 32767 { raw - 65536 } else { raw }
+        const g = 1.0 - numeric.Real(f) / numeric.Real(fade)
+        const nv = numeric.Int(numeric.Real(v) * g)
+        looped.Set(i, nv & 255)
+        looped.Set(i + 1, (nv >> 8) & 255)
+        f += 2
+    }
+    .Ok(looped)
+}
+
+/// Decodes a song as 48 kHz stereo samples of 16 bits, repeated to fill the seconds and faded at the end; empty when it has no sound.
+fn DecodeSong(uri String, seconds f64) Result<values.Octets, values.Fault> {
+    const address = uri + ""
+    const wanted = numeric.Int(seconds * 48000.0) * 4
+    octetsResult(heavy<Result<numeric.Octets, engine.PhotoError>>(fn() Result<numeric.Octets, engine.PhotoError> capture($address, wanted) { musicOf(address, wanted) }))
+}

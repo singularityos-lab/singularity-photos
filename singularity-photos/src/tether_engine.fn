@@ -3,342 +3,27 @@ package photos
 import photos.model
 import sinty.cells
 import sinty.i18n
+import sinty.model
 import sinty.platform
 import sinty.values
 import std.text as strings
 
-struct tetherCameraData {
-    model String
-    port String
-}
-
-struct TetherCamera implements cells.Handle<TetherCamera> {
-    cell cells.Cell<tetherCameraData>
-
-    fn Clone(self) TetherCamera { TetherCamera { cell = self.cell.Clone() } }
-
-    fn Same(self, other TetherCamera) bool { self.cell.Same(other.cell) }
-
-    fn IsNull(self) bool { self.cell.IsNull() }
-
-    fn Id(self) u64 { self.cell.Id() }
-
-    fn Model(self) String { cells.Read(self.cell, fn(data tetherCameraData) String { strings.Copy(data.model) }) }
-
-    fn SetModel(self, value String) void { self.cell.Edit(fn(&data tetherCameraData) void capture(value) { data.model = strings.Copy(value) }) }
-
-    fn Port(self) String { cells.Read(self.cell, fn(data tetherCameraData) String { strings.Copy(data.port) }) }
-
-    fn SetPort(self, value String) void { self.cell.Edit(fn(&data tetherCameraData) void capture(value) { data.port = strings.Copy(value) }) }
-}
-
-fn NoTetherCamera() TetherCamera { TetherCamera { cell = cells.NullCell<tetherCameraData>() } }
-
-fn tetherCameraFields() tetherCameraData {
-
-    tetherCameraData {
-        model = ""
-        port = ""
+/// What to say when a camera fails without a reason of its own.
+fn TetherWords() model.TetherWords {
+    model.TetherWords {
+        Refused = i18n.TrIn("singularity-photos", "The camera did not answer")
+        NoPhoto = i18n.TrIn("singularity-photos", "The camera could not take the photo")
+        NoPreview = i18n.TrIn("singularity-photos", "This camera has no live view")
+        NoCopy = i18n.TrIn("singularity-photos", "The file could not be copied from the camera")
+        Stopped = i18n.TrIn("singularity-photos", "The camera stopped answering")
     }
 }
 
-fn freshTetherCamera() TetherCamera {
-
-    TetherCamera { cell = cells.NewCell(tetherCameraFields()) }
-}
-
-fn NewTetherCamera(modelValue String, port String) TetherCamera {
-    const made = freshTetherCamera()
-    made.SetModel(strings.Copy(modelValue))
-    made.SetPort(strings.Copy(port))
-    made
-}
-
-struct tetherSessionData {
-    handle Unported_void_
-    mutex i32
-    camera TetherCamera
-}
-
-struct TetherSession implements cells.Handle<TetherSession> {
-    cell cells.Cell<tetherSessionData>
-
-    fn Clone(self) TetherSession { TetherSession { cell = self.cell.Clone() } }
-
-    fn Same(self, other TetherSession) bool { self.cell.Same(other.cell) }
-
-    fn IsNull(self) bool { self.cell.IsNull() }
-
-    fn Id(self) u64 { self.cell.Id() }
-
-    fn Handle(self) Unported_void_ { cells.Read(self.cell, fn(data tetherSessionData) Unported_void_ { data.handle }) }
-
-    fn SetHandle(self, value Unported_void_) void { self.cell.Edit(fn(&data tetherSessionData) void capture(value) { data.handle = value }) }
-
-    fn Mutex(self) i32 { cells.Read(self.cell, fn(data tetherSessionData) i32 { data.mutex }) }
-
-    fn SetMutex(self, value i32) void { self.cell.Edit(fn(&data tetherSessionData) void capture(value) { data.mutex = value }) }
-
-    fn Camera(self) TetherCamera { cells.Read(self.cell, fn(data tetherSessionData) TetherCamera { data.camera.Clone() }) }
-
-    fn SetCamera(self, value TetherCamera) void { self.cell.Edit(fn(&data tetherSessionData) void capture(value) { data.camera = value.Clone() }) }
-
-    fn Open(self) Result<bool, values.Fault> {
-        if !self.Handle().IsNull() return .Ok(true)
-        var error Option<String> = .None
-        self.SetHandle(unported("output_tether_engine:36", "function SintyTether.open"))
-        if self.Handle().IsNull() {
-            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", cells.Or(error, i18n.TrIn("singularity-photos", "The camera did not answer"))))
-        }
-        .Ok(true)
-    }
-
-    fn Close(self) void {
-        if self.Handle().IsNull() return
-        unported("output_tether_engine:42", "function SintyTether.close")
-        self.SetHandle(unported("", "no empty value for void*?"))
-    }
-
-    fn Capture(self, folder platform.File) Result<platform.File, values.Fault> {
-        discard 0
-        var left Option<values.Fault> = .None
-        while true {
-            const got = self.CaptureLocked(folder) else fault {
-                left = .Some(fault)
-                break
-            }
-            const result = got.Clone()
-            discard 0
-            return .Ok(result)
-        }
-        discard 0
-        match left {
-            Some(raised): {
-                return .Err(raised)
-            }
-            None: {}
-        }
-        panic("not reached")
-    }
-
-    fn CaptureLocked(self, folder platform.File) Result<platform.File, values.Fault> {
-        const done = self.Open() else fault { return .Err(fault) }
-        discard done
-        discard values.MakeDirectories(cells.OrEmpty(folder.GetPath()))
-        var saved Option<String> = .None
-        var error Option<String> = .None
-        if !unported("output_tether_engine:59", "function SintyTether.capture") || saved.IsNone() {
-            return .Err(values.NewFault("GLib.IOError.FAILED", cells.Or(error, i18n.TrIn("singularity-photos", "The camera could not take the photo"))))
-        }
-        return .Ok(platform.FileForPath(cells.OrEmpty(saved)))
-    }
-
-    fn CanCapture(self) Result<bool, values.Fault> {
-        discard 0
-        var left Option<values.Fault> = .None
-        while true {
-            const done = self.Open() else fault {
-                left = .Some(fault)
-                break
-            }
-            discard done
-            const result = (unported("output_tether_engine:68", "function SintyTether.operations") & 1) != 0
-            discard 0
-            return .Ok(result)
-        }
-        discard 0
-        match left {
-            Some(raised): {
-                return .Err(raised)
-            }
-            None: {}
-        }
-        panic("not reached")
-    }
-
-    fn CanPreview(self) Result<bool, values.Fault> {
-        discard 0
-        var left Option<values.Fault> = .None
-        while true {
-            const done = self.Open() else fault {
-                left = .Some(fault)
-                break
-            }
-            discard done
-            const result = (unported("output_tether_engine:78", "function SintyTether.operations") & 8) != 0
-            discard 0
-            return .Ok(result)
-        }
-        discard 0
-        match left {
-            Some(raised): {
-                return .Err(raised)
-            }
-            None: {}
-        }
-        panic("not reached")
-    }
-
-    fn Preview(self) Result<values.Octets, values.Fault> {
-        discard 0
-        var left Option<values.Fault> = .None
-        while true {
-            const done = self.Open() else fault {
-                left = .Some(fault)
-                break
-            }
-            discard done
-            var data = values.NoOctets()
-            var error Option<String> = .None
-            if !unported("output_tether_engine:90", "function SintyTether.preview") || data.Size() == 0 {
-                left = .Some(values.NewFault("GLib.IOError.NOT_SUPPORTED", cells.Or(error, i18n.TrIn("singularity-photos", "This camera has no live view"))))
-                break
-            }
-            const result = data.Copy()
-            discard 0
-            return .Ok(result)
-        }
-        discard 0
-        match left {
-            Some(raised): {
-                return .Err(raised)
-            }
-            None: {}
-        }
-        panic("not reached")
-    }
-
-    fn CameraFiles(self) Result<cells.List<String>, values.Fault> {
-        discard 0
-        var left Option<values.Fault> = .None
-        while true {
-            const done = self.Open() else fault {
-                left = .Some(fault)
-                break
-            }
-            discard done
-            var paths = cells.NullList<String>()
-            unported("output_tether_engine:103", "function SintyTether.list_files")
-            const result = paths.Copy()
-            discard 0
-            return .Ok(result)
-        }
-        discard 0
-        match left {
-            Some(raised): {
-                return .Err(raised)
-            }
-            None: {}
-        }
-        panic("not reached")
-    }
-
-    fn Download(self, cameraPath String, folder platform.File) Result<platform.File, values.Fault> {
-        discard 0
-        var left Option<values.Fault> = .None
-        while true {
-            const done = self.Open() else fault {
-                left = .Some(fault)
-                break
-            }
-            discard done
-            discard values.MakeDirectories(cells.OrEmpty(folder.GetPath()))
-            var saved Option<String> = .None
-            var error Option<String> = .None
-            if !unported("output_tether_engine:116", "function SintyTether.download") || saved.IsNone() {
-                left = .Some(values.NewFault("GLib.IOError.FAILED", cells.Or(error, i18n.TrIn("singularity-photos", "The file could not be copied from the camera"))))
-                break
-            }
-            const result = platform.FileForPath(cells.OrEmpty(saved))
-            discard 0
-            return .Ok(result)
-        }
-        discard 0
-        match left {
-            Some(raised): {
-                return .Err(raised)
-            }
-            None: {}
-        }
-        panic("not reached")
-    }
-
-    fn Wait(self, folder platform.File, timeoutMs i32) Result<platform.File, values.Fault> {
-        discard 0
-        var left Option<values.Fault> = .None
-        while true {
-            const got = self.WaitLocked(folder, timeoutMs) else fault {
-                left = .Some(fault)
-                break
-            }
-            const result = got.Clone()
-            discard 0
-            return .Ok(result)
-        }
-        discard 0
-        match left {
-            Some(raised): {
-                return .Err(raised)
-            }
-            None: {}
-        }
-        panic("not reached")
-    }
-
-    fn WaitLocked(self, folder platform.File, timeoutMs i32) Result<platform.File, values.Fault> {
-        const done = self.Open() else fault { return .Err(fault) }
-        discard done
-        discard values.MakeDirectories(cells.OrEmpty(folder.GetPath()))
-        var saved Option<String> = .None
-        var error Option<String> = .None
-        const r = unported("output_tether_engine:137", "function SintyTether.wait")
-        if r < 0 {
-            return .Err(values.NewFault("GLib.IOError.FAILED", cells.Or(error, i18n.TrIn("singularity-photos", "The camera stopped answering"))))
-        }
-        return .Ok(platform.FileForPath(cells.OrEmpty(saved)) if r > 0 && !saved.IsNone() else platform.NoFile())
-    }
-}
-
-fn NoTetherSession() TetherSession { TetherSession { cell = cells.NullCell<tetherSessionData>() } }
-
-fn tetherSessionFields() tetherSessionData {
-
-    tetherSessionData {
-        handle = unported("", "no empty value for void*?")
-        mutex = unported("output_tether_engine:14", "new void (GLib.Mutex)")
-        camera = NoTetherCamera()
-    }
-}
-
-fn freshTetherSession() TetherSession {
-
-    TetherSession { cell = cells.NewCell(tetherSessionFields()) }
-}
-
-fn NewTetherSession(camera TetherCamera) TetherSession {
-    const made = freshTetherSession()
-    made.SetCamera(camera.Clone())
-    made
-}
-
-fn TetherSessionDetect() cells.List<TetherCamera> {
-    const list = cells.Handles<TetherCamera>()
-    var models = cells.NullList<String>()
-    var ports = cells.NullList<String>()
-    const n = model.List(models)
-    var i = 0
-    while i < n && i < models.Size() && i < ports.Size() {
-        list.Add(NewTetherCamera(models.At(i), ports.At(i)))
-        i += 1
-    }
-    return list
-}
-
-fn LedgerPath(camera TetherCamera) String {
+fn LedgerPath(camera model.TetherCamera) String {
     return values.JoinPath([values.UserDataDirectory(), "singularity-photos", "camera-imports", cells.Substring(platform.ComputeForText(platform.ChecksumType.Sha1, camera.Model() + "\n" + camera.Port()), 0, 16) + ".txt"])
 }
 
-fn Imported(camera TetherCamera) cells.Set<String> {
+fn Imported(camera model.TetherCamera) cells.Set<String> {
     const set = cells.TextSet()
     var failure Option<values.Fault> = .None
     while true {
@@ -358,7 +43,7 @@ fn Imported(camera TetherCamera) cells.Set<String> {
     return set
 }
 
-fn Remember(camera TetherCamera, paths cells.List<String>) void {
+fn Remember(camera model.TetherCamera, paths cells.List<String>) void {
     const b = cells.NewWriter()
     for p in paths.Items() {
         b.Append(p + "\n")
@@ -375,13 +60,13 @@ fn Remember(camera TetherCamera, paths cells.List<String>) void {
     }
 }
 
-fn ImportNew(session TetherSession, folder platform.File, presetId String) Result<cells.List<platform.File>, values.Fault> {
+fn ImportNew(session model.TetherSession, folder platform.File, presetId String) Result<cells.List<platform.File>, values.Fault> {
     const done = Imported(session.Camera())
     const result = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
-    const got = session.CameraFiles() else fault { return .Err(fault) }
+    const got = session.CameraFiles(TetherWords()) else fault { return .Err(fault) }
     for path in got.Items() {
         if done.Has(path) || !model.IsSupportedName(path) continue
-        const got2 = session.Download(path, folder) else fault { return .Err(fault) }
+        const got2 = session.Download(path, folder, TetherWords()) else fault { return .Err(fault) }
         const f = got2.Clone()
         const done2 = TetherImportApplyPreset(f, presetId) else fault { return .Err(fault) }
         discard done2

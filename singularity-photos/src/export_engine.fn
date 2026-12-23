@@ -237,8 +237,8 @@ fn WatermarkLayer(s ExportSettings, width i32, height i32) rasters.FloatImage {
     }
     const w = surface.Width()
     const h = surface.Height()
-    const stride = unported("output_export_engine:137", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface?")
-    const px = unported("output_export_engine:138", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface?")
+    const stride = w * 4
+    const px = surface.Load().Octets()
     const img = rasters.NewFloatImage(w, h)
     for y in range(0, h, 1) {
         for x in range(0, w, 1) {

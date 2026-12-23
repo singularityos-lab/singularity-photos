@@ -3,7 +3,9 @@ package photos
 import photos.model
 import sinty.cells
 import sinty.drawing
+import sinty.fibers
 import sinty.i18n
+import sinty.media
 import sinty.numeric
 import sinty.platform
 import sinty.rasters
@@ -285,9 +287,8 @@ fn NewSlideCompositor(spec SlideshowSpec, width i32, height i32) SlideCompositor
     made
 }
 
-fn Has(element String) bool {
-    return !unported("output_slideshow_engine:123", "function Gst.ElementFactory.find").IsNone()
-}
+/// Tells whether an element of the media library is installed.
+fn Has(element String) bool { media.HasElement(element) }
 
 fn AvailableContainers() cells.List<String> {
     var outList = cells.Texts()
@@ -300,6 +301,7 @@ fn AvailableContainers() cells.List<String> {
     return outList.Copy()
 }
 
+/// The encoder of the pictures for a container.
 fn VideoEncoder(container String) String {
     if container == "mp4" {
         return "x264enc speed-preset=medium tune=stillimage bitrate=8000 ! video/x-h264,profile=high" if Has("x264enc") else "openh264enc bitrate=8000000"
@@ -307,6 +309,7 @@ fn VideoEncoder(container String) String {
     return "vp9enc deadline=1 cpu-used=4 target-bitrate=8000000" if Has("vp9enc") else "vp8enc deadline=1 target-bitrate=8000000"
 }
 
+/// The encoder of the sound for a container, when one is installed.
 fn AudioEncoder(container String) Option<String> {
     if container == "mp4" {
         return .Some("voaacenc bitrate=192000") if Has("voaacenc") else (.Some("avenc_aac") if Has("avenc_aac") else .None)
@@ -314,49 +317,52 @@ fn AudioEncoder(container String) Option<String> {
     return .Some("opusenc bitrate=160000") if Has("opusenc") else (.Some("vorbisenc") if Has("vorbisenc") else .None)
 }
 
+/// Decodes a song long enough for the slideshow, repeated and faded at the end; null when it has no sound.
 fn DecodeMusic(path String, seconds f64) Result<values.Octets, values.Fault> {
-    const uri = unported("output_slideshow_engine:144", "function GLib.Filename.to_uri")
-    const pipe = unported("output_slideshow_engine:145", "cast from Gst.Element? to Gst.Pipeline")
-    const sink = unported("output_slideshow_engine:146", "cast from Gst.Element? to Gst.App.Sink")
-    unported("output_slideshow_engine:147", "call Gst.Element.set_state on Gst.Pipeline")
-    const pcm = values.NewOctets(0)
-    const wanted = values.MulU64(values.UlongOfF64(seconds * 48000.0), 4)
-    while values.UlongOfI32(pcm.Size()) < wanted {
-        const sample = unported("output_slideshow_engine:151", "emission of Gst.App.Sink.try_pull_sample")
-        if sample.IsNull() break
-        const buffer = unported("output_slideshow_engine:153", "call Gst.Sample.get_buffer on Gst.Sample")
-        var map = unported("", "no empty value for Gst.MapInfo")
-        if unported("output_slideshow_engine:155", "call Gst.Buffer.map on Gst.Buffer?") {
-            pcm.AddAll(unported("output_slideshow_engine:156", "member Gst.MapInfo.data of Gst.MapInfo"))
-            unported("output_slideshow_engine:157", "call Gst.Buffer.unmap on Gst.Buffer?")
-        }
-    }
-    unported("output_slideshow_engine:160", "call Gst.Element.set_state on Gst.Pipeline")
-    if pcm.Size() == 0 return .Ok(values.NoOctets())
-    const looped = values.NewOctets(values.IntOfU64(wanted))
-    const n = values.UlongOfI32(pcm.Size())
-    var i u64 = 0
-    while i < wanted {
-        looped.Set(values.IntOfU64(i), pcm.At(values.IntOfU64(i % n)))
-        i = values.AddU64(i, 1)
-    }
-    var fade = values.MulU64(values.UlongOfF64(2.0 * 48000.0), 4)
-    if fade > wanted {
-        fade = wanted
-    }
-    var f u64 = 0
-    while values.AddU64(f, 1) < fade {
-        const i2 = values.AddU64(values.SubU64(wanted, fade), f)
-        const v = values.ShortOfI32(i32.From(looped.At(values.IntOfU64(i2))) | (i32.From(looped.At(values.IntOfU64(values.AddU64(i2, 1)))) << 8))
-        const g = 1.0 - values.RealOfU64(f) / values.RealOfU64(fade)
-        const nv = values.ShortOfF64(f64.From(v) * g)
-        looped.Set(values.IntOfU64(i2), values.ByteOfI32(i32.From(nv) & 0xFF))
-        looped.Set(values.IntOfU64(values.AddU64(i2, 1)), values.ByteOfI32(i32.From(nv >> 8) & 0xFF))
-        f = values.AddU64(f, 2)
-    }
-    return .Ok(looped.Copy())
+    const got = model.DecodeSong(platform.FileForPath(path).GetUri(), seconds) else fault { return .Err(fault) }
+    if got.Size() == 0 return .Ok(values.NoOctets())
+    .Ok(got)
 }
 
+/// Waits while a source holds more than it should.
+fn drainSource(source media.Element, bus media.Bus, most i64) Option<String> {
+    while source.Whole("current-level-bytes", 0) > most {
+        match errorOn(bus) {
+            Some(problem): { return .Some(problem) }
+            None: {}
+        }
+        fibers.Sleep(5)
+    }
+    .None
+}
+
+fn errorOn(bus media.Bus) Option<String> {
+    while true {
+        const message = bus.Pop(0) else { return .None }
+        if message.Name() == "error" return .Some(message.Problem().Text)
+    }
+    .None
+}
+
+fn finishOn(bus media.Bus, seconds i32) Option<String> {
+    var waited = 0
+    while waited < seconds * 20 {
+        const found = bus.Pop(0)
+        match found {
+            Some(message): {
+                if message.Name() == "eos" return .None
+                if message.Name() == "error" return .Some(message.Problem().Text)
+            }
+            None: {
+                fibers.Sleep(50)
+                waited += 1
+            }
+        }
+    }
+    .Some(i18n.TrIn("singularity-photos", "The video encoder did not finish"))
+}
+
+/// Writes the slideshow as a video, one frame after the other, while the window keeps working.
 fn Export(files cells.List<platform.File>, spec SlideshowSpec, width i32, height i32, fps i32, container String, path String, cancellable streams.Cancellable, progress SlideshowProgress) Result<bool, values.Fault> {
     var width2 = width
     var height2 = height
@@ -391,68 +397,55 @@ fn Export(files cells.List<platform.File>, spec SlideshowSpec, width i32, height
     if !aenc.IsNone() {
         desc.Append(" appsrc name=audio format=time caps=audio/x-raw,format=S16LE,channels=2,rate=48000,layout=interleaved ! audioconvert ! " + cells.OrEmpty(aenc) + " ! queue ! mux.")
     }
-    const pipe = unported("output_slideshow_engine:196", "cast from Gst.Element? to Gst.Pipeline")
-    const vsrc = unported("output_slideshow_engine:197", "cast from Gst.Element? to Gst.App.Src")
-    const asrc Unported_Gst_App_Src_ = .Some(unported("output_slideshow_engine:198", "cast from Gst.Element? to Gst.App.Src")) if !aenc.IsNone() else .None
-    unported("output_slideshow_engine:199", "call Gst.Element.set_state on Gst.Pipeline")
+    const pipe = media.ParsePipeline(desc.Text()) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem)) }
+    const missing = i18n.TrIn("singularity-photos", "Couldn't write the video")
+    const pictures = pipe.Find("video") else { return .Err(values.NewFault("GLib.IOError.FAILED", missing)) }
+    const sounds = if aenc.IsNone() { Option<media.Element>.None } else { pipe.Find("audio") }
+    const bus = pipe.Bus() else { return .Err(values.NewFault("GLib.IOError.FAILED", missing)) }
+    discard pipe.SetState(.Playing)
     const frames = values.IntOfF64(numeric.Ceil(seconds * f64.From(fps)))
     const surface = drawing.NewPictureOf(sit.SurfaceFormat.Rgb24, width2, height2)
     const cr = surface.Canvas()
-    var audioPos u64 = 0
-    const audioStep = values.UlongOfI32(48000 / fps * 4)
+    var audioPos = 0
+    const audioStep = 48000 / fps * 4
     var failed = false
+    var error Option<String> = .None
     var i = 0
     while i < frames && !failed {
         if !cancellable.IsNull() && cancellable.IsCancelled() break
         comp.Draw(cr, f64.From(i) / f64.From(fps))
-        const px = unported("output_slideshow_engine:210", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface")
-        const stride = unported("output_slideshow_engine:211", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface")
-        const data = values.NewOctets(width2 * height2 * 4)
-        for y in range(0, height2, 1) {
-            data.Write(y * width2 * 4, px, y * stride, width2 * 4)
+        const start = i64.From(i) * media.MediaSecond() / i64.From(fps)
+        if !pictures.Push(surface.Load().Octets().ToBytes(), values.UlongOfI64(start), values.UlongOfI64(media.MediaSecond() / i64.From(fps))) { failed = true }
+        match sounds {
+            Some(source): {
+                if audioPos < music.Size() {
+                    const end = numeric.MinInt(music.Size(), audioPos + audioStep)
+                    const chunk = values.NewOctets(end - audioPos)
+                    chunk.Write(0, music, audioPos, end - audioPos)
+                    const from = i64.From(audioPos / 4) * media.MediaSecond() / 48000
+                    const long = i64.From((end - audioPos) / 4) * media.MediaSecond() / 48000
+                    discard source.Push(chunk.ToBytes(), values.UlongOfI64(from), values.UlongOfI64(long))
+                    audioPos = end
+                }
+            }
+            None: {}
         }
-        const buffer = unported("output_slideshow_engine:214", "new Gst.Buffer (Gst.Buffer.wrapped)")
-        unported("output_slideshow_engine:215", "assignment to Gst.Buffer.pts")
-        unported("output_slideshow_engine:216", "assignment to Gst.Buffer.duration")
-        if !unported("output_slideshow_engine:217", "call Gst.App.Src.push_buffer on Gst.App.Src").Same(unported("output_slideshow_engine:217", "enum value Gst.FlowReturn.OK")) {
-            failed = true
+        if !progress.IsNull() { progress.Call(f64.From(i + 1) / f64.From(frames)) }
+        fibers.Yield()
+        match errorOn(bus) {
+            Some(problem): { error = .Some(problem) }
+            None: { error = drainSource(pictures, bus, 100000000) }
         }
-        if !asrc.IsNone() && audioPos < values.UlongOfI32(music.Size()) {
-            const end = unported("output_slideshow_engine:219", "function size_t.min")
-            const chunk = values.NewOctets(values.IntOfU64(values.SubU64(end, audioPos)))
-            chunk.Write(0, music, values.IntOfU64(audioPos), values.IntOfU64(values.SubU64(end, audioPos)))
-            const abuf = unported("output_slideshow_engine:222", "new Gst.Buffer (Gst.Buffer.wrapped)")
-            unported("output_slideshow_engine:223", "assignment to Gst.Buffer.pts")
-            unported("output_slideshow_engine:224", "assignment to Gst.Buffer.duration")
-            unported("output_slideshow_engine:225", "call Gst.App.Src.push_buffer on Gst.App.Src?")
-            audioPos = end
-        }
-        if !progress.IsNull() {
-            progress.Call(f64.From(i + 1) / f64.From(frames))
-        }
-        const msg = unported("output_slideshow_engine:229", "call Gst.Bus.pop_filtered on Gst.Bus")
-        if !msg.IsNone() {
-            failed = true
-        }
+        if !error.IsNone() { failed = true }
         i += 1
     }
-    unported("output_slideshow_engine:232", "emission of Gst.App.Src.end_of_stream")
-    if !asrc.IsNone() {
-        unported("output_slideshow_engine:233", "emission of Gst.App.Src.end_of_stream")
+    discard pictures.PushEnd()
+    match sounds {
+        Some(source): { discard source.PushEnd() }
+        None: {}
     }
-    const done = unported("output_slideshow_engine:234", "call Gst.Bus.timed_pop_filtered on Gst.Bus")
-    var error Option<String> = .None
-    if done.IsNone() {
-        error = .Some(i18n.TrIn("singularity-photos", "The video encoder did not finish"))
-    } else {
-        if unported("output_slideshow_engine:237", "member Gst.Message.type of Gst.Message?").Same(unported("output_slideshow_engine:237", "enum value Gst.MessageType.ERROR")) {
-            var e = values.NoFault()
-            var debug Option<String> = .None
-            unported("output_slideshow_engine:240", "call Gst.Message.parse_error on Gst.Message?")
-            error = .Some(strings.Copy(e.Message))
-        }
-    }
-    unported("output_slideshow_engine:243", "call Gst.Element.set_state on Gst.Pipeline")
+    if !failed { error = finishOn(bus, 60) }
+    discard pipe.SetState(.Null)
     spec.SetLoop(looping)
     if !cancellable.IsNull() && cancellable.IsCancelled() {
         discard values.RemoveFile(path)

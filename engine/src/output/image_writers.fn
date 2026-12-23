@@ -1,0 +1,298 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+extern c fn nativeFloatBytes(samples *const f32, count u64) u64 as photos_float_bytes
+extern c fn nativeJpegEncode(rgb *const u8, width i32, height i32, quality i32, icc u64) u64 as photos_jpeg_encode
+
+/// Samples of a picture on their way into rows of bytes.
+struct packJob {
+    Source num.FloatsView
+    Target num.OctetsView
+    Width i32
+    Channels i32
+    Depth i32
+}
+
+fn packRows(job packJob, start i32, end i32) void {
+    const size = if job.Depth == 16 { 2 } else { 1 }
+    var at = start * job.Width * job.Channels * size
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Width {
+            const from = (y * job.Width + x) * 4
+            var c = 0
+            while c < job.Channels {
+                const v = num.Clamp(job.Source.At(from + c), 0.0, 1.0)
+                if job.Depth == 16 {
+                    const wide = num.Int(num.RoundF32(num.RoundF32(v * 65535.0) + 0.5))
+                    job.Target.Set(at, wide >> 8)
+                    job.Target.Set(at + 1, wide & 255)
+                } else {
+                    job.Target.Set(at, num.Int(num.RoundF32(num.RoundF32(v * 255.0) + 0.5)))
+                }
+                at += size
+                c += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Rows of bytes with the best of the five PNG filters chosen for each.
+struct filterJob {
+    Lines num.OctetsView
+    Raw num.OctetsView
+    Stride i32
+    Step i32
+}
+
+fn paeth(a i32, b i32, c i32) i32 {
+    const p = a + b - c
+    const pa = absInt(p - a)
+    const pb = absInt(p - b)
+    const pc = absInt(p - c)
+    if pa <= pb && pa <= pc return a
+    if pb <= pc return b
+    c
+}
+
+fn absInt(value i32) i32 {
+    if value < 0 { 0 - value } else { value }
+}
+
+fn filtered(filter i32, now i32, a i32, b i32, c i32) i32 {
+    if filter == 1 return (now - a) & 255
+    if filter == 2 return (now - b) & 255
+    if filter == 3 return (now - (a + b) / 2) & 255
+    if filter == 4 return (now - paeth(a, b, c)) & 255
+    now
+}
+
+fn filterRows(job filterJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        const row = y * job.Stride
+        var sums = [i64.From(0), 0, 0, 0, 0]
+        var i = 0
+        while i < job.Stride {
+            const now = job.Lines.At(row + i)
+            const a = if i >= job.Step { job.Lines.At(row + i - job.Step) } else { 0 }
+            const b = if y > 0 { job.Lines.At(row - job.Stride + i) } else { 0 }
+            const c = if i >= job.Step && y > 0 { job.Lines.At(row - job.Stride + i - job.Step) } else { 0 }
+            var filter = 0
+            var slot usize = 0
+            while slot < 5 {
+                const v = filtered(filter, now, a, b, c)
+                sums[slot] += i64.From(if v > 127 { 256 - v } else { v })
+                filter += 1
+                slot += 1
+            }
+            i += 1
+        }
+        var best = 0
+        var least = sums[0]
+        var filter = 0
+        var slot usize = 0
+        while slot < 5 {
+            if sums[slot] < least {
+                least = sums[slot]
+                best = filter
+            }
+            filter += 1
+            slot += 1
+        }
+        const target = y * (job.Stride + 1)
+        job.Raw.Set(target, best)
+        i = 0
+        while i < job.Stride {
+            const now = job.Lines.At(row + i)
+            const a = if i >= job.Step { job.Lines.At(row + i - job.Step) } else { 0 }
+            const b = if y > 0 { job.Lines.At(row - job.Stride + i) } else { 0 }
+            const c = if i >= job.Step && y > 0 { job.Lines.At(row - job.Stride + i - job.Step) } else { 0 }
+            job.Raw.Set(target + 1 + i, filtered(best, now, a, b, c))
+            i += 1
+        }
+        y += 1
+    }
+}
+
+fn pushChunk(&out num.Octets, kind String, body num.Octets) void {
+    pushBe32(&out, i64.From(body.Len()))
+    var typed = octetsOfText(kind)
+    appendOctets(&typed, body)
+    appendOctets(&out, typed)
+    pushBe32(&out, Crc32(typed))
+}
+
+/// Packs an encoded picture as PNG, with its profile, resolution and metadata.
+fn EncodePng(encoded imaging.FloatImage, depth i32, icc num.Octets, exif num.Octets, xmp String, ppi i32) num.Octets {
+    const alpha = !encoded.IsOpaque()
+    const channels = if alpha { 4 } else { 3 }
+    const step = channels * (if depth == 16 { 2 } else { 1 })
+    const stride = encoded.Width * step
+    const height = encoded.Height
+    const lines = num.NewOctets(stride * height)
+    const raw = num.NewOctets((stride + 1) * height)
+    const packing = packJob { Source = encoded.Data.View() Target = lines.View() Width = encoded.Width Channels = channels Depth = depth }
+    imaging.Range(height, fn() transferable fn(i32, i32) void capture(packing) {
+        fn(start i32, end i32) void capture(packing) { packRows(packing, start, end) }
+    }, 1)
+    const filtering = filterJob { Lines = lines.View() Raw = raw.View() Stride = stride Step = step }
+    imaging.Range(height, fn() transferable fn(i32, i32) void capture(filtering) {
+        fn(start i32, end i32) void capture(filtering) { filterRows(filtering, start, end) }
+    }, 1)
+    var out = octetsOfInts([137, 80, 78, 71, 13, 10, 26, 10])
+    var header = num.NewOctets(0)
+    pushBe32(&header, i64.From(encoded.Width))
+    pushBe32(&header, i64.From(height))
+    appendOctets(&header, octetsOfInts([depth, if alpha { 6 } else { 2 }, 0, 0, 0]))
+    pushChunk(&out, "IHDR", header)
+    if icc.Len() > 0 {
+        var body = octetsOfText("ICC profile")
+        body.Push(0)
+        body.Push(0)
+        appendOctets(&body, Deflate(icc, 15, 6))
+        pushChunk(&out, "iCCP", body)
+    }
+    if ppi > 0 {
+        var body = num.NewOctets(0)
+        const perMetre = i64.From(num.RoundInt(num.Real(ppi) / 0.0254))
+        pushBe32(&body, perMetre)
+        pushBe32(&body, perMetre)
+        body.Push(1)
+        pushChunk(&out, "pHYs", body)
+    }
+    if exif.Len() > 0 { pushChunk(&out, "eXIf", exif) }
+    if xmp != "" {
+        var body = octetsOfText("XML:com.adobe.xmp")
+        appendOctets(&body, num.NewOctets(5))
+        appendOctets(&body, octetsOfText(xmp))
+        pushChunk(&out, "iTXt", body)
+    }
+    pushChunk(&out, "IDAT", Deflate(raw, 15, 6))
+    pushChunk(&out, "IEND", num.NewOctets(0))
+    out
+}
+
+/// Pixels put over white on their way into a JPEG file.
+struct flattenJob {
+    Source num.FloatsView
+    Target num.OctetsView
+    Width i32
+}
+
+fn flattenRows(job flattenJob, start i32, end i32) void {
+    var i = start * job.Width
+    while i < end * job.Width {
+        const a = num.Clamp(job.Source.At(i * 4 + 3), 0.0, 1.0)
+        var c = 0
+        while c < 3 {
+            const v = num.RoundF32(num.RoundF32(num.Clamp(job.Source.At(i * 4 + c), 0.0, 1.0) * a) + num.RoundF32(1.0 - a))
+            job.Target.Set(i * 3 + c, num.Int(num.RoundF32(num.RoundF32(v * 255.0) + 0.5)))
+            c += 1
+        }
+        i += 1
+    }
+}
+
+/// Packs an encoded picture as JPEG, with its profile, resolution and metadata.
+fn EncodeJpeg(encoded imaging.FloatImage, quality i32, icc num.Octets, exif num.Octets, xmp String, ppi i32) Result<num.Octets, PhotoError> {
+    const rgb = num.NewOctets(encoded.PixelCount() * 3)
+    const job = flattenJob { Source = encoded.Data.View() Target = rgb.View() Width = encoded.Width }
+    imaging.Range(encoded.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { flattenRows(job, start, end) }
+    }, 1)
+    var handle u64 = 0
+    // SAFETY: the samples and the profile are alive for the call, which only reads them.
+    unsafe {
+        handle = nativeJpegEncode(rgb.Data(), encoded.Width, encoded.Height, num.ClampInt(quality, 1, 100), icc.Handle())
+    }
+    const packed = num.ClaimOctets(handle) else { return .Err(.Failed("The JPEG encoder failed")) }
+    var data = packed
+    if data.Len() > 20 && data.At(2) == 255 && data.At(3) == 224 && data.At(6) == 74 && data.At(7) == 70 && data.At(8) == 73 && data.At(9) == 70 {
+        const density = num.ClampInt(ppi, 1, 65535)
+        data.Set(13, 1)
+        data.Set(14, density >> 8)
+        data.Set(15, density & 255)
+        data.Set(16, density >> 8)
+        data.Set(17, density & 255)
+    }
+    var segments = col.NewVec<num.Octets>()
+    if exif.Len() > 0 {
+        var segment = octetsOfText("Exif")
+        segment.Push(0)
+        segment.Push(0)
+        appendOctets(&segment, exif)
+        segments.Push($segment)
+    }
+    if xmp != "" { segments.Push(XmpSegment(xmp)) }
+    .Ok(InjectJpeg(data, segments))
+}
+
+/// Samples of a picture on their way into a TIFF file, in the byte order of the machine.
+fn tiffSamples(image imaging.FloatImage, channels i32, depth i32) num.Octets {
+    const count = image.PixelCount()
+    if depth == 32 {
+        var kept = num.NewFloats(count * channels)
+        var i = 0
+        while i < count {
+            var c = 0
+            while c < channels {
+                kept.Set(i * channels + c, image.Data.At(i * 4 + c))
+                c += 1
+            }
+            i += 1
+        }
+        return floatBytes(kept)
+    }
+    const lines = num.NewOctets(count * channels * (if depth == 16 { 2 } else { 1 }))
+    const job = packJob { Source = image.Data.View() Target = lines.View() Width = image.Width Channels = channels Depth = depth }
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { packRows(job, start, end) }
+    }, 1)
+    if depth == 16 { swapPairs($lines) } else { lines }
+}
+
+fn swapPairs($lines num.Octets) num.Octets {
+    var swapped = lines
+    var i = 0
+    while i + 1 < swapped.Len() {
+        const high = swapped.At(i)
+        swapped.Set(i, swapped.At(i + 1))
+        swapped.Set(i + 1, high)
+        i += 2
+    }
+    swapped
+}
+
+fn floatBytes(samples num.Floats) num.Octets {
+    var handle u64 = 0
+    // SAFETY: the samples are alive for the call, which only reads them.
+    unsafe {
+        handle = nativeFloatBytes(samples.Data(), at64(samples.Len()))
+    }
+    match num.ClaimOctets(handle) {
+        Some(found): found
+        None: num.NewOctets(0)
+    }
+}
+
+/// Writes a picture as a TIFF file of 8, 16 or 32 bits.
+fn WriteTiffImage(image imaging.FloatImage, path String, depth i32, icc num.Octets, xmp String, compress bool) Result<void, PhotoError> {
+    const channels = if image.IsOpaque() { 3 } else { 4 }
+    const bits = if depth == 32 || depth == 16 { depth } else { 8 }
+    const beside = Attachments { Icc = icc.Slice(0, icc.Len()) Exif = num.NewOctets(0) Xmp = octetsOfText(xmp) }
+    WriteTiff(path, tiffSamples(image, channels, bits), image.Width, image.Height, channels, bits, bits == 32, beside, compress)
+}
+
+/// Writes a picture as a HEIF or AVIF file of up to 12 bits.
+fn EncodeHeifImage(image imaging.FloatImage, path String, depth i32, avif bool, quality i32, lossless bool, beside Attachments) Result<void, PhotoError> {
+    const words = image.ToRgba16(false) else { return .Err(.Failed("")) }
+    const pixels = num.OctetsOf(words) else { return .Err(.Failed("")) }
+    EncodeHeif(path, pixels, image.Width, image.Height, depth, avif, quality, lossless, beside)
+}

@@ -438,7 +438,7 @@ struct PeopleView implements cells.Handle<PeopleView> {
                 const w = values.IntOfF64(numeric.Clamp(fw * (1.0 + pad * 2.0) * f64.From(pb.Width()), 1.0, f64.From(pb.Width() - x)))
                 const h = values.IntOfF64(numeric.Clamp(fh * (1.0 + pad * 2.0) * f64.From(pb.Height()), 1.0, f64.From(pb.Height() - y)))
                 const side = numeric.MinInt(w, h)
-                tex = .Some(rasters.TextureFromPixbuf(unported("library_people_view:234", "new Gdk.Pixbuf (Gdk.Pixbuf.subpixbuf)").Scaled(192, 192)))
+                tex = .Some(rasters.TextureFromPixbuf(rasters.PixbufFromSurface(pb, x, y, side, side).Scaled(192, 192)))
                 break
             }
             if true {
@@ -837,7 +837,7 @@ struct FacesDialog implements cells.Handle<FacesDialog> {
                     const w = values.IntOfF64(numeric.Clamp(fw * (1.0 + pad * 2.0) * f64.From(pb.Width()), 1.0, f64.From(pb.Width() - x)))
                     const h = values.IntOfF64(numeric.Clamp(fh * (1.0 + pad * 2.0) * f64.From(pb.Height()), 1.0, f64.From(pb.Height() - y)))
                     const side = numeric.MinInt(w, h)
-                    tex = .Some(rasters.TextureFromPixbuf(unported("library_people_view:454", "new Gdk.Pixbuf (Gdk.Pixbuf.subpixbuf)").Scaled(192, 192)))
+                    tex = .Some(rasters.TextureFromPixbuf(rasters.PixbufFromSurface(pb, x, y, side, side).Scaled(192, 192)))
                     break
                 }
                 if true {

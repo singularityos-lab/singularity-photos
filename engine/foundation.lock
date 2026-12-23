@@ -1,7 +1,7 @@
 format foundation.lock/v1
 root photos.engine 0.1.0
 target linux
-foreign c photos-engine 0.1.0 path native abi c/v1 sha256:2ab836f96a730b10d06b90896c50df3ff7aa63acab62ec09d6f003ebca18cdd3
+foreign c photos-engine 0.1.0 path native abi c/v1 sha256:dbf19c07c93c2790172e6891db709da9303569dab1df36040076bd7353d3f8f4
 package dbus 0.1.7 sha256:25269c27c5f76323607590ef1781a14d384abccc4a730af50662b12210677e33 registry foundation
 package dirwatch 0.1.1 sha256:328f2788933a3fd132e2ba1f668ab70f4ef3bf394652afbbde0ec46b57148b87 registry foundation
 package gvariant 0.1.0 sha256:6de2c087fd8ac6aabe8d37d7dd351dd8505e810bab2d8396795822b7928d3902 registry foundation
@@ -15,8 +15,8 @@ package sinty.imaging 0.1.2 sha256:5570464106507a1151f090c10197a92a28d28640ed7bb
 package sinty.iride 0.1.0 sha256:7aba9b49f49afe30cc9bd9a90ac1a45025cb9e1d145fc317c4a359046afb8f97 registry foundation
 package sinty.json 0.1.4 sha256:72c84bfb81a2cfba6cd2f069fd92175659d794d2c9907fa65f4947e1781dd249 path ../../libsinty-own/repo/json
 package sinty.numeric 0.1.4 sha256:b4f5f65f4086dd9f9505bfbe0623ac03f3bf4d1f3fe36dc3086aebcedcb276c8 path ../../libsinty-own/repo/numeric
-package sinty.xmldoc 0.1.0 sha256:4f191444b2ac2fa0b4390c02d9ec2f5c87e5d15fdfefd2546e9a53aba63b4c42 path ../../libsinty-own/repo/xmldoc
-package sit 1.0.0 sha256:d69e5d78fec45796ee984a0a6cd108432ea0e43fd95cd4e1afa52dfa1c84414a path ../../libsinty-own/sit/foundation/sit
+package sinty.xmldoc 0.1.0 sha256:d05f308b816d45be4977330a6b992c97e6fb563e691e087827a7dfa5f0aeddc7 path ../../libsinty-own/repo/xmldoc
+package sit 1.0.0 sha256:0e71d3c79e1f4c20bec32caab43b0ba3f95ac8d0211987fd1645e2704554c107 path ../../libsinty-own/sit/foundation/sit
 package sit.gio 1.0.0 sha256:7f70e43619bac04bfd487f89e517dbce3ea1b61f463871d8d6dfb4a2694a3142 path ../../libsinty-own/sit/foundation/gio
 package sit.glib 0.1.18 sha256:e29d3cd0dbca3ffbefb05885ba12e85ca0a880a9d28b9ea2beff51fd36a422a2 registry foundation
 package sit.gobject 0.1.10 sha256:c3f414005c9208f8a83c2671124ca4637b25c8c68d4a5a5d1f971ed3d592407a registry foundation

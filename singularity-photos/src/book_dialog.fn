@@ -355,7 +355,7 @@ fn freshBookDialog() BookDialog {
 
 fn NewBookDialog(parent sit.Window, files cells.List<platform.File>) BookDialog {
     const made = freshBookDialog()
-    unported("output_book_dialog:19", "base constructor")
+    made.base().SetShowCloseButton(false)
     made.base().Window.SetTransientFor(parent)
     made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Photo Book"))
     made.base().Window.SetDefaultSize(940, 640)

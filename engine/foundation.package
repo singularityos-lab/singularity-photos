@@ -18,9 +18,13 @@ dependency texts ^0.1.15 registry foundation
 native_source native/support.c target linux
 native_source native/libraw_shim.c target linux
 native_source native/output_codecs.c target linux
+native_source native/tether_gphoto.c target linux
 native_link z target linux
 native_link webp target linux
 native_link webpmux target linux
 native_link tiff target linux
+native_link jpeg target linux
+native_link gphoto2 target linux
+native_link gphoto2_port target linux
 native_link m target linux
 foreign c photos-engine 0.1.0 path native abi c/v1

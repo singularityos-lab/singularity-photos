@@ -4527,8 +4527,13 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         discard self.LibAction("sync-settings", NewBubbleAction(fn() void capture($owner24) {
             const recs = owner24.SelectedRecords()
             if recs.Size() < 2 return
-            const found = unported("app:3087", "member record of Singularity.Apps.Photos.PhotoItem?")
-            const src = found if !found.IsNull() else recs.At(0)
+            const kept = owner24.CurrentPhoto()
+            var safe PhotoRecord = NoPhotoRecord()
+            if !kept.IsNull() {
+                safe = kept.Record()
+            }
+            const found = safe.Clone()
+            const src = found.Clone() if !found.IsNull() else recs.At(0)
             const recs2 = recs.Clone()
             const src2 = src.Clone()
             const owner23 = owner24.Clone()

@@ -9,6 +9,7 @@ import sinty.platform
 import sinty.sqlite
 import sinty.streams
 import sinty.values
+import sit.gio
 import std.text as strings
 
 struct folderRemoteData {
@@ -712,7 +713,7 @@ fn syncEngineFields() syncEngineData {
         remote = NoSyncRemote()
         originals = false
         catalogSnapshot = true
-        deviceName = unported("output_sync_engine:98", "function GLib.Environment.get_host_name")
+        deviceName = gio.GetHostName()
         catalogPath = CatalogDefaultPath()
     }
 }

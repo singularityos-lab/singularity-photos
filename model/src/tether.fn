@@ -1,0 +1,182 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.collections as col
+import sinty.numeric
+import sinty.platform
+import sinty.values
+
+/// A connected camera.
+struct TetherCamera implements cells.Handle<TetherCamera> {
+    cell cells.Cell<cameraFacts>
+
+    fn Clone(self) TetherCamera { TetherCamera { cell = self.cell.Clone() } }
+
+    fn Same(self, other TetherCamera) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Model(self) String { cells.Read<cameraFacts, String>(self.cell, fn(facts cameraFacts) String { facts.model + "" }) }
+
+    fn Port(self) String { cells.Read<cameraFacts, String>(self.cell, fn(facts cameraFacts) String { facts.port + "" }) }
+}
+
+struct cameraFacts {
+    model String
+    port String
+}
+
+fn NoTetherCamera() TetherCamera { TetherCamera { cell = cells.NullCell<cameraFacts>() } }
+
+fn NewTetherCamera(model String, port String) TetherCamera {
+    TetherCamera { cell = cells.NewCell<cameraFacts>(cameraFacts { model = model + "" port = port + "" }) }
+}
+
+struct sessionState {
+    camera TetherCamera
+    link Option<engine.CameraLink>
+}
+
+/// The work with a camera, which opens at the first thing asked of it. What says why when the camera does not.
+struct TetherSession implements cells.Handle<TetherSession> {
+    cell cells.Cell<sessionState>
+
+    fn Clone(self) TetherSession { TetherSession { cell = self.cell.Clone() } }
+
+    fn Same(self, other TetherSession) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Camera(self) TetherCamera { cells.Read<sessionState, TetherCamera>(self.cell, fn(state sessionState) TetherCamera { state.camera.Clone() }) }
+
+    fn held(self) Option<engine.CameraLink> {
+        cells.Read<sessionState, Option<engine.CameraLink>>(self.cell, fn(state sessionState) Option<engine.CameraLink> {
+            match state.link {
+                Some(link): .Some(link.Share())
+                None: .None
+            }
+        })
+    }
+
+    fn opened(self, refused String) Result<engine.CameraLink, values.Fault> {
+        const held = self.held()
+        match held {
+            Some(link): { return .Ok(link) }
+            None: {}
+        }
+        const model = self.Camera().Model()
+        const port = self.Camera().Port()
+        const made = heavy<Result<engine.CameraLink, engine.PhotoError>>(fn() Result<engine.CameraLink, engine.PhotoError> capture($model, $port) { engine.OpenCamera(model, port) }) else error {
+            const fault = FaultOf(error)
+            return .Err(values.NewFault("GLib.IOError.NOT_CONNECTED", if fault.Message != "" { fault.Message } else { refused + "" }))
+        }
+        const other = self.held()
+        match other {
+            Some(link): { return .Ok(link) }
+            None: {}
+        }
+        const shared = made.Share()
+        var pending Option<engine.CameraLink> = .Some(shared)
+        self.cell.Edit(fn(&state sessionState) void capture(&pending) { state.link = replace pending with .None })
+        .Ok(made)
+    }
+
+    /// Lets the camera go.
+    fn Close(self) void { self.cell.Edit(fn(&state sessionState) void { state.link = .None }) }
+
+    /// Takes a photo and saves it in a folder.
+    fn Capture(self, folder platform.File, words TetherWords) Result<platform.File, values.Fault> {
+        const link = self.opened(words.Refused) else fault { return .Err(fault) }
+        const path = readyFolder(folder)
+        const saved = heavy<Result<String, engine.PhotoError>>(fn() Result<String, engine.PhotoError> capture($link, $path) { link.Capture(path) }) else error { return .Err(cameraFault(error, "FAILED", words.NoPhoto)) }
+        if saved == "" return .Err(values.NewFault("GLib.IOError.FAILED", words.NoPhoto))
+        .Ok(platform.FileForPath(saved))
+    }
+
+    fn operations(self, words TetherWords) Result<i32, values.Fault> {
+        const link = self.opened(words.Refused) else fault { return .Err(fault) }
+        .Ok(heavy<i32>(fn() i32 capture($link) { link.Operations() }))
+    }
+
+    fn CanCapture(self, words TetherWords) Result<bool, values.Fault> {
+        const found = self.operations(words) else fault { return .Err(fault) }
+        .Ok((found & 1) != 0)
+    }
+
+    fn CanPreview(self, words TetherWords) Result<bool, values.Fault> {
+        const found = self.operations(words) else fault { return .Err(fault) }
+        .Ok((found & 8) != 0)
+    }
+
+    /// Returns a picture of the live view.
+    fn Preview(self, words TetherWords) Result<values.Octets, values.Fault> {
+        const link = self.opened(words.Refused) else fault { return .Err(fault) }
+        const data = heavy<Result<numeric.Octets, engine.PhotoError>>(fn() Result<numeric.Octets, engine.PhotoError> capture($link) { link.Preview() }) else error { return .Err(cameraFault(error, "NOT_SUPPORTED", words.NoPreview)) }
+        .Ok(bytesOf(data))
+    }
+
+    /// Lists the files on the camera.
+    fn CameraFiles(self, words TetherWords) Result<cells.List<String>, values.Fault> {
+        const link = self.opened(words.Refused) else fault { return .Err(fault) }
+        const found = heavy<col.Vec<String>>(fn() col.Vec<String> capture($link) { link.Files() })
+        .Ok(listOf(found))
+    }
+
+    /// Copies a file of the camera into a folder.
+    fn Download(self, path String, folder platform.File, words TetherWords) Result<platform.File, values.Fault> {
+        const link = self.opened(words.Refused) else fault { return .Err(fault) }
+        const from = path + ""
+        const target = readyFolder(folder)
+        const saved = heavy<Result<String, engine.PhotoError>>(fn() Result<String, engine.PhotoError> capture($link, $from, $target) { link.Download(from, target) }) else error { return .Err(cameraFault(error, "FAILED", words.NoCopy)) }
+        if saved == "" return .Err(values.NewFault("GLib.IOError.FAILED", words.NoCopy))
+        .Ok(platform.FileForPath(saved))
+    }
+
+    /// Waits for a photo taken on the camera; no file when none came in time.
+    fn Wait(self, folder platform.File, milliseconds i32, words TetherWords) Result<platform.File, values.Fault> {
+        const link = self.opened(words.Refused) else fault { return .Err(fault) }
+        const path = readyFolder(folder)
+        const saved = heavy<Result<String, engine.PhotoError>>(fn() Result<String, engine.PhotoError> capture($link, $path, milliseconds) { link.Wait(path, milliseconds) }) else error { return .Err(cameraFault(error, "FAILED", words.Stopped)) }
+        if saved == "" return .Ok(platform.NoFile())
+        .Ok(platform.FileForPath(saved))
+    }
+}
+
+/// What to say when a camera fails without giving a reason.
+struct TetherWords {
+    Refused String
+    NoPhoto String
+    NoPreview String
+    NoCopy String
+    Stopped String
+}
+
+fn cameraFault(error engine.PhotoError, code String, message String) values.Fault {
+    const fault = FaultOf(error)
+    values.NewFault("GLib.IOError." + code, if fault.Message != "" { fault.Message } else { message + "" })
+}
+
+fn readyFolder(folder platform.File) String {
+    const path = cells.OrEmpty(folder.GetPath())
+    discard values.MakeDirectories(path)
+    path
+}
+
+fn NoTetherSession() TetherSession { TetherSession { cell = cells.NullCell<sessionState>() } }
+
+fn NewTetherSession(camera TetherCamera) TetherSession {
+    TetherSession { cell = cells.NewCell<sessionState>(sessionState { camera = camera.Clone() link = .None }) }
+}
+
+/// Lists the connected cameras.
+fn DetectCameras() cells.List<TetherCamera> {
+    const parts = listOf(heavy<col.Vec<String>>(fn() col.Vec<String> { engine.ListCameras() }))
+    const made = cells.Handles<TetherCamera>()
+    var at = 0
+    while at + 1 < parts.Size() {
+        made.Add(NewTetherCamera(parts.At(at), parts.At(at + 1)))
+        at += 2
+    }
+    made
+}

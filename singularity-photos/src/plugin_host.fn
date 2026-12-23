@@ -1,18 +1,20 @@
 package photos
 
 import sinty.cells
+import sinty.platform
 import sinty.rasters
 import sinty.values
+import sit.gio
 import std.text as strings
 
 struct photosPluginHostData {
-    engine Option<Unported_Peas_Engine>
     destinations cells.List<ExportDestination>
     filterList cells.List<ImageFilter>
     providers cells.List<MetadataProvider>
     loadedModules cells.List<String>
 }
 
+/// The plugins of Photos, opened once from the plugin folders.
 struct PhotosPluginHost implements cells.Handle<PhotosPluginHost> {
     cell cells.Cell<photosPluginHostData>
 
@@ -22,194 +24,113 @@ struct PhotosPluginHost implements cells.Handle<PhotosPluginHost> {
 
     fn IsNull(self) bool { self.cell.IsNull() }
 
-    fn Id(self) u64 { self.cell.Id() }
-
-    fn Engine(self) Unported_Peas_Engine { cells.Read(self.cell, fn(data photosPluginHostData) Unported_Peas_Engine { values.Must(data.engine) }) }
-
-    fn SetEngine(self, value Unported_Peas_Engine) void { self.cell.Edit(fn(&data photosPluginHostData) void capture(value) { data.engine = .Some(value) }) }
-
-    fn Destinations(self) cells.List<ExportDestination> { cells.Read(self.cell, fn(data photosPluginHostData) cells.List<ExportDestination> { data.destinations.Clone() }) }
-
-    fn SetDestinations(self, value cells.List<ExportDestination>) void { self.cell.Edit(fn(&data photosPluginHostData) void capture(value) { data.destinations = value.Clone() }) }
-
-    fn FilterList(self) cells.List<ImageFilter> { cells.Read(self.cell, fn(data photosPluginHostData) cells.List<ImageFilter> { data.filterList.Clone() }) }
-
-    fn SetFilterList(self, value cells.List<ImageFilter>) void { self.cell.Edit(fn(&data photosPluginHostData) void capture(value) { data.filterList = value.Clone() }) }
-
-    fn Providers(self) cells.List<MetadataProvider> { cells.Read(self.cell, fn(data photosPluginHostData) cells.List<MetadataProvider> { data.providers.Clone() }) }
-
-    fn SetProviders(self, value cells.List<MetadataProvider>) void { self.cell.Edit(fn(&data photosPluginHostData) void capture(value) { data.providers = value.Clone() }) }
-
     fn LoadedModules(self) cells.List<String> { cells.Read(self.cell, fn(data photosPluginHostData) cells.List<String> { data.loadedModules.Clone() }) }
 
-    fn SetLoadedModules(self, value cells.List<String>) void { self.cell.Edit(fn(&data photosPluginHostData) void capture(value) { data.loadedModules = value.Clone() }) }
+    fn ExportDestinations(self) cells.List<ExportDestination> { cells.Read(self.cell, fn(data photosPluginHostData) cells.List<ExportDestination> { data.destinations.Clone() }) }
 
-    fn AddExtension(self, info Unported_Peas_PluginInfo, typeValue u64) void {
-        if !unported("output_plugin_host:66", "call Peas.Engine.provides_extension on Peas.Engine") return
-        const names = cells.Texts()
-        const valuesValue = cells.NewList<Unported_GLib_Value>(fn(value Unported_GLib_Value) Unported_GLib_Value { value }, fn(left Unported_GLib_Value, right Unported_GLib_Value) bool { false })
-        const ext = unported("output_plugin_host:69", "call Peas.Engine.create_extension_with_properties on Peas.Engine")
-        if unported("output_plugin_host:70", "type test PhotosPlugin.ExportDestination") {
-            self.Destinations().Add(unported("output_plugin_host:70", "cast from GLib.Object to PhotosPlugin.ExportDestination"))
-        } else {
-            if unported("output_plugin_host:71", "type test PhotosPlugin.ImageFilter") {
-                self.FilterList().Add(unported("output_plugin_host:71", "cast from GLib.Object to PhotosPlugin.ImageFilter"))
-            } else {
-                if unported("output_plugin_host:72", "type test PhotosPlugin.MetadataProvider") {
-                    self.Providers().Add(unported("output_plugin_host:72", "cast from GLib.Object to PhotosPlugin.MetadataProvider"))
-                }
-            }
-        }
-    }
+    fn Filters(self) cells.List<ImageFilter> { cells.Read(self.cell, fn(data photosPluginHostData) cells.List<ImageFilter> { data.filterList.Clone() }) }
 
-    fn ExportDestinations(self) cells.List<ExportDestination> {
-        return self.Destinations()
-    }
-
-    fn Filters(self) cells.List<ImageFilter> {
-        return self.FilterList()
-    }
-
-    fn MetadataProviders(self) cells.List<MetadataProvider> {
-        return self.Providers()
-    }
+    fn MetadataProviders(self) cells.List<MetadataProvider> { cells.Read(self.cell, fn(data photosPluginHostData) cells.List<MetadataProvider> { data.providers.Clone() }) }
 
     fn FindFilter(self, id String) ImageFilter {
-        for f in self.FilterList().Items() {
-            if f.IdValue() == id return f.Clone()
+        for f in self.Filters().Items() {
+            if strings.Equal(f.IdValue(), id) return f.Clone()
         }
-        return NoImageFilter()
+        NoImageFilter()
     }
 
     fn FindDestination(self, id String) ExportDestination {
-        for d in self.Destinations().Items() {
-            if d.IdValue() == id return d.Clone()
+        for d in self.ExportDestinations().Items() {
+            if strings.Equal(d.IdValue(), id) return d.Clone()
         }
-        return NoExportDestination()
+        NoExportDestination()
     }
 
     fn ApplyFilter(self, id String, img rasters.FloatImage, amount f64) void {
         const f = self.FindFilter(id)
-        if !f.IsNull() {
-            f.Apply(img.Data(), img.Width(), img.Height(), amount)
+        if !f.IsNull() { f.Apply(img, amount) }
+    }
+
+    /// Opens the plugin that a description file names, in the folder of the file.
+    fn load(self, folder String, description String) void {
+        const settings = platform.NewKeyFile()
+        const read = settings.LoadFromFile(values.JoinPath([strings.Copy(folder), strings.Copy(description)]), 0) else { return }
+        discard read
+        const name = settings.GetString("Plugin", "Module") else { "" }
+        if name == "" || self.LoadedModules().Contains(name) return
+        const parts = OpenPhotosPlugin(values.JoinPath([strings.Copy(folder), "lib" + name + ".so"])) else problem {
+            values.Warn("Photos: plugin " + name + " failed: " + problem)
+            return
         }
+        self.LoadedModules().Add(strings.Copy(name))
+        self.ExportDestinations().AddAll(parts.Destinations)
+        self.Filters().AddAll(parts.Filters)
+        self.MetadataProviders().AddAll(parts.Providers)
     }
-}
 
-fn NoPhotosPluginHost() PhotosPluginHost { PhotosPluginHost { cell = cells.NullCell<photosPluginHostData>() } }
-
-fn photosPluginHostFields() photosPluginHostData {
-
-    photosPluginHostData {
-        engine = .None
-        destinations = cells.Handles<ExportDestination>()
-        filterList = cells.Handles<ImageFilter>()
-        providers = cells.Handles<MetadataProvider>()
-        loadedModules = cells.Texts()
-    }
-}
-
-fn freshPhotosPluginHost() PhotosPluginHost {
-
-    PhotosPluginHost { cell = cells.NewCell(photosPluginHostFields()) }
-}
-
-fn NewPhotosPluginHost() PhotosPluginHost {
-    const made = freshPhotosPluginHost()
-    made.SetEngine(unported("output_plugin_host:34", "new Peas.Engine (Peas.Engine)"))
-    for d in PhotosPluginHostSearchDirs().Items() {
-        if !values.IsDirectory(d) continue
-        unported("output_plugin_host:37", "call Peas.Engine.add_search_path on Peas.Engine")
-        var failure Option<values.Fault> = .None
+    fn scan(self, folder String, deeper bool) void {
+        const dir = values.OpenFolder(folder) else { return }
+        const names = cells.Texts()
         while true {
-            const got = values.OpenFolder(d) else fault {
-                failure = .Some(fault)
-                break
-            }
-            const dir = got.Clone()
-            var name Option<String> = .None
-            while true {
-                name = dir.ReadName()
-                if !(!name.IsNone()) break
-                const sub = values.JoinPath([strings.Copy(d), cells.OrEmpty(name)])
-                if values.IsDirectory(sub) {
-                    unported("output_plugin_host:43", "call Peas.Engine.add_search_path on Peas.Engine")
-                }
-            }
-            break
+            const name = dir.ReadName() else { break }
+            names.Add(name)
+        }
+        for name in names.Items() {
+            if strings.EndsWith(name, ".plugin") { self.load(folder, name) }
+        }
+        if !deeper return
+        for name in names.Items() {
+            const sub = values.JoinPath([strings.Copy(folder), strings.Copy(name)])
+            if values.IsDirectory(sub) { self.scan(sub, false) }
         }
     }
-    unported("output_plugin_host:48", "call Peas.Engine.rescan_plugins on Peas.Engine")
-    const modelValue = unported("output_plugin_host:49", "cast from Peas.Engine to GLib.ListModel")
-    var i u32 = 0
-    while i < modelValue.GetNItems() {
-        const info = unported("output_plugin_host:51", "cast from #sit.ModelItem? to Peas.PluginInfo")
-        var failure Option<values.Fault> = .None
-        var failureContinue = false
-        while true {
-            if !unported("output_plugin_host:53", "call Peas.PluginInfo.is_loaded on Peas.PluginInfo") {
-                unported("output_plugin_host:53", "emission of Peas.Engine.load_plugin")
-            }
-            if !unported("output_plugin_host:54", "call Peas.PluginInfo.is_loaded on Peas.PluginInfo") {
-                failureContinue = true
-                break
-            }
-            made.LoadedModules().Add(unported("output_plugin_host:55", "call Peas.PluginInfo.get_module_name on Peas.PluginInfo"))
-            made.AddExtension(info, unported("output_plugin_host:56", "typeof"))
-            made.AddExtension(info, unported("output_plugin_host:57", "typeof"))
-            made.AddExtension(info, unported("output_plugin_host:58", "typeof"))
-            break
-        }
-        if failureContinue {
-            i = values.AddU32(i, 1)
-            continue
-        }
-        match failure {
-            Some(e): {
-                values.Warn("Photos: plugin " + unported("output_plugin_host:60", "call Peas.PluginInfo.get_module_name on Peas.PluginInfo") + " failed: " + e.Message)
-            }
-            None: {}
-        }
-        i = values.AddU32(i, 1)
-    }
-    made
 }
 
 @threadlocal
-var photosPluginHostInstanceKept PhotosPluginHost = NoPhotosPluginHost()
-
-fn PhotosPluginHostInstance() PhotosPluginHost { photosPluginHostInstanceKept.With(fn(value PhotosPluginHost) PhotosPluginHost { value.Clone() }) }
-
-fn SetPhotosPluginHostInstance(fresh PhotosPluginHost) void {
-    photosPluginHostInstanceKept.Edit(fn(&value PhotosPluginHost) void capture(fresh) { value = fresh.Clone() })
-}
+var photosPluginHostInstance PhotosPluginHost = PhotosPluginHost { cell = cells.NullCell<photosPluginHostData>() }
 
 fn PhotosPluginHostGetDefault() PhotosPluginHost {
-    if PhotosPluginHostInstance().IsNull() {
-        SetPhotosPluginHostInstance(NewPhotosPluginHost())
-    }
-    return PhotosPluginHostInstance()
+    const held = photosPluginHostInstance.With(fn(host PhotosPluginHost) PhotosPluginHost { host.Clone() })
+    if !held.IsNull() return held
+    const made = NewPhotosPluginHost()
+    photosPluginHostInstance.Edit(fn(&host PhotosPluginHost) void capture(made) { host = made.Clone() })
+    made
 }
 
+/// The folders where plugins are looked for.
 fn PhotosPluginHostSearchDirs() cells.List<String> {
-    var dirs = cells.Texts()
+    const dirs = cells.Texts()
     const env = values.EnvironmentText("SINGULARITY_PHOTOS_PLUGIN_PATH")
-    if !env.IsNone() {
-        for p in cells.Split(cells.OrEmpty(env), ":", 0).Items() {
-            if p != "" {
-                dirs.Add(strings.Copy(p))
+    match env {
+        Some(paths): {
+            for p in cells.Split(paths, ":", 0).Items() {
+                if p != "" { dirs.Add(strings.Copy(p)) }
             }
         }
+        None: {}
     }
-    var failure Option<values.Fault> = .None
-    while true {
-        const exe = unported("output_plugin_host:23", "function GLib.FileUtils.read_link")
+    const exe = gio.FileReadLink("/proc/self/exe") else { "" }
+    if exe != "" {
         const prefix = values.DirectoryName(values.DirectoryName(exe))
         for libdir in cells.TextsOf(["lib", "lib64", "lib/x86_64-linux-gnu", "lib/aarch64-linux-gnu"]).Items() {
             dirs.Add(values.JoinPath([strings.Copy(prefix), strings.Copy(libdir), "singularity-photos", "plugins"]))
         }
-        break
     }
     dirs.Add(values.JoinPath([values.UserDataDirectory(), "singularity-photos", "plugins"]))
-    return dirs.Copy()
+    dirs
+}
+
+fn NewPhotosPluginHost() PhotosPluginHost {
+    const made = PhotosPluginHost {
+        cell = cells.NewCell(photosPluginHostData {
+            destinations = cells.Handles<ExportDestination>()
+            filterList = cells.Handles<ImageFilter>()
+            providers = cells.Handles<MetadataProvider>()
+            loadedModules = cells.Texts()
+        })
+    }
+    for d in PhotosPluginHostSearchDirs().Items() {
+        if values.IsDirectory(d) { made.scan(d, true) }
+    }
+    made
 }

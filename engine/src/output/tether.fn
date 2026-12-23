@@ -1,0 +1,120 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import texts
+
+extern c fn nativeCameraList() u64 as photos_camera_list
+extern c fn nativeCameraOpen(model *const u8, port *const u8, problem u64) u64 as photos_camera_open
+extern c fn nativeCameraHold(handle u64) void as photos_camera_hold
+extern c fn nativeCameraRelease(handle u64) void as photos_camera_release
+extern c fn nativeCameraCapture(handle u64, folder *const u8, saved u64, problem u64) i32 as photos_camera_capture
+extern c fn nativeCameraWait(handle u64, milliseconds i32, folder *const u8, saved u64, problem u64) i32 as photos_camera_wait
+extern c fn nativeCameraOperations(handle u64) i32 as photos_camera_operations
+extern c fn nativeCameraPreview(handle u64, out u64, problem u64) i32 as photos_camera_preview
+extern c fn nativeCameraFiles(handle u64, out u64) void as photos_camera_files
+extern c fn nativeCameraDownload(handle u64, path *const u8, folder *const u8, saved u64, problem u64) i32 as photos_camera_download
+
+fn linesOf(run num.Octets) col.Vec<String> {
+    var lines = col.NewVec<String>()
+    var from = 0
+    var at = 0
+    while at < run.Len() {
+        if run.At(at) == 10 {
+            lines.Push(OctetsText(run, from, at))
+            from = at + 1
+        }
+        at += 1
+    }
+    lines
+}
+
+/// Lists the connected cameras: the model and the port of each, one after the other.
+fn ListCameras() col.Vec<String> {
+    const run = num.ClaimOctets(nativeCameraList()) else { return col.NewVec<String>() }
+    linesOf(run)
+}
+
+/// An open camera; it closes when its last owner lets it go. Calls from several threads wait for each other.
+@concurrent.Transferable()
+struct CameraLink {
+    handle u64
+
+    fn Share(self) CameraLink {
+        nativeCameraHold(self.handle)
+        CameraLink { handle = self.handle }
+    }
+
+    /// The operations the camera takes, as flags of gphoto2.
+    fn Operations(self) i32 { nativeCameraOperations(self.handle) }
+
+    /// Takes a photo and saves it in a folder; returns its path.
+    fn Capture(self, folder String) Result<String, PhotoError> {
+        const native = texts.NewCText(folder)
+        const saved = num.NewOctets(0)
+        const problem = num.NewOctets(0)
+        var done i32 = 0
+        // SAFETY: the folder and the runs are alive for the call.
+        unsafe { done = nativeCameraCapture(self.handle, native.Pointer(), saved.Handle(), problem.Handle()) }
+        if done == 0 return .Err(.Failed(OctetsText(problem, 0, problem.Len())))
+        .Ok(OctetsText(saved, 0, saved.Len()))
+    }
+
+    /// Waits for a photo taken on the camera and saves it; the path is empty when none came.
+    fn Wait(self, folder String, milliseconds i32) Result<String, PhotoError> {
+        const native = texts.NewCText(folder)
+        const saved = num.NewOctets(0)
+        const problem = num.NewOctets(0)
+        var done i32 = 0
+        // SAFETY: the folder and the runs are alive for the call.
+        unsafe { done = nativeCameraWait(self.handle, milliseconds, native.Pointer(), saved.Handle(), problem.Handle()) }
+        if done < 0 return .Err(.Failed(OctetsText(problem, 0, problem.Len())))
+        .Ok(OctetsText(saved, 0, saved.Len()))
+    }
+
+    /// Returns a picture of the live view as an encoded file.
+    fn Preview(self) Result<num.Octets, PhotoError> {
+        const data = num.NewOctets(0)
+        const problem = num.NewOctets(0)
+        if nativeCameraPreview(self.handle, data.Handle(), problem.Handle()) == 0 return .Err(.Unsupported(OctetsText(problem, 0, problem.Len())))
+        if data.Len() == 0 return .Err(.Unsupported(""))
+        .Ok(data)
+    }
+
+    /// Lists the files on the camera.
+    fn Files(self) col.Vec<String> {
+        const out = num.NewOctets(0)
+        nativeCameraFiles(self.handle, out.Handle())
+        linesOf(out)
+    }
+
+    /// Copies a file of the camera into a folder; returns its path.
+    fn Download(self, path String, folder String) Result<String, PhotoError> {
+        const from = texts.NewCText(path)
+        const native = texts.NewCText(folder)
+        const saved = num.NewOctets(0)
+        const problem = num.NewOctets(0)
+        var done i32 = 0
+        // SAFETY: the texts and the runs are alive for the call.
+        unsafe { done = nativeCameraDownload(self.handle, from.Pointer(), native.Pointer(), saved.Handle(), problem.Handle()) }
+        if done == 0 return .Err(.Failed(OctetsText(problem, 0, problem.Len())))
+        .Ok(OctetsText(saved, 0, saved.Len()))
+    }
+
+    fn drop(&self) void {
+        nativeCameraRelease(self.handle)
+        self.handle = 0
+    }
+}
+
+/// Opens a connected camera.
+fn OpenCamera(model String, port String) Result<CameraLink, PhotoError> {
+    const name = texts.NewCText(model)
+    const place = texts.NewCText(port)
+    const problem = num.NewOctets(0)
+    var handle u64 = 0
+    // SAFETY: the texts and the run are alive for the call.
+    unsafe { handle = nativeCameraOpen(name.Pointer(), place.Pointer(), problem.Handle()) }
+    if handle == 0 return .Err(.Failed(OctetsText(problem, 0, problem.Len())))
+    .Ok(CameraLink { handle = handle })
+}

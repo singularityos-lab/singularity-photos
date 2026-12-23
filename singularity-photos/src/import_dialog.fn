@@ -342,8 +342,10 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
                 const f = outcome
                 if f.IsNull() return
                 owner.Sources().Insert(0, f.Clone())
-                const labels = unported("library_import_dialog:195", "cast from GLib.ListModel? to Sit.StringList?")
-                values.Must(labels).Splice(0, 0, cells.TextsOf([cells.OrEmpty(f.GetBasename())]))
+                const labels = sit.NewStringList(texts.NewList())
+                labels.Append(cells.OrEmpty(f.GetBasename()))
+                owner.SourceDd().Labels().Each(fn(_index i32, label String) void capture(labels) { labels.Append(label) })
+                owner.SourceDd().SetModel(.Some(labels))
                 owner.SourceDd().SetSelected(0)
                 owner.Scan(f)
                 break

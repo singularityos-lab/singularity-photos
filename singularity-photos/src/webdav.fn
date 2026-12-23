@@ -108,7 +108,9 @@ struct BasicDavTransport implements cells.Handle<BasicDavTransport> {
             msg.GetRequestHeaders().Replace("Authorization", "Basic " + values.EncodeBase64(values.OctetsOfText(self.User() + ":" + self.Password())))
         }
         if !headers.IsNull() {
-            unported("output_webdav:39", "call GLib.HashTable.foreach on GLib.HashTable<string,string>?")
+            for k in headers.Keys().Items() {
+                msg.GetRequestHeaders().Replace(k, headers.At(k))
+            }
         }
         if !body.IsNull() {
             msg.SetRequestBodyFromBytes(cells.Or(contentType, "application/octet-stream"), body)

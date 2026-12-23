@@ -254,3 +254,67 @@ fn TemperatureFor(raw RawData, r f64, g f64, b f64, &temperature f64, &tint f64)
     temperature = found.Temperature
     tint = found.Tint
 }
+
+fn octetsResult(made Result<numeric.Octets, engine.PhotoError>) Result<values.Octets, values.Fault> {
+    match made {
+        Ok(data): .Ok(bytesOf(data))
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+/// Packs an encoded picture as PNG, with its profile, resolution and metadata.
+fn EncodePng(encoded rasters.FloatImage, depth i32, icc values.Octets, exif values.Octets, xmp String, ppi i32) values.Octets {
+    const image = encoded.Image()
+    const profile = octetsOf(icc)
+    const facts = octetsOf(exif)
+    const packet = xmp + ""
+    bytesOf(heavy<numeric.Octets>(fn() numeric.Octets capture($image, depth, $profile, $facts, $packet, ppi) { engine.EncodePng(image, depth, profile, facts, packet, ppi) }))
+}
+
+/// Packs an encoded picture as JPEG, with its profile, resolution and metadata.
+fn EncodeJpeg(encoded rasters.FloatImage, quality i32, icc values.Octets, exif values.Octets, xmp String, ppi i32) Result<values.Octets, values.Fault> {
+    const image = encoded.Image()
+    const profile = octetsOf(icc)
+    const facts = octetsOf(exif)
+    const packet = xmp + ""
+    octetsResult(heavy<Result<numeric.Octets, engine.PhotoError>>(fn() Result<numeric.Octets, engine.PhotoError> capture($image, quality, $profile, $facts, $packet, ppi) { engine.EncodeJpeg(image, quality, profile, facts, packet, ppi) }))
+}
+
+fn besideOf(icc values.Octets, exif values.Octets, xmp String) engine.Attachments {
+    engine.Attachments { Icc = octetsOf(icc) Exif = octetsOf(exif) Xmp = octetsOf(values.OctetsOfText(xmp)) }
+}
+
+/// Packs a picture as WebP; nothing comes back when the encoder fails.
+fn EncodeWebp(img rasters.FloatImage, quality i32, lossless bool, icc values.Octets, exif values.Octets, xmp String) Option<values.Octets> {
+    const pixels = octetsOf(img.ToRgba8(false))
+    const width = img.Width()
+    const height = img.Height()
+    const beside = besideOf(icc, exif, xmp)
+    const made = heavy<Option<numeric.Octets>>(fn() Option<numeric.Octets> capture($pixels, width, height, quality, lossless, $beside) { engine.EncodeWebp(pixels, width, height, numeric.Real(quality), lossless, beside) }) else { return .None }
+    .Some(bytesOf(made))
+}
+
+/// Writes a picture as a HEIF or AVIF file.
+fn EncodeHeif(img rasters.FloatImage, path String, depth i32, avif bool, quality i32, lossless bool, icc values.Octets, exif values.Octets, xmp String) Result<bool, values.Fault> {
+    const image = img.Image()
+    const name = path + ""
+    const beside = besideOf(icc, exif, xmp)
+    fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($image, $name, depth, avif, quality, lossless, $beside) { engine.EncodeHeifImage(image, name, depth, avif, quality, lossless, beside) }))
+}
+
+/// Writes a picture as a JPEG XL file.
+fn EncodeJxl(img rasters.FloatImage, path String, bits i32, distance f64, lossless bool, icc values.Octets, exif values.Octets, xmp String) Result<bool, values.Fault> {
+    const image = img.Image()
+    const name = path + ""
+    const beside = besideOf(icc, exif, xmp)
+    fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($image, $name, bits, distance, lossless, $beside) { engine.EncodeJxl(name, image, bits, distance, lossless, beside) }))
+}
+
+/// Writes a picture as a TIFF file of 8, 16 or 32 bits.
+fn WriteTiff(img rasters.FloatImage, path String, depth i32, icc values.Octets, xmp String, compress bool) Result<bool, values.Fault> {
+    const image = img.Image()
+    const name = path + ""
+    const profile = octetsOf(icc)
+    const packet = xmp + ""
+    fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($image, $name, depth, $profile, $packet, compress) { engine.WriteTiffImage(image, name, depth, profile, packet, compress) }))
+}

@@ -393,7 +393,7 @@ fn freshSyncDialog() SyncDialog {
 
 fn NewSyncDialog(parent sit.Window, library platform.File) SyncDialog {
     const made = freshSyncDialog()
-    unported("output_sync_dialog:25", "base constructor")
+    made.base().SetShowCloseButton(false)
     made.SetLibrary(library.Clone())
     made.base().Window.SetTransientFor(parent)
     made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Sync Photos"))

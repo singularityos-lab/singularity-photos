@@ -263,7 +263,7 @@ struct PublishSession implements cells.Handle<PublishSession> {
             const result = values.NewVar<ExportResult>(NoExportResult(), fn(value ExportResult) ExportResult { value.Clone() })
             var failure Option<values.Fault> = .None
             while true {
-                PhotoPrintRun(unported("output_publish_engine:114", "lambda for Sit.Window"), sinty.Qos.User)
+                result.Set(ExportOne(f, exportSettings, done.Get() + 1, files.Size()))
                 break
             }
             match failure {
