@@ -1,0 +1,578 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+
+enum SelectionOp {
+    Replace
+    Add
+    Subtract
+    Intersect
+}
+
+methods SelectionOp {
+    fn Value(self) i32 {
+        match self {
+            Replace: 0
+            Add: 1
+            Subtract: 2
+            Intersect: 3
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn SelectionOpOf(value i32) SelectionOp {
+    if value == 1 return SelectionOp.Add
+    if value == 2 return SelectionOp.Subtract
+    if value == 3 return SelectionOp.Intersect
+    SelectionOp.Replace
+}
+
+fn Rect(w i32, h i32, x f64, y f64, rw f64, rh f64) samples.Singles {
+    var x2 = x
+    var y2 = y
+    const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    var x1 = x2 + rw
+    var y1 = y2 + rh
+    if rw < 0.0 {
+        x1 = x2
+        x2 += rw
+    }
+    if rh < 0.0 {
+        y1 = y2
+        y2 += rh
+    }
+    const ix0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(x2)))
+    const iy0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(y2)))
+    const ix1 = numeric.MinInt(w, values.IntOfF64(numeric.Ceil(x1)))
+    const iy1 = numeric.MinInt(h, values.IntOfF64(numeric.Ceil(y1)))
+    for yy in range(iy0, iy1, 1) {
+        const cy = numeric.Min(f64.From(yy + 1), y1) - numeric.Max(f64.From(yy), y2)
+        for xx in range(ix0, ix1, 1) {
+            const cx = numeric.Min(f64.From(xx + 1), x1) - numeric.Max(f64.From(xx), x2)
+            plane.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(yy), values.UlongOfI32(w)), values.UlongOfI32(xx))), values.Single(numeric.Clamp(cx * cy, 0.0, 1.0)))
+        }
+    }
+    return plane.Copy()
+}
+
+fn Ellipse(w i32, h i32, x f64, y f64, rw f64, rh f64) samples.Singles {
+    var x2 = x
+    var y2 = y
+    var rw2 = rw
+    var rh2 = rh
+    const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    if rw2 < 0.0 {
+        x2 += rw2
+        rw2 = -rw2
+    }
+    if rh2 < 0.0 {
+        y2 += rh2
+        rh2 = -rh2
+    }
+    if rw2 < 0.5 || rh2 < 0.5 return plane.Copy()
+    const cx = x2 + rw2 / 2.0
+    const cy = y2 + rh2 / 2.0
+    const ax = rw2 / 2.0
+    const ay = rh2 / 2.0
+    const ix0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(x2)) - 1)
+    const iy0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(y2)) - 1)
+    const ix1 = numeric.MinInt(w, values.IntOfF64(numeric.Ceil(x2 + rw2)) + 1)
+    const iy1 = numeric.MinInt(h, values.IntOfF64(numeric.Ceil(y2 + rh2)) + 1)
+    const edge = 1.0 / numeric.Min(ax, ay)
+    for yy in range(iy0, iy1, 1) {
+        for xx in range(ix0, ix1, 1) {
+            const dx = (f64.From(xx) + 0.5 - cx) / ax
+            const dy = (f64.From(yy) + 0.5 - cy) / ay
+            const d = numeric.Sqrt(dx * dx + dy * dy)
+            plane.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(yy), values.UlongOfI32(w)), values.UlongOfI32(xx))), values.Single(numeric.Clamp((1.0 - d) / edge + 0.5, 0.0, 1.0)))
+        }
+    }
+    return plane.Copy()
+}
+
+fn Polygon(w i32, h i32, points samples.Doubles) samples.Singles {
+    const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    const n = points.Size() / 2
+    if n < 3 return plane.Copy()
+    const sub = 4
+    const xs = samples.NewDoubles(n)
+    for yy in range(0, h, 1) {
+        for s in range(0, sub, 1) {
+            const sy = f64.From(yy) + (f64.From(s) + 0.5) / f64.From(sub)
+            var count = 0
+            for i in range(0, n, 1) {
+                const ax = points.At(i * 2)
+                const ay = points.At(i * 2 + 1)
+                const bx = points.At((i + 1) % n * 2)
+                const by = points.At((i + 1) % n * 2 + 1)
+                if ay <= sy && by > sy || by <= sy && ay > sy {
+                    const before = count
+                    count += 1
+                    xs.Set(before, ax + (sy - ay) / (by - ay) * (bx - ax))
+                }
+            }
+            for i in range(1, count, 1) {
+                const v = xs.At(i)
+                var j = i - 1
+                while j >= 0 && xs.At(j) > v {
+                    xs.Set(j + 1, xs.At(j))
+                    j -= 1
+                }
+                xs.Set(j + 1, v)
+            }
+            var i = 0
+            while i + 1 < count {
+                const a = numeric.Clamp(xs.At(i), 0.0, f64.From(w))
+                const b = numeric.Clamp(xs.At(i + 1), 0.0, f64.From(w))
+                const ia = values.IntOfF64(numeric.Floor(a))
+                const ib = values.IntOfF64(numeric.Floor(b))
+                var xx = ia
+                while xx <= ib && xx < w {
+                    const cover = numeric.Min(f64.From(xx + 1), b) - numeric.Max(f64.From(xx), a)
+                    if cover > 0.0 {
+                        const held = values.AddU64(values.MulU64(values.UlongOfI32(yy), values.UlongOfI32(w)), values.UlongOfI32(xx))
+                        plane.Set(values.IntOfU64(held), values.Single(plane.At(values.IntOfU64(held)) + values.Single(cover / f64.From(sub))))
+                    }
+                    xx += 1
+                }
+                i += 2
+            }
+        }
+    }
+    var i u64 = 0
+    while i < values.UlongOfI32(plane.Size()) {
+        plane.Set(values.IntOfU64(i), numeric.Clamp(plane.At(values.IntOfU64(i)), 0.0, 1.0))
+        i = values.AddU64(i, 1)
+    }
+    return plane.Copy()
+}
+
+fn Combine(existing samples.Singles, shape samples.Singles, op SelectionOp) samples.Singles {
+    if existing.IsNull() || op == SelectionOp.Replace {
+        if op == SelectionOp.Subtract || op == SelectionOp.Intersect return samples.NewSingles(shape.Size())
+        return shape.Copy()
+    }
+    const outPlane = existing.Copy()
+    var i u64 = 0
+    while i < values.UlongOfI32(outPlane.Size()) {
+        match op {
+            Add: {
+                outPlane.Set(values.IntOfU64(i), values.Single(numeric.Max(outPlane.At(values.IntOfU64(i)), shape.At(values.IntOfU64(i)))))
+            }
+            Subtract: {
+                outPlane.Set(values.IntOfU64(i), values.Single(outPlane.At(values.IntOfU64(i)) * values.Single(1.0 - shape.At(values.IntOfU64(i)))))
+            }
+            _: {
+                outPlane.Set(values.IntOfU64(i), values.Single(numeric.Min(outPlane.At(values.IntOfU64(i)), shape.At(values.IntOfU64(i)))))
+            }
+        }
+        i = values.AddU64(i, 1)
+    }
+    return outPlane.Copy()
+}
+
+fn Invert(plane samples.Singles, w i32, h i32) samples.Singles {
+    const outPlane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    var i u64 = 0
+    while i < values.UlongOfI32(outPlane.Size()) {
+        outPlane.Set(values.IntOfU64(i), values.Single(1.0 - plane.At(values.IntOfU64(i))) if !plane.IsNull() else 1.0)
+        i = values.AddU64(i, 1)
+    }
+    return outPlane.Copy()
+}
+
+fn IsEmpty(plane samples.Singles) bool {
+    if plane.IsNull() return true
+    for v in plane.Items() {
+        if v > 0.0020000000949949026 return false
+    }
+    return true
+}
+
+fn Bounds(plane samples.Singles, w i32, h i32, &bx i32, &by i32, &bw i32, &bh i32) bool {
+    var x0 = w
+    var y0 = h
+    var x1 = -1
+    var y1 = -1
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            if plane.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x)))) <= 0.0020000000949949026 continue
+            if x < x0 {
+                x0 = x
+            }
+            if x > x1 {
+                x1 = x
+            }
+            if y < y0 {
+                y0 = y
+            }
+            if y > y1 {
+                y1 = y
+            }
+        }
+    }
+    bx = x0
+    by = y0
+    bw = x1 - x0 + 1
+    bh = y1 - y0 + 1
+    return x1 >= 0
+}
+
+fn ColorDistance(img rasters.FloatImage, i u64, r f64, g f64, b f64) f64 {
+    var er = 0.0
+    var eg = 0.0
+    var eb = 0.0
+    model.PixelToEncoded(img.Data().At(values.IntOfU64(i)), img.Data().At(values.IntOfU64(values.AddU64(i, 1))), img.Data().At(values.IntOfU64(values.AddU64(i, 2))), &er, &eg, &eb)
+    return values.Single(numeric.Max(numeric.Abs(values.Single(er - r)), numeric.Max(numeric.Abs(values.Single(eg - g)), numeric.Abs(values.Single(eb - b)))))
+}
+
+fn MagicWand(img rasters.FloatImage, sx i32, sy i32, tolerance f64, contiguous bool) samples.Singles {
+    const w = img.Width()
+    const h = img.Height()
+    const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    if sx < 0 || sy < 0 || sx >= w || sy >= h return plane.Copy()
+    const r = values.NewRealVar(0.0)
+    const g = values.NewRealVar(0.0)
+    const b = values.NewRealVar(0.0)
+    const si = img.Offset(sx, sy)
+    var result f64 = 0.0
+    var result2 f64 = 0.0
+    var result3 f64 = 0.0
+    model.PixelToEncoded(img.Data().At(values.IntOfU64(si)), img.Data().At(values.IntOfU64(values.AddU64(si, 1))), img.Data().At(values.IntOfU64(values.AddU64(si, 2))), &result, &result2, &result3)
+    r.Set(result)
+    g.Set(result2)
+    b.Set(result3)
+    const tol = values.Single(tolerance)
+    if !contiguous {
+        const img2 = img.Clone()
+        const r2 = r.Clone()
+        const g2 = g.Clone()
+        const b2 = b.Clone()
+        const plane2 = plane.Clone()
+        rasters.Range(h, rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $img2, $r2, $g2, $b2, tol, $plane2) {
+            for y in range(start, end, 1) {
+                for x in range(0, w, 1) {
+                    if ColorDistance(img2, img2.Offset(x, y), r2.Get(), g2.Get(), b2.Get()) <= tol {
+                        plane2.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x))), 1.0)
+                    }
+                }
+            }
+        }), 8)
+        return plane.Copy()
+    }
+    const visited = values.NewOctets(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    const stack = values.IntsFilled(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))), 0)
+    var head = 0
+    var tail = 0
+    const before = tail
+    tail += 1
+    stack.Set(before, sy * w + sx)
+    visited.Set(sy * w + sx, 1)
+    while head < tail {
+        const before2 = head
+        head += 1
+        const p = stack.At(before2)
+        const x = p % w
+        const y = p / w
+        if ColorDistance(img, values.MulU64(values.UlongOfI32(p), 4), r.Get(), g.Get(), b.Get()) > tol continue
+        plane.Set(p, 1.0)
+        const nb = cells.IntsOf([p - 1, p + 1, p - w, p + w])
+        const ok = values.FlagsOf([x > 0, x < w - 1, y > 0, y < h - 1])
+        for k in range(0, 4, 1) {
+            if !ok.At(k) || i32.From(visited.At(nb.At(k))) != 0 continue
+            visited.Set(nb.At(k), 1)
+            const before3 = tail
+            tail += 1
+            stack.Set(before3, nb.At(k))
+        }
+    }
+    return plane.Copy()
+}
+
+fn QuickSelect(img rasters.FloatImage, existing samples.Singles, stroke samples.Doubles, radius f64, subtract bool) samples.Singles {
+    const w = img.Width()
+    const h = img.Height()
+    const seeds = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    var sr = 0.0
+    var sg = 0.0
+    var sb = 0.0
+    var sr2 = 0.0
+    var sg2 = 0.0
+    var sb2 = 0.0
+    var n = 0
+    const pts = stroke.Size() / 2
+    for k in range(0, pts, 1) {
+        const cx = values.IntOfF64(stroke.At(k * 2))
+        const cy = values.IntOfF64(stroke.At(k * 2 + 1))
+        const rr = values.IntOfF64(numeric.Ceil(radius))
+        var y = numeric.MaxInt(0, cy - rr)
+        while y < numeric.MinInt(h, cy + rr + 1) {
+            var x = numeric.MaxInt(0, cx - rr)
+            while x < numeric.MinInt(w, cx + rr + 1) {
+                if f64.From((x - cx) * (x - cx) + (y - cy) * (y - cy)) > radius * radius {
+                    x += 1
+                    continue
+                }
+                const idx = values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x))
+                if seeds.At(values.IntOfU64(idx)) != 0.0 {
+                    x += 1
+                    continue
+                }
+                seeds.Set(values.IntOfU64(idx), 1.0)
+                var er = 0.0
+                var eg = 0.0
+                var eb = 0.0
+                model.PixelToEncoded(img.Data().At(values.IntOfU64(values.MulU64(idx, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(idx, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(idx, 4), 2))), &er, &eg, &eb)
+                sr += er
+                sg += eg
+                sb += eb
+                sr2 += values.Single(er * er)
+                sg2 += values.Single(eg * eg)
+                sb2 += values.Single(eb * eb)
+                n += 1
+                x += 1
+            }
+            y += 1
+        }
+    }
+    if n == 0 {
+        const found = existing.Copy()
+        return found.Clone() if !found.IsNull() else samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    }
+    const mr = values.Single(sr / f64.From(n))
+    const mg = values.Single(sg / f64.From(n))
+    const mb = values.Single(sb / f64.From(n))
+    const variance = sr2 / f64.From(n) - values.Single(mr * mr) + (sg2 / f64.From(n) - values.Single(mg * mg)) + (sb2 / f64.From(n) - values.Single(mb * mb))
+    const tol = values.Single(numeric.Clamp(0.08 + 2.2 * numeric.Sqrt(numeric.Max(0.0, variance / 3.0)), 0.08, 0.45))
+    const luma = img.Luminance(0.26269999146461487, 0.6779999732971191, 0.059300001710653305)
+    const region = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    const queue = values.IntsFilled(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))), 0)
+    var head = 0
+    var tail = 0
+    for i in range(0, w * h, 1) {
+        if seeds.At(i) == 0.0 continue
+        region.Set(i, 1.0)
+        const before = tail
+        tail += 1
+        queue.Set(before, i)
+    }
+    while head < tail {
+        const before = head
+        head += 1
+        const p = queue.At(before)
+        const x = p % w
+        const y = p / w
+        const nb = cells.IntsOf([p - 1, p + 1, p - w, p + w])
+        const ok = values.FlagsOf([x > 0, x < w - 1, y > 0, y < h - 1])
+        for k in range(0, 4, 1) {
+            if !ok.At(k) continue
+            const q = nb.At(k)
+            if region.At(q) != 0.0 continue
+            const edge = numeric.Abs(values.Single(rasters.LinearToSrgb(luma.At(q)) - rasters.LinearToSrgb(luma.At(p))))
+            if edge > values.Single(tol * 0.6000000238418579) continue
+            if ColorDistance(img, values.MulU64(values.UlongOfI32(q), 4), mr, mg, mb) > tol continue
+            region.Set(q, 1.0)
+            const before2 = tail
+            tail += 1
+            queue.Set(before2, q)
+        }
+    }
+    const refined = rasters.GuidedPlane(luma, region, w, h, numeric.MaxInt(1, values.IntOfF64(radius / 4.0)), 9.999999747378752e-05)
+    var i u64 = 0
+    while i < values.UlongOfI32(refined.Size()) {
+        refined.Set(values.IntOfU64(i), numeric.Clamp(refined.At(values.IntOfU64(i)), 0.0, 1.0))
+        i = values.AddU64(i, 1)
+    }
+    return Combine(existing, refined, SelectionOp.Subtract if subtract else SelectionOp.Add)
+}
+
+fn Feather(plane samples.Singles, w i32, h i32, radius f64) samples.Singles {
+    if radius < 0.3 return plane.Copy()
+    const outPlane = rasters.GaussianPlane(plane, w, h, radius)
+    var i u64 = 0
+    while i < values.UlongOfI32(outPlane.Size()) {
+        outPlane.Set(values.IntOfU64(i), numeric.Clamp(outPlane.At(values.IntOfU64(i)), 0.0, 1.0))
+        i = values.AddU64(i, 1)
+    }
+    return outPlane.Copy()
+}
+
+fn Edt1d(f samples.Singles, d samples.Singles, v cells.List<i32>, z samples.Singles, n i32) void {
+    var k = 0
+    v.Set(0, 0)
+    z.Set(0, values.Single(-3.4028234663852886e38))
+    z.Set(1, values.Single(3.4028234663852886e38))
+    for q in range(1, n, 1) {
+        var s = values.Single(values.Single(values.Single(f.At(q) + f64.From(q * q)) - values.Single(f.At(v.At(k)) + f64.From(v.At(k) * v.At(k)))) / f64.From(2 * q - 2 * v.At(k)))
+        while s <= z.At(k) {
+            k -= 1
+            s = values.Single(values.Single(values.Single(f.At(q) + f64.From(q * q)) - values.Single(f.At(v.At(k)) + f64.From(v.At(k) * v.At(k)))) / f64.From(2 * q - 2 * v.At(k)))
+        }
+        k += 1
+        v.Set(k, q)
+        z.Set(k, s)
+        z.Set(k + 1, values.Single(3.4028234663852886e38))
+    }
+    k = 0
+    for q in range(0, n, 1) {
+        while z.At(k + 1) < f64.From(q) {
+            k += 1
+        }
+        d.Set(q, values.Single(f64.From((q - v.At(k)) * (q - v.At(k))) + f.At(v.At(k))))
+    }
+}
+
+fn DistanceTo(plane samples.Singles, w i32, h i32, inside bool) samples.Singles {
+    const inf = 1.0000000200408773e+20
+    const grid = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    var i u64 = 0
+    while i < values.UlongOfI32(grid.Size()) {
+        const sel = plane.At(values.IntOfU64(i)) >= 0.5
+        grid.Set(values.IntOfU64(i), 0.0 if (!sel if inside else sel) else inf)
+        i = values.AddU64(i, 1)
+    }
+    const grid2 = grid.Clone()
+    rasters.Range(w, rasters.NewRangeFunc(fn(start i32, end i32) void capture(h, $grid2, w) {
+        const f = samples.NewSingles(h)
+        const d = samples.NewSingles(h)
+        const v = values.IntsFilled(h, 0)
+        const z = samples.NewSingles(h + 1)
+        for x in range(start, end, 1) {
+            for y in range(0, h, 1) {
+                f.Set(y, grid2.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x)))))
+            }
+            Edt1d(f, d, v, z, h)
+            for y in range(0, h, 1) {
+                grid2.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x))), d.At(y))
+            }
+        }
+    }), 8)
+    const grid3 = grid.Clone()
+    rasters.Range(h, rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $grid3) {
+        const f = samples.NewSingles(w)
+        const d = samples.NewSingles(w)
+        const v = values.IntsFilled(w, 0)
+        const z = samples.NewSingles(w + 1)
+        for y in range(start, end, 1) {
+            for x in range(0, w, 1) {
+                f.Set(x, grid3.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x)))))
+            }
+            Edt1d(f, d, v, z, w)
+            for x in range(0, w, 1) {
+                grid3.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x))), values.Single(numeric.Sqrt(d.At(x))))
+            }
+        }
+    }), 8)
+    return grid.Copy()
+}
+
+fn Expand(plane samples.Singles, w i32, h i32, amount f64) samples.Singles {
+    if numeric.Abs(amount) < 0.5 return plane.Copy()
+    const outPlane = samples.NewSingles(plane.Size())
+    if amount > 0.0 {
+        const dist = DistanceTo(plane, w, h, false)
+        var i u64 = 0
+        while i < values.UlongOfI32(plane.Size()) {
+            outPlane.Set(values.IntOfU64(i), 1.0 if plane.At(values.IntOfU64(i)) >= 0.5 else values.Single(numeric.Clamp(amount + 1.0 - dist.At(values.IntOfU64(i)), 0.0, 1.0)))
+            i = values.AddU64(i, 1)
+        }
+    } else {
+        const dist = DistanceTo(plane, w, h, true)
+        var i u64 = 0
+        while i < values.UlongOfI32(plane.Size()) {
+            outPlane.Set(values.IntOfU64(i), 0.0 if plane.At(values.IntOfU64(i)) < 0.5 else values.Single(numeric.Clamp(dist.At(values.IntOfU64(i)) + amount, 0.0, 1.0)))
+            i = values.AddU64(i, 1)
+        }
+    }
+    return outPlane.Copy()
+}
+
+fn Smooth(plane samples.Singles, w i32, h i32, radius f64) samples.Singles {
+    if radius < 0.5 return plane.Copy()
+    const blurred = rasters.GaussianPlane(plane, w, h, radius)
+    var i u64 = 0
+    while i < values.UlongOfI32(blurred.Size()) {
+        blurred.Set(values.IntOfU64(i), numeric.Clamp(values.Single(values.Single(values.Single(blurred.At(values.IntOfU64(i)) - 0.5) * 4.0) + 0.5), 0.0, 1.0))
+        i = values.AddU64(i, 1)
+    }
+    return blurred.Copy()
+}
+
+fn RefineEdge(img rasters.FloatImage, plane samples.Singles, radius f64, contrast f64) samples.Singles {
+    const w = img.Width()
+    const h = img.Height()
+    const luma = img.Luminance(0.26269999146461487, 0.6779999732971191, 0.059300001710653305)
+    var i u64 = 0
+    while i < values.UlongOfI32(luma.Size()) {
+        luma.Set(values.IntOfU64(i), rasters.LinearToSrgb(luma.At(values.IntOfU64(i))))
+        i = values.AddU64(i, 1)
+    }
+    const refined = rasters.GuidedPlane(luma, plane, w, h, numeric.MaxInt(1, values.IntOfF64(radius)), 0.00019999999494757503)
+    const k = values.Single(1.0 + values.Single(values.Single(contrast) * 6.0))
+    var i2 u64 = 0
+    while i2 < values.UlongOfI32(refined.Size()) {
+        refined.Set(values.IntOfU64(i2), numeric.Clamp(values.Single(values.Single(values.Single(refined.At(values.IntOfU64(i2)) - 0.5) * k) + 0.5), 0.0, 1.0))
+        i2 = values.AddU64(i2, 1)
+    }
+    return refined.Copy()
+}
+
+fn LuminanceRange(img rasters.FloatImage, lo f64, hi f64, soft f64) samples.Singles {
+    const w = img.Width()
+    const h = img.Height()
+    const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    var i u64 = 0
+    while i < values.UlongOfI32(plane.Size()) {
+        var er = 0.0
+        var eg = 0.0
+        var eb = 0.0
+        model.PixelToEncoded(img.Data().At(values.IntOfU64(values.MulU64(i, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))), &er, &eg, &eb)
+        const l = model.LumaEncoded(er, eg, eb)
+        const a = numeric.Clamp((l - (lo - soft)) / soft, 0.0, 1.0) if soft > 0.0 else f64.From(1 if l >= lo else 0)
+        const b = numeric.Clamp((hi + soft - l) / soft, 0.0, 1.0) if soft > 0.0 else f64.From(1 if l <= hi else 0)
+        plane.Set(values.IntOfU64(i), values.Single(numeric.Min(a, b)))
+        i = values.AddU64(i, 1)
+    }
+    return plane.Copy()
+}
+
+fn ColorRange(img rasters.FloatImage, r f64, g f64, b f64, fuzziness f64) samples.Singles {
+    const w = img.Width()
+    const h = img.Height()
+    const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    const f = values.Single(numeric.Max(0.01, fuzziness))
+    var i u64 = 0
+    while i < values.UlongOfI32(plane.Size()) {
+        var er = 0.0
+        var eg = 0.0
+        var eb = 0.0
+        model.PixelToEncoded(img.Data().At(values.IntOfU64(values.MulU64(i, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))), &er, &eg, &eb)
+        const d = values.Single(numeric.Sqrt(values.Single(values.Single(values.Single(values.Single(er - r) * values.Single(er - r)) + values.Single(values.Single(eg - g) * values.Single(eg - g))) + values.Single(values.Single(eb - b) * values.Single(eb - b)))))
+        plane.Set(values.IntOfU64(i), numeric.Clamp(values.Single(1.0 - values.Single(d / f)), 0.0, 1.0))
+        i = values.AddU64(i, 1)
+    }
+    return plane.Copy()
+}
+
+fn FromSegmentation(img rasters.FloatImage, sky bool) samples.Singles {
+    const small = img.ScaledToFit(1024)
+    const plane = model.Sky(small) if sky else model.Subject(small)
+    if small.Width() == img.Width() && small.Height() == img.Height() return plane.Copy()
+    const full = rasters.ResizePlane(plane, small.Width(), small.Height(), img.Width(), img.Height())
+    var i u64 = 0
+    while i < values.UlongOfI32(full.Size()) {
+        full.Set(values.IntOfU64(i), numeric.Clamp(full.At(values.IntOfU64(i)), 0.0, 1.0))
+        i = values.AddU64(i, 1)
+    }
+    return full.Copy()
+}
+
+fn FromAlpha(img rasters.FloatImage) samples.Singles {
+    return img.Channel(3)
+}

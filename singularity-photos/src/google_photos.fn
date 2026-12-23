@@ -1,0 +1,530 @@
+package photos
+
+import sinty
+import sinty.accountweb
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct googlePhotosSourceData {
+    api String
+    pickerApi String
+    pickedItems cells.List<OnlinePhoto>
+}
+
+struct GooglePhotosSource implements cells.Handle<GooglePhotosSource> {
+    base PhotoSource
+    cell cells.Cell<googlePhotosSourceData>
+
+    fn Clone(self) GooglePhotosSource { GooglePhotosSource { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other GooglePhotosSource) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Api(self) String { cells.Read(self.cell, fn(data googlePhotosSourceData) String { strings.Copy(data.api) }) }
+
+    fn SetApi(self, value String) void { self.cell.Edit(fn(&data googlePhotosSourceData) void capture(value) { data.api = strings.Copy(value) }) }
+
+    fn PickerApi(self) String { cells.Read(self.cell, fn(data googlePhotosSourceData) String { strings.Copy(data.pickerApi) }) }
+
+    fn SetPickerApi(self, value String) void { self.cell.Edit(fn(&data googlePhotosSourceData) void capture(value) { data.pickerApi = strings.Copy(value) }) }
+
+    fn PickedItems(self) cells.List<OnlinePhoto> { cells.Read(self.cell, fn(data googlePhotosSourceData) cells.List<OnlinePhoto> { data.pickedItems.Clone() }) }
+
+    fn SetPickedItems(self, value cells.List<OnlinePhoto>) void { self.cell.Edit(fn(&data googlePhotosSourceData) void capture(value) { data.pickedItems = value.Clone() }) }
+
+    fn Title(self) String {
+        return i18n.TrIn("singularity-photos", "Google Photos")
+    }
+
+    fn EmptyTitle(self) String {
+        return i18n.TrIn("singularity-photos", "Google Photos")
+    }
+
+    fn EmptySubtitle(self) String {
+        return i18n.TrIn("singularity-photos", "Choose photos from your Google Photos library, or upload some from this computer")
+    }
+
+    fn CanPick(self) bool {
+        return true
+    }
+
+    fn HasAlbums(self) bool {
+        return true
+    }
+
+    fn IndexFile(self) platform.File {
+        return self.base.DataDir().GetChild("picked.json")
+    }
+
+    fn PickedDir(self) platform.File {
+        return self.base.DataDir().GetChild("picked")
+    }
+
+    fn LoadPicked(self) cells.List<OnlinePhoto> {
+        if !self.PickedItems().IsNull() return self.PickedItems()
+        self.SetPickedItems(cells.Handles<OnlinePhoto>())
+        var failure Option<values.Fault> = .None
+        while true {
+            const parser = jsondoc.NewParser()
+            const got = parser.LoadFromFile(cells.OrEmpty(self.IndexFile().GetPath())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot()
+            if !root.IsNull() && root.GetNodeType() == jsondoc.NodeType.Array {
+                for node in root.GetArray().GetElements().Items() {
+                    if node.GetNodeType() != jsondoc.NodeType.Object continue
+                    const o = node.GetObject()
+                    const local = self.PickedDir().GetChild(PhotoSourceMember(o, "file"))
+                    if !local.QueryExists() continue
+                    const whenValue = platform.DateTimeFromIso8601(PhotoSourceMember(o, "created"), platform.NoTimeZone()) if PhotoSourceMember(o, "created") != "" else platform.NoDateTime()
+                    var size i64 = 0
+                    var failure2 Option<values.Fault> = .None
+                    while true {
+                        const got2 = platform.QueryInfo(local, true) else fault {
+                            failure2 = .Some(fault)
+                            break
+                        }
+                        size = got2.GetSize()
+                        break
+                    }
+                    const p = NewOnlinePhoto(self.base, "picked:" + PhotoSourceMember(o, "id"), PhotoSourceMember(o, "name"), whenValue, size, local)
+                    p.SetPicked(true)
+                    p.SetContentType(PhotoSourceMember(o, "type"))
+                    self.PickedItems().Add(p.Clone())
+                }
+            }
+            break
+        }
+        return self.PickedItems()
+    }
+
+    fn SavePicked(self) Result<bool, values.Fault> {
+        const b = jsondoc.NewBuilder()
+        b.BeginArray()
+        for p in self.LoadPicked().Items() {
+            b.BeginObject()
+            b.SetMemberName("id")
+            b.AddStringValue(cells.Substring(p.RemoteId(), 7, -1))
+            b.SetMemberName("name")
+            b.AddStringValue(p.base.Name())
+            b.SetMemberName("file")
+            b.AddStringValue(cells.OrEmpty(p.base.File().GetBasename()))
+            b.SetMemberName("type")
+            b.AddStringValue(p.ContentType())
+            b.SetMemberName("created")
+            b.AddStringValue(p.base.Modified().FormatIso8601() if !p.base.Modified().IsNull() else "")
+            b.EndObject()
+        }
+        b.EndArray()
+        const dir = self.base.DataDir()
+        if !dir.QueryExists() {
+            const got = platform.MakeDirectoryWithParents(dir) else fault { return .Err(fault) }
+        }
+        const gen = jsondoc.NewGenerator()
+        gen.SetPretty(true)
+        gen.SetRoot(b.GetRoot())
+        const got = values.WriteFile(cells.OrEmpty(self.IndexFile().GetPath()), values.OctetsOfText(gen.ToData())) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn PhotoOf(self, o jsondoc.Object) OnlinePhoto {
+        const id = PhotoSourceMember(o, "id")
+        var name = PhotoSourceMember(o, "filename")
+        if name == "" {
+            name = strings.Copy(id)
+        }
+        var whenValue = platform.NoDateTime()
+        if o.HasMember("mediaMetadata") {
+            const created = PhotoSourceMember(o.GetObjectMember("mediaMetadata"), "creationTime")
+            if created != "" {
+                whenValue = platform.DateTimeFromIso8601(created, platform.NoTimeZone())
+            }
+        }
+        const p = NewOnlinePhoto(self.base, id, name, whenValue, 0, self.base.FullFile(id, name))
+        p.SetContentType(PhotoSourceMember(o, "mimeType"))
+        p.SetMediaUrl(PhotoSourceMember(o, "baseUrl"))
+        return p
+    }
+
+    fn Collect(self, method String, urlBase String, bodyBase jsondoc.Builder, result cells.List<OnlinePhoto>, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        var token = ""
+        for n in range(0, 50, 1) {
+            var response = accountweb.NoHttpResponse()
+            if method == "GET" {
+                const url = urlBase + "?pageSize=100" + ("&pageToken=" + GooglePhotosSourceEsc(token) if token != "" else "")
+                const got = self.base.SendOk("GET", url, .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+                response = got.Clone()
+            } else {
+                const b = jsondoc.NewBuilder()
+                b.BeginObject()
+                const baseRoot = bodyBase.GetRoot().GetObject()
+                for k in baseRoot.GetMembers().Items() {
+                    b.SetMemberName(k)
+                    b.AddValue(baseRoot.GetMember(k).Clone())
+                }
+                b.SetMemberName("pageSize")
+                b.AddIntValue(100)
+                if token != "" {
+                    b.SetMemberName("pageToken")
+                    b.AddStringValue(token)
+                }
+                b.EndObject()
+                const got = self.base.SendOk("POST", urlBase, .Some("application/json"), PhotoSourceJsonBytes(b), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+                response = got.Clone()
+            }
+            const got = response.JsonObject() else fault { return .Err(fault) }
+            const root = got.Clone()
+            if root.HasMember("mediaItems") {
+                for node in root.GetArrayMember("mediaItems").GetElements().Items() {
+                    const o = node.GetObject()
+                    if o.HasMember("mediaMetadata") && o.GetObjectMember("mediaMetadata").HasMember("video") continue
+                    result.Add(self.PhotoOf(o))
+                }
+            }
+            token = PhotoSourceMember(root, "nextPageToken")
+            if token == "" break
+        }
+        .Ok(true)
+    }
+
+    fn List(self, viewValue String, cancellable streams.Cancellable) Result<cells.List<OnlinePhoto>, values.Fault> {
+        const result = cells.Handles<OnlinePhoto>()
+        if viewValue != "" {
+            const body = jsondoc.NewBuilder()
+            body.BeginObject()
+            body.SetMemberName("albumId")
+            body.AddStringValue(viewValue)
+            body.EndObject()
+            const done = self.Collect("POST", self.Api() + "mediaItems:search", body, result, cancellable) else fault { return .Err(fault) }
+            discard done
+            return .Ok(result)
+        }
+        result.AddAll(self.LoadPicked())
+        const done = self.Collect("GET", self.Api() + "mediaItems", jsondoc.NoBuilder(), result, cancellable) else fault { return .Err(fault) }
+        discard done
+        return .Ok(result)
+    }
+
+    fn Albums(self, cancellable streams.Cancellable) Result<cells.List<PhotoAlbum>, values.Fault> {
+        const result = cells.Handles<PhotoAlbum>()
+        var token = ""
+        for n in range(0, 20, 1) {
+            const url = self.Api() + "albums?pageSize=50" + ("&pageToken=" + GooglePhotosSourceEsc(token) if token != "" else "")
+            const got = self.base.SendOk("GET", url, .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+            const got2 = got.JsonObject() else fault { return .Err(fault) }
+            const root = got2.Clone()
+            if root.HasMember("albums") {
+                for node in root.GetArrayMember("albums").GetElements().Items() {
+                    const o = node.GetObject()
+                    const a = NewPhotoAlbum()
+                    a.SetIdValue(PhotoSourceMember(o, "id"))
+                    a.SetTitle(PhotoSourceMember(o, "title"))
+                    const count = PhotoSourceMember(o, "mediaItemsCount")
+                    a.SetCount(numeric.ParseInt(count) if count != "" else -1)
+                    result.Add(a.Clone())
+                }
+            }
+            token = PhotoSourceMember(root, "nextPageToken")
+            if token == "" break
+        }
+        return .Ok(result)
+    }
+
+    fn AppAlbum(self, cancellable streams.Cancellable) Result<String, values.Fault> {
+        const got = self.Albums(cancellable) else fault { return .Err(fault) }
+        for a in got.Items() {
+            if a.Title() == GooglePhotosSourceAppAlbum() return .Ok(a.IdValue())
+        }
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        b.SetMemberName("album")
+        b.BeginObject()
+        b.SetMemberName("title")
+        b.AddStringValue(GooglePhotosSourceAppAlbum())
+        b.EndObject()
+        b.EndObject()
+        const got2 = self.base.SendOk("POST", self.Api() + "albums", .Some("application/json"), PhotoSourceJsonBytes(b), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+        const got3 = got2.JsonObject() else fault { return .Err(fault) }
+        const root = got3.Clone()
+        return .Ok(PhotoSourceMember(root, "id"))
+    }
+
+    fn Upload(self, local platform.File, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        var data = values.NoOctets()
+        const got = appcore.LoadContentsAsync(local) else fault { return .Err(fault) }
+        data = got
+        const headers = cells.TextTable()
+        headers.Set("X-Goog-Upload-Protocol", "raw")
+        headers.Set("X-Goog-Upload-Content-Type", PhotoSourceContentTypeOf(local))
+        headers.Set("X-Goog-Upload-File-Name", cells.OrEmpty(local.GetBasename()))
+        const got2 = self.base.SendOk("POST", self.Api() + "uploads", .Some("application/octet-stream"), data.Copy(), headers, cancellable) else fault { return .Err(fault) }
+        const response = got2.Clone()
+        const token = cells.Strip(response.Text())
+        if token == "" {
+            return .Err(values.NewFault("Singularity.Accounts.AccountsError.PROTOCOL", i18n.TrIn("singularity-photos", "The server sent an unexpected answer")))
+        }
+        const got3 = self.AppAlbum(cancellable) else fault { return .Err(fault) }
+        const album = strings.Copy(got3)
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        if album != "" {
+            b.SetMemberName("albumId")
+            b.AddStringValue(album)
+        }
+        b.SetMemberName("newMediaItems")
+        b.BeginArray()
+        b.BeginObject()
+        b.SetMemberName("simpleMediaItem")
+        b.BeginObject()
+        b.SetMemberName("uploadToken")
+        b.AddStringValue(token)
+        b.SetMemberName("fileName")
+        b.AddStringValue(cells.OrEmpty(local.GetBasename()))
+        b.EndObject()
+        b.EndObject()
+        b.EndArray()
+        b.EndObject()
+        const got4 = self.base.SendOk("POST", self.Api() + "mediaItems:batchCreate", .Some("application/json"), PhotoSourceJsonBytes(b), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+        const got5 = got4.JsonObject() else fault { return .Err(fault) }
+        const root = got5.Clone()
+        if root.HasMember("newMediaItemResults") {
+            for node in root.GetArrayMember("newMediaItemResults").GetElements().Items() {
+                const o = node.GetObject()
+                if !o.HasMember("mediaItem") {
+                    const message = PhotoSourceMember(o.GetObjectMember("status"), "message") if o.HasMember("status") else ""
+                    return .Err(values.NewFault("Singularity.Accounts.AccountsError.PROTOCOL", strings.Copy(message) if message != "" else i18n.TrIn("singularity-photos", "The server sent an unexpected answer")))
+                }
+            }
+        }
+        .Ok(true)
+    }
+
+    fn FetchThumbnail(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.base.GetAuthorized(photo.MediaUrl() + ("=w" + format.I32(size) + "-h" + format.I32(size) + "-c"), cancellable) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn FetchMedia(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.base.GetAuthorized(photo.MediaUrl() + "=d", cancellable) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn Pick(self, cancellable streams.Cancellable) Result<i32, values.Fault> {
+        const got = self.base.SendOk("POST", self.PickerApi() + "sessions", .Some("application/json"), values.OctetsOfText("{}"), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+        const got2 = got.JsonObject() else fault { return .Err(fault) }
+        const root = got2.Clone()
+        const session = PhotoSourceMember(root, "id")
+        const uri = PhotoSourceMember(root, "pickerUri")
+        if session == "" || uri == "" {
+            return .Err(values.NewFault("Singularity.Accounts.AccountsError.PROTOCOL", i18n.TrIn("singularity-photos", "The server sent an unexpected answer")))
+        }
+        var interval u32 = 5
+        var timeoutValue u32 = 1800
+        if root.HasMember("pollingConfig") {
+            const pc = root.GetObjectMember("pollingConfig")
+            interval = GooglePhotosSourceSecondsOf(PhotoSourceMember(pc, "pollInterval"), 5)
+            timeoutValue = GooglePhotosSourceSecondsOf(PhotoSourceMember(pc, "timeoutIn"), 1800)
+        }
+        var left Option<values.Fault> = .None
+        while true {
+            const got3 = appcore.LaunchUri(uri + "autoclose" if strings.EndsWith(uri, "/") else uri + "/autoclose") else fault {
+                left = .Some(fault)
+                break
+            }
+            const deadline = values.MonotonicMicros() + i64.From(timeoutValue) * 1000000
+            var ready = false
+            while !ready {
+                if values.MonotonicMicros() > deadline {
+                    left = .Some(values.NewFault("Singularity.Accounts.AccountsError.CANCELLED", i18n.TrIn("singularity-photos", "Nothing was chosen in time")))
+                    break
+                }
+                const waiting = fibers.Current()
+                const resume2 = NewSourceFunc(fn() bool capture($waiting) {
+                    waiting.Resume()
+                    false
+                })
+                const resume = resume2.Clone()
+                discard sit.AddTimeoutSeconds(0, interval, fn() bool capture($resume) { resume.Call() })
+                fibers.Pause()
+                if !cancellable.IsNull() && cancellable.IsCancelled() {
+                    left = .Some(values.NewFault("Singularity.Accounts.AccountsError.CANCELLED", i18n.TrIn("singularity-photos", "Cancelled")))
+                    break
+                }
+                const got4 = self.base.SendOk("GET", self.PickerApi() + "sessions/" + GooglePhotosSourceEsc(session), .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const got5 = got4.JsonObject() else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const stateValue = got5.Clone()
+                ready = stateValue.HasMember("mediaItemsSet") && stateValue.GetBooleanMember("mediaItemsSet")
+            }
+            if !left.IsNone() break
+            var added = 0
+            var token = ""
+            const known = cells.TextSet()
+            for p in self.LoadPicked().Items() {
+                discard known.Add(p.RemoteId())
+            }
+            for n in range(0, 50, 1) {
+                const url = self.PickerApi() + "mediaItems?sessionId=" + GooglePhotosSourceEsc(session) + "&pageSize=100" + ("&pageToken=" + GooglePhotosSourceEsc(token) if token != "" else "")
+                const got4 = self.base.SendOk("GET", url, .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const got5 = got4.JsonObject() else fault {
+                    left = .Some(fault)
+                    break
+                }
+                const page = got5.Clone()
+                if page.HasMember("mediaItems") {
+                    for node in page.GetArrayMember("mediaItems").GetElements().Items() {
+                        const o = node.GetObject()
+                        if PhotoSourceMember(o, "type") == "VIDEO" || !o.HasMember("mediaFile") continue
+                        const id = PhotoSourceMember(o, "id")
+                        if known.Has("picked:" + id) continue
+                        const mf = o.GetObjectMember("mediaFile")
+                        var name = PhotoSourceMember(mf, "filename")
+                        if name == "" {
+                            name = strings.Copy(id)
+                        }
+                        const got6 = self.base.GetAuthorized(PhotoSourceMember(mf, "baseUrl") + "=d", cancellable) else fault {
+                            left = .Some(fault)
+                            break
+                        }
+                        const data = got6.Clone()
+                        const local = self.PickedDir().GetChild(PhotoSourceKeyOf(id) + "-" + PhotoSourceSafeName(name))
+                        const done = PhotoSourceWriteFile(local, data, cancellable) else fault {
+                            left = .Some(fault)
+                            break
+                        }
+                        discard done
+                        const created = PhotoSourceMember(o, "createTime")
+                        const p2 = NewOnlinePhoto(self.base, "picked:" + id, name, platform.DateTimeFromIso8601(created, platform.NoTimeZone()) if created != "" else platform.NoDateTime(), i64.From(data.Size()), local)
+                        p2.SetPicked(true)
+                        p2.SetContentType(PhotoSourceMember(mf, "mimeType"))
+                        self.LoadPicked().Add(p2.Clone())
+                        discard known.Add(p2.RemoteId())
+                        added += 1
+                    }
+                    if !left.IsNone() break
+                }
+                token = PhotoSourceMember(page, "nextPageToken")
+                if token == "" break
+            }
+            if !left.IsNone() break
+            const done = self.SavePicked() else fault {
+                left = .Some(fault)
+                break
+            }
+            discard done
+            const result = added
+            const owner = self.Clone()
+            const session2 = strings.Copy(session)
+            fibers.Start(fn() void capture($owner, $session2) {
+                discard owner.base.Http().Send("DELETE", owner.PickerApi() + "sessions/" + GooglePhotosSourceEsc(session2), .None, values.NoOctets(), cells.NullMap<String, String>(), streams.NoCancellable())
+            })
+            return .Ok(result)
+        }
+        const owner = self.Clone()
+        const session2 = strings.Copy(session)
+        fibers.Start(fn() void capture($owner, $session2) {
+            discard owner.base.Http().Send("DELETE", owner.PickerApi() + "sessions/" + GooglePhotosSourceEsc(session2), .None, values.NoOctets(), cells.NullMap<String, String>(), streams.NoCancellable())
+        })
+        match left {
+            Some(raised): {
+                return .Err(raised)
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Forget(self, photo OnlinePhoto) void {
+        if !photo.Picked() return
+        discard self.LoadPicked().Remove(photo)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = photo.base.File().Delete() else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        var failure2 Option<values.Fault> = .None
+        while true {
+            const done = self.SavePicked() else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure2 {
+            Some(e): {
+                values.Warn("photos: " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoGooglePhotosSource() GooglePhotosSource { GooglePhotosSource { base = NoPhotoSource() cell = cells.NullCell<googlePhotosSourceData>() } }
+
+fn googlePhotosSourceFields() googlePhotosSourceData {
+
+    googlePhotosSourceData {
+        api = ""
+        pickerApi = ""
+        pickedItems = cells.NullList<OnlinePhoto>()
+    }
+}
+
+fn freshGooglePhotosSource() GooglePhotosSource {
+    const cell0 = cells.NewCell(googlePhotosSourceFields())
+    GooglePhotosSource { base = PhotoSource { cell = cells.NewCell(photoSourceFields()) sort = .GooglePhotosSource(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewGooglePhotosSource(account sinty.Account) GooglePhotosSource {
+    const made = freshGooglePhotosSource()
+    made.base.SetAccount(account)
+    made.base.SetHttp(accountweb.NewHttpClient(made.base.Account(), sinty.AccountsCapability.Photos))
+    made.base.SetPlain(appcore.NewHttpSession())
+    made.base.Plain().SetUserAgent("Singularity/1.0")
+    made.base.Plain().SetTimeout(60)
+    made.SetApi(GooglePhotosSourceSlash(cells.Or(account.GetEndpoint("google-photos"), "https://photoslibrary.googleapis.com/v1/")))
+    made.SetPickerApi(GooglePhotosSourceSlash(cells.Or(account.GetEndpoint("google-photos-picker"), "https://photospicker.googleapis.com/v1/")))
+    made
+}
+
+fn GooglePhotosSourceAppAlbum() String { "Singularity" }
+
+fn GooglePhotosSourceSlash(url String) String {
+    return strings.Copy(url) if strings.EndsWith(url, "/") else url + "/"
+}
+
+fn GooglePhotosSourceEsc(s String) String {
+    return platform.UriEscape(s, "", false)
+}
+
+fn GooglePhotosSourceSecondsOf(duration String, fallback u32) u32 {
+    if !strings.EndsWith(duration, "s") return fallback
+    const v = values.ParseReal(cells.Substring(duration, 0, cells.Length(duration) - 1))
+    return values.UintOfF64(v) if v > 0.0 else fallback
+}

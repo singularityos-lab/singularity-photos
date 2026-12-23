@@ -1,0 +1,177 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+import std.text as strings
+
+struct mergeDoneData {
+    run fn(platform.File, Option<String>) void
+}
+
+struct MergeDone implements cells.Handle<MergeDone> {
+    cell cells.Cell<mergeDoneData>
+
+    fn Clone(self) MergeDone { MergeDone { cell = self.cell.Clone() } }
+
+    fn Same(self, other MergeDone) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, result platform.File, error Option<String>) void { self.cell.With(fn(data mergeDoneData) void capture(result, error) { runMergeDone(data.run, result, error) }) }
+}
+
+fn NoMergeDone() MergeDone { MergeDone { cell = cells.NullCell<mergeDoneData>() } }
+
+fn NewMergeDone($run fn(platform.File, Option<String>) void) MergeDone { MergeDone { cell = cells.NewCell<mergeDoneData>(mergeDoneData { run = run }) } }
+
+fn runMergeDone(call fn(platform.File, Option<String>) void, result platform.File, error Option<String>) void { call(result, error) }
+
+fn Title(kind String) String {
+    if kind == "hdr" return i18n.TrIn("singularity-photos", "HDR")
+    if kind == "panorama" return i18n.TrIn("singularity-photos", "Panorama")
+    if kind == "focus" return i18n.TrIn("singularity-photos", "Focus Stack")
+    return i18n.TrIn("singularity-photos", "Super Resolution")
+}
+
+fn TargetFor(first platform.File, kind String) platform.File {
+    const found = first.GetParent()
+    const parent = found.Clone() if !found.IsNull() else platform.FileForPath(values.HomeDirectory())
+    const name = cells.Or(first.GetBasename(), "photo")
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    const stem = cells.Substring(name, 0, dot) if dot > 0 else strings.Copy(name)
+    var suffix Option<String> = .None
+    if kind == "hdr" {
+        suffix = .Some("-HDR")
+    }
+    if kind == "panorama" {
+        suffix = .Some("-Pano")
+    }
+    if kind == "focus" {
+        suffix = .Some("-Focus")
+    }
+    if kind != "hdr" && kind != "panorama" && kind != "focus" {
+        suffix = .Some("-Enhanced")
+    }
+    return PhotoImporterUniqueTarget(parent, stem + cells.OrEmpty(suffix) + ".dng")
+}
+
+fn ExposureValue(m model.PhotoMetadata) f64 {
+    if m.ExposureTime() <= 0.0 || m.Aperture() <= 0.0 return m.ExposureBias()
+    const iso = f64.From(m.Iso()) if m.Iso() > 0 else 100.0
+    return numeric.Log2(m.ExposureTime() * iso / 100.0 / (m.Aperture() * m.Aperture()))
+}
+
+fn MergeRunnerRun(kind String, records cells.List<PhotoRecord>, projection String, progress model.MergeProgress, done MergeDone) void {
+    const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    const variants = cells.Texts()
+    for r in records.Items() {
+        files.Add(r.File())
+        variants.Add(r.Variant())
+    }
+    const files3 = files.Clone()
+    const kind2 = strings.Copy(kind)
+    const variants2 = variants.Clone()
+    const progress4 = progress.Clone()
+    const projection2 = strings.Copy(projection)
+    const done3 = done.Clone()
+    fibers.Start(fn() void capture($files3, $kind2, $variants2, $progress4, $projection2, $done3) {
+        var result = platform.NoFile()
+        var err Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            var images = cells.Handles<rasters.FloatImage>()
+            var evs = samples.NewDoubles(0)
+            var meta = model.NoPhotoMetadata()
+            for i in range(0, files3.Size(), 1) {
+                const f = files3.At(i)
+                const got = model.CodecsLoad(f, 0) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const photo = got.Clone()
+                if meta.IsNull() {
+                    meta = photo.Meta()
+                }
+                evs.Add(ExposureValue(photo.Meta()))
+                const p = model.NoEditParams() if kind2 == "hdr" else model.EditStoreLoad(f, variants2.At(i))
+                const o = model.NewRenderOptions()
+                o.SetMaxSide(0)
+                if kind2 == "hdr" {
+                    o.SetHighlightMode("clip")
+                }
+                const found = p.Clone()
+                images.Add(model.DevelopPipelineRender(photo, found.Clone() if !found.IsNull() else model.NewEditParams(), o, model.NoDevelopCache()))
+                const step = i + 1
+                const files2 = files3.Clone()
+                const progress2 = progress4.Clone()
+                sit.GetUiDispatcher().Post(fn() void capture(step, $files2, $progress2) {
+                    progress2.Call(0.3 * f64.From(step) / f64.From(files2.Size()), i18n.TrIn("singularity-photos", "Loading photos"))
+                })
+            }
+            if !failure.IsNone() break
+            const progress3 = progress4.Clone()
+            const relay = model.NewMergeProgress(fn(frac f64, stage String) void capture($progress3) {
+                const s = strings.Copy(stage)
+                const v = 0.3 + frac * 0.65
+                const s2 = strings.Copy(s)
+                const progress2 = progress3.Clone()
+                sit.GetUiDispatcher().Post(fn() void capture(v, $s2, $progress2) {
+                    progress2.Call(v, s2)
+                })
+            })
+            var merged = rasters.NoFloatImage()
+            if kind2 == "hdr" {
+                const got = model.HdrMerge(images, evs, relay) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                merged = got.Clone()
+            }
+            if kind2 == "panorama" {
+                const got = model.Stitch(images, projection2, relay) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                merged = got.Clone()
+            }
+            if kind2 == "focus" {
+                const got = model.FocusStackMerge(images, relay) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                merged = got.Clone()
+            }
+            if kind2 != "hdr" && kind2 != "panorama" && kind2 != "focus" {
+                merged = model.Upscale(images.At(0), 2)
+            }
+            const target = TargetFor(files3.At(0), kind2)
+            const done2 = model.WriteLinear(merged, target, meta, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done2
+            result = target.Clone()
+            break
+        }
+        match failure {
+            Some(e): {
+                err = .Some(i18n.Fill1(i18n.TrIn("singularity-photos", "%s is not available on this system yet"), Title(kind2))) if unported("library_merge_runner:86", "call GLib.Error.matches on GLib.Error") else .Some(strings.Copy(e.Message))
+            }
+            None: {}
+        }
+        if true {
+            done3.Call(result, err)
+        }
+        return
+    })
+}

@@ -1,0 +1,209 @@
+package photos
+
+import sinty.cells
+import sinty.numeric
+import sinty.values
+import sit
+import std.text as strings
+
+struct mediaBinData {
+    filterHost Option<sit.Box>
+    overlay Option<sit.Overlay>
+    scroller Option<sit.ScrolledWindow>
+}
+
+struct MediaBin implements cells.Handle<MediaBin> {
+    native Option<sit.Box>
+    cell cells.Cell<mediaBinData>
+
+    fn Clone(self) MediaBin { MediaBin { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other MediaBin) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn FilterHost(self) sit.Box { cells.Read(self.cell, fn(data mediaBinData) sit.Box { values.Must(data.filterHost) }) }
+
+    fn SetFilterHost(self, value sit.Box) void { self.cell.Edit(fn(&data mediaBinData) void capture(value) { data.filterHost = .Some(value) }) }
+
+    fn Overlay(self) sit.Overlay { cells.Read(self.cell, fn(data mediaBinData) sit.Overlay { values.Must(data.overlay) }) }
+
+    fn SetOverlay(self, value sit.Overlay) void { self.cell.Edit(fn(&data mediaBinData) void capture(value) { data.overlay = .Some(value) }) }
+
+    fn Scroller(self) sit.ScrolledWindow { cells.Read(self.cell, fn(data mediaBinData) sit.ScrolledWindow { values.Must(data.scroller) }) }
+
+    fn SetScroller(self, value sit.ScrolledWindow) void { self.cell.Edit(fn(&data mediaBinData) void capture(value) { data.scroller = .Some(value) }) }
+}
+
+fn NoMediaBin() MediaBin { MediaBin { native = .None cell = cells.NullCell<mediaBinData>() } }
+
+fn mediaBinFields() mediaBinData {
+
+    mediaBinData {
+        filterHost = .None
+        overlay = .None
+        scroller = .None
+    }
+}
+
+fn freshMediaBin() MediaBin {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    MediaBin { native = .Some(base) cell = cells.NewCell(mediaBinFields()) }
+}
+
+fn NewMediaBin() MediaBin {
+    const made = freshMediaBin()
+    made.base().SetOrientation(sit.Orientation.Vertical)
+    made.base().SetSpacing(0)
+    made.base().AddCssClass("sx-media-bin")
+    made.base().SetHexpand(true)
+    made.base().SetVexpand(true)
+    made.SetFilterHost(sit.NewBox(sit.Orientation.Vertical, 0))
+    made.base().Append(made.FilterHost())
+    made.SetOverlay(sit.NewOverlay())
+    made.Overlay().SetHexpand(true)
+    made.Overlay().SetVexpand(true)
+    made.SetScroller(sit.NewScrolledWindow())
+    made.Scroller().SetHexpand(true)
+    made.Scroller().SetVexpand(true)
+    made.Overlay().SetChild(made.Scroller())
+    made.base().Append(made.Overlay())
+    made
+}
+
+struct thumbClipData {
+    child sit.WidgetRef
+    clipWidth i32
+    clipHeight i32
+    noticeEvent cells.Signal<String>
+}
+
+struct ThumbClip implements cells.Handle<ThumbClip> {
+    base sit.WidgetRef
+    cell cells.Cell<thumbClipData>
+
+    fn Clone(self) ThumbClip { ThumbClip { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other ThumbClip) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Child(self) sit.WidgetRef { cells.Read(self.cell, fn(data thumbClipData) sit.WidgetRef { data.child }) }
+
+    fn SetChild(self, value sit.WidgetRef) void { self.cell.Edit(fn(&data thumbClipData) void capture(value) { data.child = value }) }
+
+    fn ClipWidth(self) i32 { cells.Read(self.cell, fn(data thumbClipData) i32 { data.clipWidth }) }
+
+    fn SetClipWidth(self, value i32) void {
+        if self.ClipWidth() == value return
+        self.cell.Edit(fn(&data thumbClipData) void capture(value) { data.clipWidth = value })
+        self.EmitNotice("clip-width")
+    }
+
+    fn ClipHeight(self) i32 { cells.Read(self.cell, fn(data thumbClipData) i32 { data.clipHeight }) }
+
+    fn SetClipHeight(self, value i32) void {
+        if self.ClipHeight() == value return
+        self.cell.Edit(fn(&data thumbClipData) void capture(value) { data.clipHeight = value })
+        self.EmitNotice("clip-height")
+    }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data thumbClipData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data thumbClipData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data thumbClipData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data thumbClipData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Resize(self, width i32, height i32) void {
+        self.SetClipWidth(width)
+        self.SetClipHeight(height)
+    }
+
+    fn Dispose(self) void {
+        if !self.Child().IsNull() {
+            self.Child().Unparent()
+        }
+        self.SetChild(.None)
+        unported("library_media_bin:51", "call GLib.Object.dispose")
+    }
+
+    fn Measure(self, o sit.Orientation, forSize i32, &minimum i32, &natural i32, &minimumBaseline i32, &naturalBaseline i32) void {
+        naturalBaseline = -1
+        minimumBaseline = (naturalBaseline + 0)
+        natural = self.ClipWidth() if o == sit.Orientation.Horizontal else self.ClipHeight()
+        minimum = (natural + 0)
+    }
+
+    fn SizeAllocate(self, width i32, height i32, baseline i32) void {
+        var cw = 0
+        var ch = 0
+        var nat = 0
+        unported("library_media_bin:61", "Measure takes only orientation Orientation, forSize i32")
+        cw = numeric.MaxInt(cw, width)
+        unported("library_media_bin:63", "Measure takes only orientation Orientation, forSize i32")
+        ch = numeric.MaxInt(ch, height)
+        const area = sit.WidgetPoint { X = 0.0 Y = 0.0 }
+        const t Option<sit.Transform> = .Some(sit.NewTransform().Translate(area.X, area.Y))
+        self.Child().Allocate(cw, ch, -1, values.Must(t))
+    }
+}
+
+fn NoThumbClip() ThumbClip { ThumbClip { base = sit.NoWidget() cell = cells.NullCell<thumbClipData>() } }
+
+fn thumbClipFields() thumbClipData {
+
+    thumbClipData {
+        child = sit.NoWidget()
+        clipWidth = 0
+        clipHeight = 0
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshThumbClip() ThumbClip {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    ThumbClip { base = base cell = cells.NewCell(thumbClipFields()) }
+}
+
+fn NewThumbClip(child sit.WidgetRef, width i32, height i32) ThumbClip {
+    const made = freshThumbClip()
+    wireThumbClip(made)
+    made.SetChild(child)
+    made.SetClipWidth(width)
+    made.SetClipHeight(height)
+    child.SetParent(made.base)
+    made.base.SetOverflow(sit.Overflow.Hidden)
+    const owner = made.Clone()
+    discard made.OnNotify("clip-width", fn() void capture($owner) {
+        owner.base.QueueResize()
+    })
+    const owner2 = made.Clone()
+    discard made.OnNotify("clip-height", fn() void capture($owner2) {
+        owner2.base.QueueResize()
+    })
+    made
+}
+
+fn wireThumbClip(made ThumbClip) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const measuring = made.Clone()
+    host.OnMeasure(fn(orientation sit.Orientation, forSize i32) sit.CustomMeasure capture($measuring) { measuring.request(orientation, forSize) })
+    const placing = made.Clone()
+    host.OnAllocate(fn(width i32, height i32, baseline i32) void capture($placing) { placing.SizeAllocate(width, height, baseline) })
+}

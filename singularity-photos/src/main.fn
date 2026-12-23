@@ -1,0 +1,8 @@
+package photos
+
+import sinty.cells
+
+fn Main(args cells.List<String>) i32 {
+    const app = NewPhotosApp()
+    return app.base().Native.Run(args.Clone())
+}

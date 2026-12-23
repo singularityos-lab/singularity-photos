@@ -1,0 +1,1209 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import std.text as strings
+
+struct retouchDocumentChanged {
+    x i32
+    y i32
+    w i32
+    h i32
+}
+
+enum RetouchLayerKind {
+    Raster
+    Group
+    Adjustment
+    Text
+    Embedded
+}
+
+methods RetouchLayerKind {
+    fn Value(self) i32 {
+        match self {
+            Raster: 0
+            Group: 1
+            Adjustment: 2
+            Text: 3
+            Embedded: 4
+        }
+    }
+
+    fn Key(self) String {
+        match self {
+            Group: {
+                return "group"
+            }
+            Adjustment: {
+                return "adjustment"
+            }
+            Text: {
+                return "text"
+            }
+            Embedded: {
+                return "embedded"
+            }
+            _: {
+                return "raster"
+            }
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn RetouchLayerKindOf(value i32) RetouchLayerKind {
+    if value == 1 return RetouchLayerKind.Group
+    if value == 2 return RetouchLayerKind.Adjustment
+    if value == 3 return RetouchLayerKind.Text
+    if value == 4 return RetouchLayerKind.Embedded
+    RetouchLayerKind.Raster
+}
+
+fn RetouchLayerKindFromKey(key String) RetouchLayerKind {
+    if key == "group" return RetouchLayerKind.Group
+    if key == "adjustment" return RetouchLayerKind.Adjustment
+    if key == "text" return RetouchLayerKind.Text
+    if key == "embedded" return RetouchLayerKind.Embedded
+    return RetouchLayerKind.Raster
+}
+
+struct retouchTextData {
+    text String
+    font String
+    r f64
+    g f64
+    b f64
+    a f64
+    x i32
+    y i32
+    width i32
+    align String
+    shadow bool
+}
+
+struct RetouchText implements cells.Handle<RetouchText> {
+    cell cells.Cell<retouchTextData>
+
+    fn Clone(self) RetouchText { RetouchText { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchText) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Text(self) String { cells.Read(self.cell, fn(data retouchTextData) String { strings.Copy(data.text) }) }
+
+    fn SetText(self, value String) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.text = strings.Copy(value) }) }
+
+    fn Font(self) String { cells.Read(self.cell, fn(data retouchTextData) String { strings.Copy(data.font) }) }
+
+    fn SetFont(self, value String) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.font = strings.Copy(value) }) }
+
+    fn R(self) f64 { cells.Read(self.cell, fn(data retouchTextData) f64 { data.r }) }
+
+    fn SetR(self, value f64) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.r = value }) }
+
+    fn G(self) f64 { cells.Read(self.cell, fn(data retouchTextData) f64 { data.g }) }
+
+    fn SetG(self, value f64) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.g = value }) }
+
+    fn B(self) f64 { cells.Read(self.cell, fn(data retouchTextData) f64 { data.b }) }
+
+    fn SetB(self, value f64) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.b = value }) }
+
+    fn A(self) f64 { cells.Read(self.cell, fn(data retouchTextData) f64 { data.a }) }
+
+    fn SetA(self, value f64) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.a = value }) }
+
+    fn X(self) i32 { cells.Read(self.cell, fn(data retouchTextData) i32 { data.x }) }
+
+    fn SetX(self, value i32) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.x = value }) }
+
+    fn Y(self) i32 { cells.Read(self.cell, fn(data retouchTextData) i32 { data.y }) }
+
+    fn SetY(self, value i32) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.y = value }) }
+
+    fn Width(self) i32 { cells.Read(self.cell, fn(data retouchTextData) i32 { data.width }) }
+
+    fn SetWidth(self, value i32) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.width = value }) }
+
+    fn Align(self) String { cells.Read(self.cell, fn(data retouchTextData) String { strings.Copy(data.align) }) }
+
+    fn SetAlign(self, value String) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.align = strings.Copy(value) }) }
+
+    fn Shadow(self) bool { cells.Read(self.cell, fn(data retouchTextData) bool { data.shadow }) }
+
+    fn SetShadow(self, value bool) void { self.cell.Edit(fn(&data retouchTextData) void capture(value) { data.shadow = value }) }
+
+    fn Copy(self) RetouchText {
+        const t = NewRetouchText()
+        t.SetText(self.Text())
+        t.SetFont(self.Font())
+        t.SetR(self.R())
+        t.SetG(self.G())
+        t.SetB(self.B())
+        t.SetA(self.A())
+        t.SetX(self.X())
+        t.SetY(self.Y())
+        t.SetWidth(self.Width())
+        t.SetAlign(self.Align())
+        t.SetShadow(self.Shadow())
+        return t
+    }
+
+    fn ToJson(self) String {
+        const b2 = jsondoc.NewBuilder()
+        b2.BeginObject()
+        b2.SetMemberName("text")
+        b2.AddStringValue(self.Text())
+        b2.SetMemberName("font")
+        b2.AddStringValue(self.Font())
+        b2.SetMemberName("color")
+        b2.BeginArray()
+        b2.AddDoubleValue(self.R())
+        b2.AddDoubleValue(self.G())
+        b2.AddDoubleValue(self.B())
+        b2.AddDoubleValue(self.A())
+        b2.EndArray()
+        b2.SetMemberName("x")
+        b2.AddIntValue(i64.From(self.X()))
+        b2.SetMemberName("y")
+        b2.AddIntValue(i64.From(self.Y()))
+        b2.SetMemberName("width")
+        b2.AddIntValue(i64.From(self.Width()))
+        b2.SetMemberName("align")
+        b2.AddStringValue(self.Align())
+        b2.SetMemberName("shadow")
+        b2.AddBooleanValue(self.Shadow())
+        b2.EndObject()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(b2.GetRoot())
+        return gen.ToData()
+    }
+
+    fn Render(self, canvasW i32, canvasH i32) rasters.FloatImage {
+        const plain = engine.ParseRetouchText(self.ToJson()) else { return rasters.NewFloatImage(canvasW, canvasH) }
+        return rasters.FloatImageOf(plain.Render(canvasW, canvasH))
+    }
+}
+
+fn NoRetouchText() RetouchText { RetouchText { cell = cells.NullCell<retouchTextData>() } }
+
+fn retouchTextFields() retouchTextData {
+
+    retouchTextData {
+        text = ""
+        font = "Sans Bold 48"
+        r = 1.0
+        g = 1.0
+        b = 1.0
+        a = 1.0
+        x = 0
+        y = 0
+        width = 0
+        align = "left"
+        shadow = false
+    }
+}
+
+fn freshRetouchText() RetouchText {
+
+    RetouchText { cell = cells.NewCell(retouchTextFields()) }
+}
+
+fn NewRetouchText() RetouchText {
+    const made = freshRetouchText()
+    made
+}
+
+fn RetouchTextFromJson(jsonValue String) Result<RetouchText, values.Fault> {
+    const parser = jsondoc.NewParser()
+    const got = parser.LoadFromData(jsonValue) else fault { return .Err(fault) }
+    const o = parser.GetRoot().GetObject()
+    const t = NewRetouchText()
+    if o.HasMember("text") {
+        t.SetText(o.GetStringMember("text"))
+    }
+    if o.HasMember("font") {
+        t.SetFont(o.GetStringMember("font"))
+    }
+    if o.HasMember("color") {
+        const c = o.GetArrayMember("color")
+        if c.GetLength() >= 4 {
+            t.SetR(values.Single(JsonDouble(c.GetElement(0))))
+            t.SetG(values.Single(JsonDouble(c.GetElement(1))))
+            t.SetB(values.Single(JsonDouble(c.GetElement(2))))
+            t.SetA(values.Single(JsonDouble(c.GetElement(3))))
+        }
+    }
+    if o.HasMember("x") {
+        t.SetX(values.IntOfI64(o.GetIntMember("x")))
+    }
+    if o.HasMember("y") {
+        t.SetY(values.IntOfI64(o.GetIntMember("y")))
+    }
+    if o.HasMember("width") {
+        t.SetWidth(values.IntOfI64(o.GetIntMember("width")))
+    }
+    if o.HasMember("align") {
+        t.SetAlign(o.GetStringMember("align"))
+    }
+    if o.HasMember("shadow") {
+        t.SetShadow(o.GetBooleanMember("shadow"))
+    }
+    return .Ok(t)
+}
+
+struct retouchLayerData {
+    pixels rasters.FloatImage
+    x i32
+    y i32
+    mask samples.Singles
+    children cells.List<RetouchLayer>
+    adjustment RetouchAdjustment
+    text RetouchText
+    sourceUri String
+    sourceEdit String
+    embedScale f64
+    id String
+    name String
+    kind RetouchLayerKind
+    opacity f64
+    mode rasters.BlendMode
+    visible bool
+    locked bool
+    maskEnabled bool
+    expanded bool
+}
+
+struct RetouchLayer implements cells.Handle<RetouchLayer> {
+    cell cells.Cell<retouchLayerData>
+
+    fn Clone(self) RetouchLayer { RetouchLayer { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchLayer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Pixels(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchLayerData) rasters.FloatImage { data.pixels.Clone() }) }
+
+    fn SetPixels(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.pixels = value.Clone() }) }
+
+    fn X(self) i32 { cells.Read(self.cell, fn(data retouchLayerData) i32 { data.x }) }
+
+    fn SetX(self, value i32) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.x = value }) }
+
+    fn Y(self) i32 { cells.Read(self.cell, fn(data retouchLayerData) i32 { data.y }) }
+
+    fn SetY(self, value i32) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.y = value }) }
+
+    fn Mask(self) samples.Singles { cells.Read(self.cell, fn(data retouchLayerData) samples.Singles { data.mask.Clone() }) }
+
+    fn SetMask(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.mask = value.Clone() }) }
+
+    fn Children(self) cells.List<RetouchLayer> { cells.Read(self.cell, fn(data retouchLayerData) cells.List<RetouchLayer> { data.children.Clone() }) }
+
+    fn SetChildren(self, value cells.List<RetouchLayer>) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.children = value.Clone() }) }
+
+    fn Adjustment(self) RetouchAdjustment { cells.Read(self.cell, fn(data retouchLayerData) RetouchAdjustment { data.adjustment.Clone() }) }
+
+    fn SetAdjustment(self, value RetouchAdjustment) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.adjustment = value.Clone() }) }
+
+    fn Text(self) RetouchText { cells.Read(self.cell, fn(data retouchLayerData) RetouchText { data.text.Clone() }) }
+
+    fn SetText(self, value RetouchText) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.text = value.Clone() }) }
+
+    fn SourceUri(self) String { cells.Read(self.cell, fn(data retouchLayerData) String { strings.Copy(data.sourceUri) }) }
+
+    fn SetSourceUri(self, value String) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.sourceUri = strings.Copy(value) }) }
+
+    fn SourceEdit(self) String { cells.Read(self.cell, fn(data retouchLayerData) String { strings.Copy(data.sourceEdit) }) }
+
+    fn SetSourceEdit(self, value String) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.sourceEdit = strings.Copy(value) }) }
+
+    fn EmbedScale(self) f64 { cells.Read(self.cell, fn(data retouchLayerData) f64 { data.embedScale }) }
+
+    fn SetEmbedScale(self, value f64) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.embedScale = value }) }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data retouchLayerData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data retouchLayerData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Kind(self) RetouchLayerKind { cells.Read(self.cell, fn(data retouchLayerData) RetouchLayerKind { data.kind }) }
+
+    fn SetKind(self, value RetouchLayerKind) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.kind = value }) }
+
+    fn Opacity(self) f64 { cells.Read(self.cell, fn(data retouchLayerData) f64 { data.opacity }) }
+
+    fn SetOpacity(self, value f64) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.opacity = value }) }
+
+    fn Mode(self) rasters.BlendMode { cells.Read(self.cell, fn(data retouchLayerData) rasters.BlendMode { data.mode }) }
+
+    fn SetMode(self, value rasters.BlendMode) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.mode = value }) }
+
+    fn Visible(self) bool { cells.Read(self.cell, fn(data retouchLayerData) bool { data.visible }) }
+
+    fn SetVisible(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.visible = value }) }
+
+    fn Locked(self) bool { cells.Read(self.cell, fn(data retouchLayerData) bool { data.locked }) }
+
+    fn SetLocked(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.locked = value }) }
+
+    fn MaskEnabled(self) bool { cells.Read(self.cell, fn(data retouchLayerData) bool { data.maskEnabled }) }
+
+    fn SetMaskEnabled(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.maskEnabled = value }) }
+
+    fn Expanded(self) bool { cells.Read(self.cell, fn(data retouchLayerData) bool { data.expanded }) }
+
+    fn SetExpanded(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.expanded = value }) }
+
+    fn ShallowCopy(self) RetouchLayer {
+        const l = NewRetouchLayer(self.Name(), self.Kind())
+        l.SetIdValue(self.IdValue())
+        l.SetOpacity(self.Opacity())
+        l.SetMode(self.Mode())
+        l.SetVisible(self.Visible())
+        l.SetLocked(self.Locked())
+        l.SetMaskEnabled(self.MaskEnabled())
+        l.SetExpanded(self.Expanded())
+        l.SetPixels(self.Pixels())
+        l.SetX(self.X())
+        l.SetY(self.Y())
+        l.SetMask(self.Mask().Copy())
+        for c in self.Children().Items() {
+            l.Children().Add(c.ShallowCopy())
+        }
+        l.SetAdjustment(self.Adjustment())
+        l.SetText(self.Text())
+        l.SetSourceUri(self.SourceUri())
+        l.SetSourceEdit(self.SourceEdit())
+        l.SetEmbedScale(self.EmbedScale())
+        return l
+    }
+
+    fn DeepCopy(self) RetouchLayer {
+        const l = self.ShallowCopy()
+        l.SetIdValue(values.NewUuid())
+        l.SetName(i18n.Fill1(i18n.TrIn("singularity-photos", "%s Copy"), self.Name()))
+        if !self.Pixels().IsNull() {
+            l.SetPixels(self.Pixels().Copy())
+        }
+        if !self.Mask().IsNull() {
+            l.SetMask(self.Mask().Copy())
+        }
+        l.Children().Clear()
+        for c in self.Children().Items() {
+            l.Children().Add(c.DeepCopy())
+        }
+        if !self.Adjustment().IsNull() {
+            l.SetAdjustment(self.Adjustment().Copy())
+        }
+        if !self.Text().IsNull() {
+            l.SetText(self.Text().Copy())
+        }
+        return l
+    }
+
+    fn IsPixelLayer(self) bool {
+        return self.Kind() == RetouchLayerKind.Raster && !self.Pixels().IsNull()
+    }
+}
+
+fn NoRetouchLayer() RetouchLayer { RetouchLayer { cell = cells.NullCell<retouchLayerData>() } }
+
+fn retouchLayerFields() retouchLayerData {
+
+    retouchLayerData {
+        pixels = rasters.NoFloatImage()
+        x = 0
+        y = 0
+        mask = samples.NoSingles()
+        children = cells.Handles<RetouchLayer>()
+        adjustment = NoRetouchAdjustment()
+        text = NoRetouchText()
+        sourceUri = ""
+        sourceEdit = ""
+        embedScale = 1.0
+        id = ""
+        name = ""
+        kind = RetouchLayerKind.Raster
+        opacity = 1.0
+        mode = rasters.BlendMode.Normal
+        visible = true
+        locked = false
+        maskEnabled = true
+        expanded = true
+    }
+}
+
+fn freshRetouchLayer() RetouchLayer {
+
+    RetouchLayer { cell = cells.NewCell(retouchLayerFields()) }
+}
+
+fn NewRetouchLayer(name String, kind RetouchLayerKind) RetouchLayer {
+    const made = freshRetouchLayer()
+    made.SetName(strings.Copy(name))
+    made.SetKind(kind)
+    made.SetIdValue(values.NewUuid())
+    made
+}
+
+struct retouchUndoStepData {
+    label String
+    structure cells.List<RetouchLayer>
+    selection samples.Singles
+    hasSelection bool
+    pixelLayer RetouchLayer
+    rx i32
+    ry i32
+    region rasters.FloatImage
+    maskRegion samples.Singles
+    maskStep bool
+}
+
+struct RetouchUndoStep implements cells.Handle<RetouchUndoStep> {
+    cell cells.Cell<retouchUndoStepData>
+
+    fn Clone(self) RetouchUndoStep { RetouchUndoStep { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchUndoStep) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Label(self) String { cells.Read(self.cell, fn(data retouchUndoStepData) String { strings.Copy(data.label) }) }
+
+    fn SetLabel(self, value String) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.label = strings.Copy(value) }) }
+
+    fn Structure(self) cells.List<RetouchLayer> { cells.Read(self.cell, fn(data retouchUndoStepData) cells.List<RetouchLayer> { data.structure.Clone() }) }
+
+    fn SetStructure(self, value cells.List<RetouchLayer>) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.structure = value.Clone() }) }
+
+    fn Selection(self) samples.Singles { cells.Read(self.cell, fn(data retouchUndoStepData) samples.Singles { data.selection.Clone() }) }
+
+    fn SetSelection(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.selection = value.Clone() }) }
+
+    fn HasSelection(self) bool { cells.Read(self.cell, fn(data retouchUndoStepData) bool { data.hasSelection }) }
+
+    fn SetHasSelection(self, value bool) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.hasSelection = value }) }
+
+    fn PixelLayer(self) RetouchLayer { cells.Read(self.cell, fn(data retouchUndoStepData) RetouchLayer { data.pixelLayer.Clone() }) }
+
+    fn SetPixelLayer(self, value RetouchLayer) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.pixelLayer = value.Clone() }) }
+
+    fn Rx(self) i32 { cells.Read(self.cell, fn(data retouchUndoStepData) i32 { data.rx }) }
+
+    fn SetRx(self, value i32) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.rx = value }) }
+
+    fn Ry(self) i32 { cells.Read(self.cell, fn(data retouchUndoStepData) i32 { data.ry }) }
+
+    fn SetRy(self, value i32) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.ry = value }) }
+
+    fn Region(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchUndoStepData) rasters.FloatImage { data.region.Clone() }) }
+
+    fn SetRegion(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.region = value.Clone() }) }
+
+    fn MaskRegion(self) samples.Singles { cells.Read(self.cell, fn(data retouchUndoStepData) samples.Singles { data.maskRegion.Clone() }) }
+
+    fn SetMaskRegion(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.maskRegion = value.Clone() }) }
+
+    fn MaskStep(self) bool { cells.Read(self.cell, fn(data retouchUndoStepData) bool { data.maskStep }) }
+
+    fn SetMaskStep(self, value bool) void { self.cell.Edit(fn(&data retouchUndoStepData) void capture(value) { data.maskStep = value }) }
+}
+
+fn NoRetouchUndoStep() RetouchUndoStep { RetouchUndoStep { cell = cells.NullCell<retouchUndoStepData>() } }
+
+fn retouchUndoStepFields() retouchUndoStepData {
+
+    retouchUndoStepData {
+        label = ""
+        structure = cells.NullList<RetouchLayer>()
+        selection = samples.NoSingles()
+        hasSelection = false
+        pixelLayer = NoRetouchLayer()
+        rx = 0
+        ry = 0
+        region = rasters.NoFloatImage()
+        maskRegion = samples.NoSingles()
+        maskStep = false
+    }
+}
+
+fn freshRetouchUndoStep() RetouchUndoStep {
+
+    RetouchUndoStep { cell = cells.NewCell(retouchUndoStepFields()) }
+}
+
+fn NewRetouchUndoStep(label String) RetouchUndoStep {
+    const made = freshRetouchUndoStep()
+    made.SetLabel(strings.Copy(label))
+    made
+}
+
+struct retouchDocumentData {
+    layers cells.List<RetouchLayer>
+    selection samples.Singles
+    composite rasters.FloatImage
+    sourceFile platform.File
+    sourceEdit String
+    undoStack cells.List<RetouchUndoStep>
+    redoStack cells.List<RetouchUndoStep>
+    textCache cells.Map<String, rasters.FloatImage>
+    textKeys cells.Map<String, String>
+    embedCache cells.Map<String, rasters.FloatImage>
+    width i32
+    height i32
+    modifications i32
+    changedEvent cells.Signal<retouchDocumentChanged>
+    structureChangedEvent cells.Signal<bool>
+}
+
+struct RetouchDocument implements cells.Handle<RetouchDocument> {
+    cell cells.Cell<retouchDocumentData>
+
+    fn Clone(self) RetouchDocument { RetouchDocument { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchDocument) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Layers(self) cells.List<RetouchLayer> { cells.Read(self.cell, fn(data retouchDocumentData) cells.List<RetouchLayer> { data.layers.Clone() }) }
+
+    fn SetLayers(self, value cells.List<RetouchLayer>) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.layers = value.Clone() }) }
+
+    fn Selection(self) samples.Singles { cells.Read(self.cell, fn(data retouchDocumentData) samples.Singles { data.selection.Clone() }) }
+
+    fn SetSelection(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.selection = value.Clone() }) }
+
+    fn Composite(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchDocumentData) rasters.FloatImage { data.composite.Clone() }) }
+
+    fn SetComposite(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.composite = value.Clone() }) }
+
+    fn SourceFile(self) platform.File { cells.Read(self.cell, fn(data retouchDocumentData) platform.File { data.sourceFile.Clone() }) }
+
+    fn SetSourceFile(self, value platform.File) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.sourceFile = value.Clone() }) }
+
+    fn SourceEdit(self) String { cells.Read(self.cell, fn(data retouchDocumentData) String { strings.Copy(data.sourceEdit) }) }
+
+    fn SetSourceEdit(self, value String) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.sourceEdit = strings.Copy(value) }) }
+
+    fn UndoStack(self) cells.List<RetouchUndoStep> { cells.Read(self.cell, fn(data retouchDocumentData) cells.List<RetouchUndoStep> { data.undoStack.Clone() }) }
+
+    fn SetUndoStack(self, value cells.List<RetouchUndoStep>) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.undoStack = value.Clone() }) }
+
+    fn RedoStack(self) cells.List<RetouchUndoStep> { cells.Read(self.cell, fn(data retouchDocumentData) cells.List<RetouchUndoStep> { data.redoStack.Clone() }) }
+
+    fn SetRedoStack(self, value cells.List<RetouchUndoStep>) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.redoStack = value.Clone() }) }
+
+    fn TextCache(self) cells.Map<String, rasters.FloatImage> { cells.Read(self.cell, fn(data retouchDocumentData) cells.Map<String, rasters.FloatImage> { data.textCache.Clone() }) }
+
+    fn SetTextCache(self, value cells.Map<String, rasters.FloatImage>) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.textCache = value.Clone() }) }
+
+    fn TextKeys(self) cells.Map<String, String> { cells.Read(self.cell, fn(data retouchDocumentData) cells.Map<String, String> { data.textKeys.Clone() }) }
+
+    fn SetTextKeys(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.textKeys = value.Clone() }) }
+
+    fn EmbedCache(self) cells.Map<String, rasters.FloatImage> { cells.Read(self.cell, fn(data retouchDocumentData) cells.Map<String, rasters.FloatImage> { data.embedCache.Clone() }) }
+
+    fn SetEmbedCache(self, value cells.Map<String, rasters.FloatImage>) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.embedCache = value.Clone() }) }
+
+    fn Width(self) i32 { cells.Read(self.cell, fn(data retouchDocumentData) i32 { data.width }) }
+
+    fn SetWidth(self, value i32) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.width = value }) }
+
+    fn Height(self) i32 { cells.Read(self.cell, fn(data retouchDocumentData) i32 { data.height }) }
+
+    fn SetHeight(self, value i32) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.height = value }) }
+
+    fn Modifications(self) i32 { cells.Read(self.cell, fn(data retouchDocumentData) i32 { data.modifications }) }
+
+    fn SetModifications(self, value i32) void { self.cell.Edit(fn(&data retouchDocumentData) void capture(value) { data.modifications = value }) }
+
+    fn OnChanged(self, $handler fn(i32, i32, i32, i32) void) u64 { cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<retouchDocumentChanged> { data.changedEvent.Clone() }).Connect(fn(value retouchDocumentChanged) void capture($handler) { handler(value.x, value.y, value.w, value.h) }) }
+
+    fn EmitChanged(self, x i32, y i32, w i32, h i32) void { cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<retouchDocumentChanged> { data.changedEvent.Clone() }).Emit(retouchDocumentChanged { x = x y = y w = w h = h }) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<retouchDocumentChanged> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn OnStructureChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<bool> { data.structureChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitStructureChanged(self) void { cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<bool> { data.structureChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetStructureChanged(self, id u64) void { cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<bool> { data.structureChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<retouchDocumentChanged> { data.changedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchDocumentData) cells.Signal<bool> { data.structureChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn CanUndo(self) bool {
+        return self.UndoStack().Size() > 0
+    }
+
+    fn CanRedo(self) bool {
+        return self.RedoStack().Size() > 0
+    }
+
+    fn SnapshotStructure(self) cells.List<RetouchLayer> {
+        const list = cells.Handles<RetouchLayer>()
+        for l in self.Layers().Items() {
+            list.Add(l.ShallowCopy())
+        }
+        return list
+    }
+
+    fn Push(self, step RetouchUndoStep) void {
+        self.UndoStack().Add(step.Clone())
+        if self.UndoStack().Size() > 60 {
+            discard self.UndoStack().RemoveAt(0)
+        }
+        self.RedoStack().Clear()
+        self.SetModifications(self.Modifications() + 1)
+    }
+
+    fn RecordStructure(self, label String) void {
+        const step = NewRetouchUndoStep(label)
+        step.SetStructure(self.SnapshotStructure())
+        step.SetSelection(self.Selection().Copy() if !self.Selection().IsNull() else samples.NoSingles())
+        step.SetHasSelection(true)
+        self.Push(step)
+    }
+
+    fn RecordSelection(self, label String) void {
+        const step = NewRetouchUndoStep(label)
+        step.SetSelection(self.Selection().Copy() if !self.Selection().IsNull() else samples.NoSingles())
+        step.SetHasSelection(true)
+        self.Push(step)
+    }
+
+    fn RecordPixels(self, layer RetouchLayer, x i32, y i32, w i32, h i32) void {
+        var x2 = x
+        var y2 = y
+        var w2 = w
+        var h2 = h
+        const step = NewRetouchUndoStep(i18n.TrIn("singularity-photos", "Paint"))
+        step.SetPixelLayer(layer.Clone())
+        RetouchDocumentClipRect(&x2, &y2, &w2, &h2, layer.Pixels().Width(), layer.Pixels().Height())
+        if w2 <= 0 || h2 <= 0 return
+        step.SetRx(x2)
+        step.SetRy(y2)
+        step.SetRegion(layer.Pixels().Cropped(x2, y2, w2, h2))
+        self.Push(step)
+    }
+
+    fn PushPixelStep(self, layer RetouchLayer, x i32, y i32, before rasters.FloatImage) void {
+        const step = NewRetouchUndoStep(i18n.TrIn("singularity-photos", "Paint"))
+        step.SetPixelLayer(layer.Clone())
+        step.SetRx(x)
+        step.SetRy(y)
+        step.SetRegion(before.Clone())
+        self.Push(step)
+    }
+
+    fn PushMaskStep(self, layer RetouchLayer, x i32, y i32, w i32, h i32, before samples.Singles) void {
+        const step = NewRetouchUndoStep(i18n.TrIn("singularity-photos", "Mask"))
+        step.SetPixelLayer(layer.Clone())
+        step.SetMaskStep(true)
+        step.SetRx(x)
+        step.SetRy(y)
+        step.SetRegion(rasters.NewFloatImage(w, h))
+        step.SetMaskRegion(before.Copy())
+        self.Push(step)
+    }
+
+    fn RecordMask(self, layer RetouchLayer, x i32, y i32, w i32, h i32) void {
+        var x2 = x
+        var y2 = y
+        var w2 = w
+        var h2 = h
+        const step = NewRetouchUndoStep(i18n.TrIn("singularity-photos", "Mask"))
+        step.SetPixelLayer(layer.Clone())
+        step.SetMaskStep(true)
+        RetouchDocumentClipRect(&x2, &y2, &w2, &h2, self.Width(), self.Height())
+        if w2 <= 0 || h2 <= 0 return
+        step.SetRx(x2)
+        step.SetRy(y2)
+        if layer.Mask().IsNull() {
+            layer.SetMask(self.FullPlane(1.0))
+        }
+        step.SetMaskRegion(RetouchDocumentCropPlane(layer.Mask(), self.Width(), x2, y2, w2, h2))
+        step.SetRegion(rasters.NewFloatImage(w2, h2))
+        self.Push(step)
+    }
+
+    fn FullPlane(self, v f64) samples.Singles {
+        const p = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(self.Width()), values.UlongOfI32(self.Height()))))
+        if v != 0.0 {
+            var i u64 = 0
+            while i < values.UlongOfI32(p.Size()) {
+                p.Set(values.IntOfU64(i), v)
+                i = values.AddU64(i, 1)
+            }
+        }
+        return p.Copy()
+    }
+
+    fn Swap(self, step RetouchUndoStep) RetouchUndoStep {
+        const inverse = NewRetouchUndoStep(step.Label())
+        if !step.Structure().IsNull() {
+            inverse.SetStructure(self.SnapshotStructure())
+            self.Layers().Clear()
+            self.Layers().AddAll(step.Structure())
+        }
+        if step.HasSelection() {
+            inverse.SetHasSelection(true)
+            inverse.SetSelection(self.Selection().Copy())
+            self.SetSelection(step.Selection().Copy())
+        }
+        if !step.PixelLayer().IsNull() {
+            inverse.SetPixelLayer(step.PixelLayer())
+            inverse.SetRx(step.Rx())
+            inverse.SetRy(step.Ry())
+            inverse.SetMaskStep(step.MaskStep())
+            if step.MaskStep() {
+                const w = step.Region().Width()
+                const h = step.Region().Height()
+                inverse.SetRegion(step.Region())
+                inverse.SetMaskRegion(RetouchDocumentCropPlane(step.PixelLayer().Mask(), self.Width(), step.Rx(), step.Ry(), w, h))
+                RetouchDocumentPastePlane(step.PixelLayer().Mask(), self.Width(), step.MaskRegion(), step.Rx(), step.Ry(), w, h)
+            } else {
+                inverse.SetRegion(step.PixelLayer().Pixels().Cropped(step.Rx(), step.Ry(), step.Region().Width(), step.Region().Height()))
+                step.PixelLayer().Pixels().Paste(step.Region(), step.Rx(), step.Ry())
+            }
+        }
+        return inverse
+    }
+
+    fn Undo(self) void {
+        if self.UndoStack().Size() == 0 return
+        const step = self.UndoStack().RemoveAt(self.UndoStack().Size() - 1)
+        self.RedoStack().Add(self.Swap(step))
+        self.SetModifications(self.Modifications() + 1)
+        self.AfterHistory(step)
+    }
+
+    fn Redo(self) void {
+        if self.RedoStack().Size() == 0 return
+        const step = self.RedoStack().RemoveAt(self.RedoStack().Size() - 1)
+        self.UndoStack().Add(self.Swap(step))
+        self.SetModifications(self.Modifications() + 1)
+        self.AfterHistory(step)
+    }
+
+    fn AfterHistory(self, step RetouchUndoStep) void {
+        if !step.Structure().IsNull() {
+            self.EmitStructureChanged()
+        }
+        self.Recomposite()
+    }
+
+    fn MarkModified(self) void {
+        self.SetModifications(self.Modifications() + 1)
+    }
+
+    fn Find(self, id String, list cells.List<RetouchLayer>) RetouchLayer {
+        const found = list.Clone()
+        for l in (found.Clone() if !found.IsNull() else self.Layers()).Items() {
+            if l.IdValue() == id return l.Clone()
+            const c = self.Find(id, l.Children())
+            if !c.IsNull() return c.Clone()
+        }
+        return NoRetouchLayer()
+    }
+
+    fn ParentList(self, layer RetouchLayer, list cells.List<RetouchLayer>) cells.List<RetouchLayer> {
+        const found = list.Clone()
+        const l = found.Clone() if !found.IsNull() else self.Layers()
+        if l.Contains(layer) return l
+        for c in l.Items() {
+            const found2 = self.ParentList(layer, c.Children())
+            if !found2.IsNull() return found2.Clone()
+        }
+        return cells.NullList<RetouchLayer>()
+    }
+
+    fn FlattenList(self, outList cells.List<RetouchLayer>, depth i32, depths cells.List<i32>, list cells.List<RetouchLayer>) void {
+        const found = list.Clone()
+        const l = found.Clone() if !found.IsNull() else self.Layers()
+        for i in range(l.Size() - 1, 0 - 1, -1) {
+            outList.Add(l.At(i))
+            depths.Add(depth)
+            if l.At(i).Kind() == RetouchLayerKind.Group && l.At(i).Expanded() {
+                self.FlattenList(outList, depth + 1, depths, l.At(i).Children())
+            }
+        }
+    }
+
+    fn InvalidateLayer(self, layer RetouchLayer) void {
+        discard self.TextCache().Unset(layer.IdValue())
+        discard self.EmbedCache().Unset(layer.IdValue())
+    }
+
+    fn Recomposite(self) void {
+        self.CompositeRect(0, 0, self.Width(), self.Height())
+        self.EmitChanged(0, 0, self.Width(), self.Height())
+    }
+
+    fn UpdateRect(self, x i32, y i32, w i32, h i32) void {
+        var x2 = x
+        var y2 = y
+        var w2 = w
+        var h2 = h
+        RetouchDocumentClipRect(&x2, &y2, &w2, &h2, self.Width(), self.Height())
+        if w2 <= 0 || h2 <= 0 return
+        self.CompositeRect(x2, y2, w2, h2)
+        self.EmitChanged(x2, y2, w2, h2)
+    }
+
+    fn TextPixels(self, layer RetouchLayer) rasters.FloatImage {
+        if layer.Text().IsNull() return rasters.NoFloatImage()
+        const key = layer.Text().ToJson()
+        if self.TextCache().Has(layer.IdValue()) && cells.IsText(self.TextKeys().Get(layer.IdValue()), key) return values.ValueOr<rasters.FloatImage>(self.TextCache().Get(layer.IdValue()), rasters.NoFloatImage())
+        const img = layer.Text().Render(self.Width(), self.Height())
+        self.TextCache().Set(layer.IdValue(), img.Clone())
+        self.TextKeys().Set(layer.IdValue(), strings.Copy(key))
+        return img
+    }
+
+    fn EmbedPixels(self, layer RetouchLayer) rasters.FloatImage {
+        if self.EmbedCache().Has(layer.IdValue()) return values.ValueOr<rasters.FloatImage>(self.EmbedCache().Get(layer.IdValue()), rasters.NoFloatImage())
+        if layer.SourceUri() == "" return layer.Pixels()
+        var failure Option<values.Fault> = .None
+        while true {
+            const file = platform.FileForUri(layer.SourceUri())
+            const got = CodecsLoad(file, 0) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const photo = got.Clone()
+            var chosen EditParams = NoEditParams()
+            if layer.SourceEdit() != "" {
+                const got2 = EditParamsFromJson(layer.SourceEdit()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                chosen = got2.Clone()
+            } else {
+                chosen = NoEditParams()
+            }
+            var img = RetouchDevelopRender(photo, chosen)
+            if numeric.Abs(layer.EmbedScale() - 1.0) > 1e-6 {
+                img = img.Resized(numeric.MaxInt(1, values.IntOfF64(f64.From(img.Width()) * layer.EmbedScale())), numeric.MaxInt(1, values.IntOfF64(f64.From(img.Height()) * layer.EmbedScale())))
+            }
+            self.EmbedCache().Set(layer.IdValue(), img.Clone())
+            layer.SetPixels(img.Clone())
+            return img
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Retouch: cannot render embedded photo: " + e.Message)
+                return layer.Pixels()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn LayerSource(self, layer RetouchLayer) rasters.FloatImage {
+        const subject = layer.Kind()
+        match subject {
+            Text: {
+                return self.TextPixels(layer)
+            }
+            Embedded: {
+                return self.EmbedPixels(layer)
+            }
+            _: {
+                return layer.Pixels()
+            }
+        }
+    }
+
+    fn CompositeRect(self, rx i32, ry i32, rw i32, rh i32) void {
+        const canvas = rasters.NewFloatImage(rw, rh)
+        canvas.Fill(0.0, 0.0, 0.0, 0.0)
+        self.CompositeList(self.Layers(), canvas, rx, ry)
+        EncodedToWorking(canvas, 0, 0, -1, -1)
+        self.Composite().Paste(canvas, rx, ry)
+    }
+
+    fn CompositeList(self, list cells.List<RetouchLayer>, canvas rasters.FloatImage, rx i32, ry i32) void {
+        for layer in list.Items() {
+            if !layer.Visible() continue
+            const mask = RetouchDocumentCropPlane(layer.Mask(), self.Width(), rx, ry, canvas.Width(), canvas.Height()) if layer.MaskEnabled() && !layer.Mask().IsNull() else samples.NoSingles()
+            const subject = layer.Kind()
+            match subject {
+                Group: {
+                    const sub = rasters.NewFloatImage(canvas.Width(), canvas.Height())
+                    sub.Fill(0.0, 0.0, 0.0, 0.0)
+                    self.CompositeList(layer.Children(), sub, rx, ry)
+                    rasters.Composite(canvas, sub, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
+                }
+                Adjustment: {
+                    while true {
+                        if layer.Adjustment().IsNull() break
+                        const adjusted = canvas.Copy()
+                        layer.Adjustment().ApplyEncoded(adjusted, 0, 0, adjusted.Width(), adjusted.Height())
+                        rasters.Composite(canvas, adjusted, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
+                        break
+                    }
+                }
+                _: {
+                    while true {
+                        const src = self.LayerSource(layer)
+                        if src.IsNull() break
+                        const lx = layer.X() if layer.Kind() == RetouchLayerKind.Raster || layer.Kind() == RetouchLayerKind.Embedded else 0
+                        const ly = layer.Y() if layer.Kind() == RetouchLayerKind.Raster || layer.Kind() == RetouchLayerKind.Embedded else 0
+                        var sx = rx - lx
+                        var sy = ry - ly
+                        var sw = canvas.Width()
+                        var sh = canvas.Height()
+                        var ox = 0
+                        var oy = 0
+                        if sx < 0 {
+                            ox = -sx
+                            sw += sx
+                            sx = 0
+                        }
+                        if sy < 0 {
+                            oy = -sy
+                            sh += sy
+                            sy = 0
+                        }
+                        sw = numeric.MinInt(sw, src.Width() - sx)
+                        sh = numeric.MinInt(sh, src.Height() - sy)
+                        if sw <= 0 || sh <= 0 break
+                        const piece = src.Cropped(sx, sy, sw, sh)
+                        WorkingToEncoded(piece, 0, 0, -1, -1)
+                        const pieceMask = RetouchDocumentCropPlane(mask, canvas.Width(), ox, oy, sw, sh) if !mask.IsNull() else samples.NoSingles()
+                        rasters.Composite(canvas, piece, ox, oy, layer.Mode(), layer.Opacity(), pieceMask, false)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    fn Flatten(self) rasters.FloatImage {
+        return self.Composite().Copy()
+    }
+
+    fn AddLayer(self, layer RetouchLayer, above RetouchLayer) void {
+        var chosen cells.List<RetouchLayer> = cells.NullList<RetouchLayer>()
+        if !above.IsNull() {
+            const found = self.ParentList(above, cells.NullList<RetouchLayer>())
+            chosen = found.Clone() if !found.IsNull() else self.Layers()
+        } else {
+            chosen = self.Layers()
+        }
+        const list = chosen.Clone()
+        const index = list.IndexOf(above) + 1 if !above.IsNull() else list.Size()
+        list.Insert(numeric.MaxInt(0, index), layer.Clone())
+    }
+
+    fn RemoveLayer(self, layer RetouchLayer) void {
+        const list = self.ParentList(layer, cells.NullList<RetouchLayer>())
+        if !list.IsNull() {
+            discard list.Remove(layer)
+        }
+        self.InvalidateLayer(layer)
+    }
+
+    fn MoveLayer(self, layer RetouchLayer, delta i32) bool {
+        const list = self.ParentList(layer, cells.NullList<RetouchLayer>())
+        if list.IsNull() return false
+        const i = list.IndexOf(layer)
+        const j = i + delta
+        if j < 0 || j >= list.Size() return false
+        discard list.RemoveAt(i)
+        list.Insert(j, layer.Clone())
+        return true
+    }
+
+    fn LayerBelow(self, layer RetouchLayer) RetouchLayer {
+        const list = self.ParentList(layer, cells.NullList<RetouchLayer>())
+        if list.IsNull() return NoRetouchLayer()
+        const i = list.IndexOf(layer)
+        return list.At(i - 1) if i > 0 else NoRetouchLayer()
+    }
+
+    fn RenderLayerPixels(self, layer RetouchLayer) rasters.FloatImage {
+        const canvas = rasters.NewFloatImage(self.Width(), self.Height())
+        canvas.Fill(0.0, 0.0, 0.0, 0.0)
+        const list = cells.Handles<RetouchLayer>()
+        const copy = layer.ShallowCopy()
+        copy.SetVisible(true)
+        copy.SetOpacity(1.0)
+        copy.SetMode(rasters.BlendMode.Normal)
+        copy.SetMask(samples.NoSingles())
+        list.Add(copy.Clone())
+        self.CompositeList(list, canvas, 0, 0)
+        EncodedToWorking(canvas, 0, 0, -1, -1)
+        return canvas
+    }
+
+    fn MergeDown(self, layer RetouchLayer) RetouchLayer {
+        const below = self.LayerBelow(layer)
+        if below.IsNull() || below.Kind() != RetouchLayerKind.Raster || below.Pixels().IsNull() return NoRetouchLayer()
+        const list = self.ParentList(layer, cells.NullList<RetouchLayer>())
+        const baseImg = rasters.NewFloatImage(self.Width(), self.Height())
+        baseImg.Fill(0.0, 0.0, 0.0, 0.0)
+        const pair = cells.Handles<RetouchLayer>()
+        const b = below.ShallowCopy()
+        b.SetOpacity(1.0)
+        b.SetMode(rasters.BlendMode.Normal)
+        b.SetVisible(true)
+        pair.Add(b.Clone())
+        pair.Add(layer.Clone())
+        self.CompositeList(pair, baseImg, 0, 0)
+        EncodedToWorking(baseImg, 0, 0, -1, -1)
+        below.SetPixels(baseImg.Clone())
+        below.SetMask(samples.NoSingles())
+        below.SetX(0)
+        below.SetY(0)
+        discard list.Remove(layer)
+        self.InvalidateLayer(layer)
+        return below
+    }
+
+    fn FlattenToLayer(self) RetouchLayer {
+        const layer = NewRetouchLayer(i18n.TrIn("singularity-photos", "Background"), RetouchLayerKind.Raster)
+        layer.SetPixels(self.Composite().Copy())
+        return layer
+    }
+
+    fn StampVisible(self) RetouchLayer {
+        const layer = NewRetouchLayer(i18n.TrIn("singularity-photos", "Merged"), RetouchLayerKind.Raster)
+        layer.SetPixels(self.Composite().Copy())
+        return layer
+    }
+}
+
+fn NoRetouchDocument() RetouchDocument { RetouchDocument { cell = cells.NullCell<retouchDocumentData>() } }
+
+fn retouchDocumentFields() retouchDocumentData {
+
+    retouchDocumentData {
+        layers = cells.Handles<RetouchLayer>()
+        selection = samples.NoSingles()
+        composite = rasters.NoFloatImage()
+        sourceFile = platform.NoFile()
+        sourceEdit = ""
+        undoStack = cells.Handles<RetouchUndoStep>()
+        redoStack = cells.Handles<RetouchUndoStep>()
+        textCache = cells.TextMap<rasters.FloatImage>(fn(value rasters.FloatImage) rasters.FloatImage { value.Clone() })
+        textKeys = cells.TextTable()
+        embedCache = cells.TextMap<rasters.FloatImage>(fn(value rasters.FloatImage) rasters.FloatImage { value.Clone() })
+        width = 0
+        height = 0
+        modifications = 0
+        changedEvent = cells.NewSignal<retouchDocumentChanged>()
+        structureChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshRetouchDocument() RetouchDocument {
+
+    RetouchDocument { cell = cells.NewCell(retouchDocumentFields()) }
+}
+
+fn NewRetouchDocument(width i32, height i32) RetouchDocument {
+    const made = freshRetouchDocument()
+    made.SetWidth(width)
+    made.SetHeight(height)
+    made.SetComposite(rasters.NewFloatImage(width, height))
+    made
+}
+
+fn RetouchDocumentFromImage(image rasters.FloatImage, name String) RetouchDocument {
+    const doc = NewRetouchDocument(image.Width(), image.Height())
+    const layer = NewRetouchLayer(name, RetouchLayerKind.Raster)
+    layer.SetPixels(image.Clone())
+    doc.Layers().Add(layer.Clone())
+    doc.Recomposite()
+    return doc
+}
+
+fn RetouchDocumentOpen(f platform.File) Result<RetouchDocument, values.Fault> {
+    const name = values.Down(cells.Or(f.GetBasename(), ""))
+    var data = values.NoOctets()
+    if strings.EndsWith(name, ".ora") {
+        const got = values.ReadFile(cells.OrEmpty(f.GetPath())) else fault { return .Err(fault) }
+        data = got.Clone()
+        const got2 = RetouchOraLoad(data) else fault { return .Err(fault) }
+        return .Ok(got2.Clone())
+    }
+    if strings.EndsWith(name, ".psd") {
+        const got = values.ReadFile(cells.OrEmpty(f.GetPath())) else fault { return .Err(fault) }
+        data = got.Clone()
+        const got2 = RetouchPsdRead(data) else fault { return .Err(fault) }
+        const psd = got2.Clone()
+        psd.SetSourceFile(f.Clone())
+        return .Ok(psd)
+    }
+    const got = CodecsLoad(f, 0) else fault { return .Err(fault) }
+    const photo = got.Clone()
+    var edits = EditStoreLoad(f, "")
+    var editJson = ""
+    if !edits.IsNull() && edits.IsIdentity() {
+        edits = NoEditParams()
+    }
+    if !edits.IsNull() {
+        editJson = edits.ToJson(false)
+    }
+    const image = RetouchDevelopRender(photo, edits)
+    const doc = RetouchDocumentFromImage(image, i18n.TrIn("singularity-photos", "Background"))
+    doc.SetSourceFile(f.Clone())
+    doc.SetSourceEdit(strings.Copy(editJson))
+    return .Ok(doc)
+}
+
+fn RetouchDocumentClipRect(&x i32, &y i32, &w i32, &h i32, maxw i32, maxh i32) void {
+    const x1 = numeric.MinInt(maxw, x + w)
+    const y1 = numeric.MinInt(maxh, y + h)
+    x = numeric.MaxInt(0, x)
+    y = numeric.MaxInt(0, y)
+    w = x1 - x
+    h = y1 - y
+}
+
+fn RetouchDocumentCropPlane(plane samples.Singles, pw i32, x i32, y i32, w i32, h i32) samples.Singles {
+    const outPlane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    for yy in range(0, h, 1) {
+        for xx in range(0, w, 1) {
+            outPlane.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(yy), values.UlongOfI32(w)), values.UlongOfI32(xx))), plane.At(values.IntOfU64(values.AddU64(values.AddU64(values.MulU64(values.UlongOfI32(y + yy), values.UlongOfI32(pw)), values.UlongOfI32(x)), values.UlongOfI32(xx)))))
+        }
+    }
+    return outPlane.Copy()
+}
+
+fn RetouchDocumentPastePlane(plane samples.Singles, pw i32, region samples.Singles, x i32, y i32, w i32, h i32) void {
+    for row in range(0, h, 1) { plane.Write((y + row) * pw + x, region, row * w, w) }
+}
+
+fn RetouchDevelopRender(photo DecodedPhoto, p EditParams) rasters.FloatImage {
+    if p.IsNull() && !photo.IsRaw() return photo.Image()
+    const found = p.Clone()
+    return DevelopPipelineRender(photo, found.Clone() if !found.IsNull() else NewEditParams(), NewRenderOptions(), NoDevelopCache())
+}
+

@@ -1,0 +1,83 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.platform
+import sinty.rasters
+import sinty.values
+import sit
+
+struct renderedPhotoData {
+    image rasters.FloatImage
+    meta model.PhotoMetadata
+    source platform.File
+}
+
+struct RenderedPhoto implements cells.Handle<RenderedPhoto> {
+    cell cells.Cell<renderedPhotoData>
+
+    fn Clone(self) RenderedPhoto { RenderedPhoto { cell = self.cell.Clone() } }
+
+    fn Same(self, other RenderedPhoto) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Image(self) rasters.FloatImage { cells.Read(self.cell, fn(data renderedPhotoData) rasters.FloatImage { data.image.Clone() }) }
+
+    fn SetImage(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data renderedPhotoData) void capture(value) { data.image = value.Clone() }) }
+
+    fn Meta(self) model.PhotoMetadata { cells.Read(self.cell, fn(data renderedPhotoData) model.PhotoMetadata { data.meta.Clone() }) }
+
+    fn SetMeta(self, value model.PhotoMetadata) void { self.cell.Edit(fn(&data renderedPhotoData) void capture(value) { data.meta = value.Clone() }) }
+
+    fn Source(self) platform.File { cells.Read(self.cell, fn(data renderedPhotoData) platform.File { data.source.Clone() }) }
+
+    fn SetSource(self, value platform.File) void { self.cell.Edit(fn(&data renderedPhotoData) void capture(value) { data.source = value.Clone() }) }
+}
+
+fn NoRenderedPhoto() RenderedPhoto { RenderedPhoto { cell = cells.NullCell<renderedPhotoData>() } }
+
+fn renderedPhotoFields() renderedPhotoData {
+
+    renderedPhotoData {
+        image = rasters.NoFloatImage()
+        meta = model.NoPhotoMetadata()
+        source = platform.NoFile()
+    }
+}
+
+fn freshRenderedPhoto() RenderedPhoto {
+
+    RenderedPhoto { cell = cells.NewCell(renderedPhotoFields()) }
+}
+
+fn NewRenderedPhoto(source platform.File, image rasters.FloatImage, meta model.PhotoMetadata) RenderedPhoto {
+    const made = freshRenderedPhoto()
+    made.SetSource(source.Clone())
+    made.SetImage(image.Clone())
+    made.SetMeta(meta.Clone())
+    made
+}
+
+fn OutputRenderRender(file platform.File, maxSide i32) Result<RenderedPhoto, values.Fault> {
+    const got = model.CodecsLoad(file, maxSide) else fault { return .Err(fault) }
+    const photo = got.Clone()
+    const p = model.EditStoreLoad(file, "")
+    var image = rasters.NoFloatImage()
+    if p.IsNull() || p.IsIdentity() {
+        image = photo.Image()
+    } else {
+        const options = model.NewRenderOptions()
+        options.SetMaxSide(maxSide)
+        image = model.DevelopPipelineRender(photo, p, options, model.NoDevelopCache())
+    }
+    return .Ok(NewRenderedPhoto(file, image, photo.Meta()))
+}
+
+fn Thumbnail(file platform.File, maxSide i32) Result<sit.Texture, values.Fault> {
+    const got = OutputRenderRender(file, maxSide) else fault { return .Err(fault) }
+    const r = got.Clone()
+    return .Ok(model.ToDisplayTexture(r.Image().ScaledToFit(maxSide), rasters.NoColorTransform()))
+}

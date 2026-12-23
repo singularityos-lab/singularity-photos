@@ -1,0 +1,519 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct exportProgressData {
+    run fn(i32, i32, platform.File) void
+}
+
+struct ExportProgress implements cells.Handle<ExportProgress> {
+    cell cells.Cell<exportProgressData>
+
+    fn Clone(self) ExportProgress { ExportProgress { cell = self.cell.Clone() } }
+
+    fn Same(self, other ExportProgress) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, done i32, total i32, current platform.File) void { self.cell.With(fn(data exportProgressData) void capture(done, total, current) { runExportProgress(data.run, done, total, current) }) }
+}
+
+fn NoExportProgress() ExportProgress { ExportProgress { cell = cells.NullCell<exportProgressData>() } }
+
+fn NewExportProgress($run fn(i32, i32, platform.File) void) ExportProgress { ExportProgress { cell = cells.NewCell<exportProgressData>(exportProgressData { run = run }) } }
+
+fn runExportProgress(call fn(i32, i32, platform.File) void, done i32, total i32, current platform.File) void { call(done, total, current) }
+
+struct exportResultData {
+    source platform.File
+    target platform.File
+    error String
+    skipped bool
+}
+
+struct ExportResult implements cells.Handle<ExportResult> {
+    cell cells.Cell<exportResultData>
+
+    fn Clone(self) ExportResult { ExportResult { cell = self.cell.Clone() } }
+
+    fn Same(self, other ExportResult) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Source(self) platform.File { cells.Read(self.cell, fn(data exportResultData) platform.File { data.source.Clone() }) }
+
+    fn SetSource(self, value platform.File) void { self.cell.Edit(fn(&data exportResultData) void capture(value) { data.source = value.Clone() }) }
+
+    fn Target(self) platform.File { cells.Read(self.cell, fn(data exportResultData) platform.File { data.target.Clone() }) }
+
+    fn SetTarget(self, value platform.File) void { self.cell.Edit(fn(&data exportResultData) void capture(value) { data.target = value.Clone() }) }
+
+    fn Error(self) String { cells.Read(self.cell, fn(data exportResultData) String { strings.Copy(data.error) }) }
+
+    fn SetError(self, value String) void { self.cell.Edit(fn(&data exportResultData) void capture(value) { data.error = strings.Copy(value) }) }
+
+    fn Skipped(self) bool { cells.Read(self.cell, fn(data exportResultData) bool { data.skipped }) }
+
+    fn SetSkipped(self, value bool) void { self.cell.Edit(fn(&data exportResultData) void capture(value) { data.skipped = value }) }
+
+    fn Ok(self) bool {
+        return self.Error() == "" && !self.Target().IsNull()
+    }
+}
+
+fn NoExportResult() ExportResult { ExportResult { cell = cells.NullCell<exportResultData>() } }
+
+fn exportResultFields() exportResultData {
+
+    exportResultData {
+        source = platform.NoFile()
+        target = platform.NoFile()
+        error = ""
+        skipped = false
+    }
+}
+
+fn freshExportResult() ExportResult {
+
+    ExportResult { cell = cells.NewCell(exportResultFields()) }
+}
+
+fn NewExportResult(source platform.File) ExportResult {
+    const made = freshExportResult()
+    made.SetSource(source.Clone())
+    made
+}
+
+fn TargetSize(s ExportSettings, w i32, h i32, &nw i32, &nh i32) void {
+    var f = 1.0
+    const subject = s.Resize()
+    if subject == "long" {
+        f = f64.From(s.ResizeWidth()) / f64.From(numeric.MaxInt(w, h))
+    }
+    if subject == "short" {
+        f = f64.From(s.ResizeWidth()) / f64.From(numeric.MinInt(w, h))
+    }
+    if subject == "megapixels" {
+        f = numeric.Sqrt(s.Megapixels() * 1000000.0 / (f64.From(w) * f64.From(h)))
+    }
+    if subject == "percent" {
+        f = s.Percent() / 100.0
+    }
+    if subject == "dimensions" {
+        f = numeric.Min(f64.From(s.ResizeWidth()) / f64.From(w), f64.From(s.ResizeHeight()) / f64.From(h))
+    }
+    if subject != "long" && subject != "short" && subject != "megapixels" && subject != "percent" && subject != "dimensions" {
+        f = 1.0
+    }
+    if s.NoEnlarge() && f > 1.0 {
+        f = 1.0
+    }
+    nw = numeric.MaxInt(1, values.IntOfF64(numeric.Round(f64.From(w) * f)))
+    nh = numeric.MaxInt(1, values.IntOfF64(numeric.Round(f64.From(h) * f)))
+}
+
+fn Sharpen(img rasters.FloatImage, target String, amount String, ppi i32) void {
+    if target == "none" return
+    var sigma = 0.0
+    var k = 0.0
+    if amount == "low" {
+        k = 0.35
+    }
+    if amount == "high" {
+        k = 1.0
+    }
+    if amount != "low" && amount != "high" {
+        k = 0.6
+    }
+    if target == "matte" {
+        sigma = numeric.Max(0.6, f64.From(ppi) / 300.0 * 1.1)
+        k *= 1.3
+    }
+    if target == "glossy" {
+        sigma = numeric.Max(0.5, f64.From(ppi) / 300.0 * 0.8)
+    }
+    if target != "matte" && target != "glossy" {
+        sigma = 0.6
+    }
+    const w = img.Width()
+    const lum = samples.NewSingles(values.IntOfU64(img.PixelCount()))
+    var i u64 = 0
+    while i < values.UlongOfI32(lum.Size()) {
+        const y = model.WorkingSpaceLuminance(img.Data().At(values.IntOfU64(values.MulU64(i, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))))
+        lum.Set(values.IntOfU64(i), rasters.LinearToSrgb(values.Single(numeric.Max(y, 0.0))))
+        i = values.AddU64(i, 1)
+    }
+    const blur = rasters.GaussianPlane(lum, w, img.Height(), sigma)
+    const amountF = values.Single(k)
+    const lum2 = lum.Clone()
+    const blur2 = blur.Clone()
+    const img2 = img.Clone()
+    rasters.Range(img.Height(), rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $lum2, amountF, $blur2, $img2) {
+        var i2 = values.MulU64(values.UlongOfI32(start), values.UlongOfI32(w))
+        while i2 < values.MulU64(values.UlongOfI32(end), values.UlongOfI32(w)) {
+            const e = lum2.At(values.IntOfU64(i2))
+            const sharp = numeric.Clamp(values.Single(e + values.Single(amountF * values.Single(e - blur2.At(values.IntOfU64(i2))))), 0.0, 1.0)
+            const linOld = rasters.SrgbToLinear(e)
+            const linNew = rasters.SrgbToLinear(sharp)
+            var ratio = values.Single(linNew / linOld) if linOld > 9.999999747378752e-06 else 1.0
+            ratio = numeric.Clamp(ratio, 0.0, 4.0)
+            for c in range(0, 3, 1) {
+                img2.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), values.UlongOfI32(c))), values.Single(img2.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), values.UlongOfI32(c)))) * ratio))
+            }
+            i2 = values.AddU64(i2, 1)
+        }
+    }), 8)
+}
+
+fn WatermarkLayer(s ExportSettings, width i32, height i32) rasters.FloatImage {
+    if !s.Watermark() return rasters.NoFloatImage()
+    const targetW = numeric.MaxInt(8, values.IntOfF64(f64.From(width) * s.WatermarkScale()))
+    var surface = drawing.NoPicture()
+    if s.WatermarkKind() == "image" && s.WatermarkImage() != "" {
+        var pb = drawing.NoPicture()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = drawing.OpenPictureFitting(s.WatermarkImage(), targetW, -1) else fault {
+                failure = .Some(fault)
+                break
+            }
+            pb = got.Clone()
+            break
+        }
+        match failure {
+            Some(e): {
+                return rasters.NoFloatImage()
+            }
+            None: {}
+        }
+        surface = drawing.NewPicture(pb.Width(), pb.Height())
+        const cr = surface.Canvas()
+        rasters.CairoSetSourcePixbuf(cr, pb, 0.0, 0.0)
+        cr.Paint()
+    } else {
+        const text = cells.Strip(s.WatermarkText())
+        if text == "" return rasters.NoFloatImage()
+        const probe = drawing.NewPicture(1, 1)
+        const layout = drawing.NewTextLayout(probe.Canvas())
+        const font = drawing.ParseFontSpec("Sans Semi-Bold")
+        font.SetAbsoluteSize(f64.From(64 * 1024))
+        layout.SetFont(font)
+        layout.SetText(text)
+        var lw = 0
+        var lh = 0
+        const size = layout.PixelSize()
+        lw = size.Width
+        lh = size.Height
+        const scale = f64.From(targetW) / f64.From(numeric.MaxInt(1, lw))
+        const sw = numeric.MaxInt(1, values.IntOfF64(numeric.Ceil(f64.From(lw) * scale))) + 4
+        const sh = numeric.MaxInt(1, values.IntOfF64(numeric.Ceil(f64.From(lh) * scale))) + 4
+        surface = drawing.NewPicture(sw, sh)
+        const cr = surface.Canvas()
+        cr.Scale(scale, scale)
+        const real = drawing.NewTextLayout(cr)
+        real.SetFont(font)
+        real.SetText(text)
+        cr.MoveTo(2.0 / scale, 2.0 / scale)
+        cr.SetSourceRgba(0.0, 0.0, 0.0, 0.45)
+        real.Show(cr)
+        cr.MoveTo(0.0, 0.0)
+        cr.SetSourceRgba(1.0, 1.0, 1.0, 1.0)
+        real.Show(cr)
+    }
+    const w = surface.Width()
+    const h = surface.Height()
+    const stride = unported("output_export_engine:137", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface?")
+    const px = unported("output_export_engine:138", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface?")
+    const img = rasters.NewFloatImage(w, h)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const o = y * stride + x * 4
+            const a = values.Single(f64.From(px.At(o + 3)) / 255.0)
+            const d = img.Offset(x, y)
+            if a <= 0.0 {
+                img.Data().Set(values.IntOfU64(values.AddU64(d, 3)), 0.0)
+                continue
+            }
+            img.Data().Set(values.IntOfU64(d), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o + 2)) / 255.0) / a)))
+            img.Data().Set(values.IntOfU64(values.AddU64(d, 1)), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o + 1)) / 255.0) / a)))
+            img.Data().Set(values.IntOfU64(values.AddU64(d, 2)), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o)) / 255.0) / a)))
+            img.Data().Set(values.IntOfU64(values.AddU64(d, 3)), a)
+        }
+    }
+    model.FromLinearSrgb(img)
+    return img
+}
+
+fn ApplyWatermark(img rasters.FloatImage, s ExportSettings) void {
+    const mark = WatermarkLayer(s, img.Width(), img.Height())
+    if mark.IsNull() return
+    const margin = numeric.MaxInt(4, values.IntOfF64(f64.From(numeric.MinInt(img.Width(), img.Height())) * 0.03))
+    var x = 0
+    var y = 0
+    const pos = s.WatermarkPosition()
+    if strings.EndsWith(pos, "left") {
+        x = margin
+    } else {
+        if strings.EndsWith(pos, "right") {
+            x = img.Width() - mark.Width() - margin
+        } else {
+            x = (img.Width() - mark.Width()) / 2
+        }
+    }
+    if strings.StartsWith(pos, "top") {
+        y = margin
+    } else {
+        if strings.StartsWith(pos, "bottom") {
+            y = img.Height() - mark.Height() - margin
+        } else {
+            y = (img.Height() - mark.Height()) / 2
+        }
+    }
+    rasters.Composite(img, mark, x, y, rasters.BlendMode.Normal, values.Single(s.WatermarkOpacity()), samples.NoSingles(), true)
+}
+
+fn OutputProfile(s ExportSettings) Result<rasters.IccProfile, values.Fault> {
+    if s.ColorSpace() == "custom" && s.IccPath() != "" {
+        const got = rasters.IccProfileFromFile(s.IccPath()) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+    const found = rasters.IccProfileBuiltin(s.ColorSpace())
+    return .Ok(found.Clone() if !found.IsNull() else rasters.IccProfileSrgb())
+}
+
+fn IntentOf(name String) rasters.RenderingIntent {
+    if name == "relative" return rasters.RenderingIntent.RelativeColorimetric
+    if name == "saturation" return rasters.RenderingIntent.Saturation
+    if name == "absolute" return rasters.RenderingIntent.AbsoluteColorimetric
+    return rasters.RenderingIntent.Perceptual
+}
+
+fn Prepare(photo RenderedPhoto, s ExportSettings) Result<WriteRequest, values.Fault> {
+    var img = photo.Image()
+    var nw = 0
+    var nh = 0
+    TargetSize(s, img.Width(), img.Height(), &nw, &nh)
+    if nw != img.Width() || nh != img.Height() {
+        img = img.Resized(nw, nh)
+    } else {
+        img = img.Copy()
+    }
+    if s.Filter() != "" {
+        PhotosPluginHostGetDefault().ApplyFilter(s.Filter(), img, s.FilterAmount())
+    }
+    Sharpen(img, s.Sharpen(), s.SharpenAmount(), s.Resolution())
+    ApplyWatermark(img, s)
+    const fmt = s.FormatInfo()
+    const r = NewWriteRequest(img)
+    r.SetFormat(s.Format())
+    r.SetBitDepth(s.EffectiveDepth())
+    r.SetQuality(s.Quality())
+    r.SetLossless(s.Lossless() && !fmt.IsNull() && fmt.CanLossless())
+    r.SetCompress(s.Compress())
+    r.SetPpi(s.Resolution())
+    if s.Format() == "dng" {
+        r.SetPixels(img.Clone())
+        r.SetMeta(model.NoPhotoMetadata() if s.Metadata() == "none" else photo.Meta())
+    } else {
+        if !fmt.IsNull() && fmt.Linear() {
+            const wide = s.ColorSpace() == "rec2020" || s.ColorSpace() == "linear-rec2020"
+            const prim = rasters.PrimariesRec2020() if wide else rasters.PrimariesRec709()
+            const pixels = img.Copy()
+            rasters.ApplyImage(rasters.PrimariesConversion(model.Primaries(), prim), pixels)
+            r.SetPixels(pixels.Clone())
+            r.SetPrimaries(.Some(prim))
+        } else {
+            const got = OutputProfile(s) else fault { return .Err(fault) }
+            const profile = got.Clone()
+            r.SetPixels(model.ToProfile(img, profile, IntentOf(s.Intent())))
+            r.SetIcc(profile.ToData())
+        }
+    }
+    const meta = model.EmbeddedMetadataBuild(photo.Meta(), s.Metadata(), nw, nh, s.Resolution())
+    r.SetExif(meta.ExifTiff().Copy())
+    r.SetXmp(meta.Xmp())
+    return .Ok(r)
+}
+
+fn Clean(s String) String {
+    const b = cells.NewWriter()
+    var c u32 = 0
+    var i = 0
+    while cells.NextChar(s, &i, &c) {
+        if c == 47 || c == 92 || c == 58 || c == 42 || c == 63 || c == 34 || c == 60 || c == 62 || c == 124 || c < 32 {
+            b.AppendChar(95)
+        } else {
+            b.AppendChar(c)
+        }
+    }
+    return cells.Strip(b.Text())
+}
+
+fn ExpandName(template String, source platform.File, meta model.PhotoMetadata, sequence i32, total i32) String {
+    const name = cells.Or(source.GetBasename(), "photo")
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    const stem = cells.Substring(name, 0, dot) if dot > 0 else strings.Copy(name)
+    const found = meta.DateTaken()
+    const date = found.Clone() if !found.IsNull() else platform.DateTimeNowLocal()
+    const digits = numeric.MaxInt(2, cells.Length(format.I32(total)))
+    const b = cells.NewWriter()
+    var i = 0
+    while i < cells.Length(template) {
+        if cells.ByteAt(template, i) == 123 {
+            const close = cells.IndexOfChar(template, 125, i)
+            if close > i {
+                var token = cells.Substring(template, i + 1, close - i - 1)
+                var arg = ""
+                const colon = cells.IndexOfChar(token, 58, 0)
+                if colon > 0 {
+                    arg = cells.Substring(token, colon + 1, -1)
+                    token = cells.Substring(token, 0, colon)
+                }
+                if token == "name" {
+                    b.Append(stem)
+                }
+                if token == "seq" {
+                    const width = numeric.ParseInt(arg) if arg != "" else digits
+                    b.Append(values.PadZero(format.I32(sequence), width))
+                }
+                if token == "date" {
+                    b.Append(date.Format("%Y-%m-%d"))
+                }
+                if token == "time" {
+                    b.Append(date.Format("%H%M%S"))
+                }
+                if token == "year" {
+                    b.Append(date.Format("%Y"))
+                }
+                if token == "month" {
+                    b.Append(date.Format("%m"))
+                }
+                if token == "day" {
+                    b.Append(date.Format("%d"))
+                }
+                if token == "camera" {
+                    b.Append(meta.CameraLabel())
+                }
+                if token == "title" {
+                    b.Append(meta.Title() if meta.Title() != "" else strings.Copy(stem))
+                }
+                if token == "rating" {
+                    b.Append(format.I32(meta.Rating()))
+                }
+                if token == "ext" {
+                    b.Append(cells.Substring(name, dot + 1, -1) if dot > 0 else "")
+                }
+                if token != "name" && token != "seq" && token != "date" && token != "time" && token != "year" && token != "month" && token != "day" && token != "camera" && token != "title" && token != "rating" && token != "ext" {
+                    b.Append(cells.Substring(template, i, close - i + 1))
+                }
+                i = close + 1
+                continue
+            }
+        }
+        b.Append(values.ByteText(cells.ByteAt(template, i)))
+        i += 1
+    }
+    const result = Clean(b.Text())
+    return strings.Copy(stem) if result == "" else strings.Copy(result)
+}
+
+fn DestinationDir(s ExportSettings, source platform.File) platform.File {
+    var dir = platform.NoFile()
+    if s.Destination() == "folder" && s.Folder() != "" {
+        dir = platform.FileForPath(s.Folder())
+    } else {
+        const found = source.GetParent()
+        dir = found.Clone() if !found.IsNull() else platform.FileForPath(values.HomeDirectory())
+    }
+    if cells.Strip(s.Subfolder()) != "" {
+        dir = dir.GetChild(Clean(s.Subfolder()))
+    }
+    return dir
+}
+
+fn ResolveTarget(dir platform.File, stem String, ext String, conflict String) platform.File {
+    var target = dir.GetChild(stem + "." + ext)
+    if !target.QueryExists() return target
+    if conflict == "overwrite" return target
+    if conflict == "skip" return platform.NoFile()
+    for n in range(2, 10000, 1) {
+        target = dir.GetChild(stem + "-" + format.I32(n) + "." + ext)
+        if !target.QueryExists() return target.Clone()
+    }
+    return platform.NoFile()
+}
+
+fn ExportOne(source platform.File, s ExportSettings, sequence i32, total i32) ExportResult {
+    const result = NewExportResult(source)
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = OutputRenderRender(source, 0) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const photo = got.Clone()
+        const got2 = Prepare(photo, s) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const request = got2.Clone()
+        const dir = DestinationDir(s, source)
+        discard values.MakeDirectories(cells.OrEmpty(dir.GetPath()))
+        const stem = ExpandName(s.Naming(), source, photo.Meta(), sequence, total)
+        const target = ResolveTarget(dir, stem, s.Extension(), s.Conflict())
+        if target.IsNull() {
+            result.SetSkipped(true)
+            return result
+        }
+        const partial = cells.OrEmpty(target.GetPath()) + ".part"
+        const done = ImageWritersWrite(request, partial) else fault {
+            failure = .Some(fault)
+            break
+        }
+        discard done
+        if values.RenameFile(partial, cells.OrEmpty(target.GetPath())) != 0 {
+            discard values.RemoveFile(partial)
+            failure = .Some(values.NewFault("GLib.IOError.FAILED", i18n.Fill1(i18n.TrIn("singularity-photos", "Cannot write %s"), cells.OrEmpty(target.GetBasename()))))
+            break
+        }
+        result.SetTarget(target.Clone())
+        break
+    }
+    match failure {
+        Some(e): {
+            result.SetError(strings.Copy(e.Message))
+        }
+        None: {}
+    }
+    return result
+}
+
+fn ExportEngineRun(files cells.List<platform.File>, s ExportSettings, cancellable streams.Cancellable, progress ExportProgress) cells.List<ExportResult> {
+    const results = cells.Handles<ExportResult>()
+    for i in range(0, files.Size(), 1) {
+        if !cancellable.IsNull() && cancellable.IsCancelled() break
+        if !progress.IsNull() {
+            progress.Call(i, files.Size(), files.At(i))
+        }
+        results.Add(ExportOne(files.At(i), s, s.SequenceStart() + i, files.Size()))
+    }
+    if !progress.IsNull() && files.Size() > 0 {
+        progress.Call(files.Size(), files.Size(), files.At(files.Size() - 1))
+    }
+    return results
+}

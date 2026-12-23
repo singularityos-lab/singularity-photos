@@ -1,0 +1,476 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.streams
+import sinty.values
+import std.bytes
+import std.format
+import std.text as strings
+
+struct writeRequestData {
+    pixels rasters.FloatImage
+    format String
+    bitDepth i32
+    quality i32
+    lossless bool
+    compress bool
+    ppi i32
+    icc values.Octets
+    exif values.Octets
+    xmp String
+    primaries Option<rasters.Primaries>
+    meta model.PhotoMetadata
+}
+
+struct WriteRequest implements cells.Handle<WriteRequest> {
+    cell cells.Cell<writeRequestData>
+
+    fn Clone(self) WriteRequest { WriteRequest { cell = self.cell.Clone() } }
+
+    fn Same(self, other WriteRequest) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Pixels(self) rasters.FloatImage { cells.Read(self.cell, fn(data writeRequestData) rasters.FloatImage { data.pixels.Clone() }) }
+
+    fn SetPixels(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.pixels = value.Clone() }) }
+
+    fn Format(self) String { cells.Read(self.cell, fn(data writeRequestData) String { strings.Copy(data.format) }) }
+
+    fn SetFormat(self, value String) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.format = strings.Copy(value) }) }
+
+    fn BitDepth(self) i32 { cells.Read(self.cell, fn(data writeRequestData) i32 { data.bitDepth }) }
+
+    fn SetBitDepth(self, value i32) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.bitDepth = value }) }
+
+    fn Quality(self) i32 { cells.Read(self.cell, fn(data writeRequestData) i32 { data.quality }) }
+
+    fn SetQuality(self, value i32) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.quality = value }) }
+
+    fn Lossless(self) bool { cells.Read(self.cell, fn(data writeRequestData) bool { data.lossless }) }
+
+    fn SetLossless(self, value bool) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.lossless = value }) }
+
+    fn Compress(self) bool { cells.Read(self.cell, fn(data writeRequestData) bool { data.compress }) }
+
+    fn SetCompress(self, value bool) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.compress = value }) }
+
+    fn Ppi(self) i32 { cells.Read(self.cell, fn(data writeRequestData) i32 { data.ppi }) }
+
+    fn SetPpi(self, value i32) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.ppi = value }) }
+
+    fn Icc(self) values.Octets { cells.Read(self.cell, fn(data writeRequestData) values.Octets { data.icc.Clone() }) }
+
+    fn SetIcc(self, value values.Octets) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.icc = value.Clone() }) }
+
+    fn Exif(self) values.Octets { cells.Read(self.cell, fn(data writeRequestData) values.Octets { data.exif.Clone() }) }
+
+    fn SetExif(self, value values.Octets) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.exif = value.Clone() }) }
+
+    fn Xmp(self) String { cells.Read(self.cell, fn(data writeRequestData) String { strings.Copy(data.xmp) }) }
+
+    fn SetXmp(self, value String) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.xmp = strings.Copy(value) }) }
+
+    fn Primaries(self) Option<rasters.Primaries> { cells.Read(self.cell, fn(data writeRequestData) Option<rasters.Primaries> { data.primaries }) }
+
+    fn SetPrimaries(self, value Option<rasters.Primaries>) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.primaries = value }) }
+
+    fn Meta(self) model.PhotoMetadata { cells.Read(self.cell, fn(data writeRequestData) model.PhotoMetadata { data.meta.Clone() }) }
+
+    fn SetMeta(self, value model.PhotoMetadata) void { self.cell.Edit(fn(&data writeRequestData) void capture(value) { data.meta = value.Clone() }) }
+}
+
+fn NoWriteRequest() WriteRequest { WriteRequest { cell = cells.NullCell<writeRequestData>() } }
+
+fn writeRequestFields() writeRequestData {
+
+    writeRequestData {
+        pixels = rasters.NoFloatImage()
+        format = "jpeg"
+        bitDepth = 8
+        quality = 90
+        lossless = false
+        compress = true
+        ppi = 300
+        icc = values.NewOctets(0)
+        exif = values.NewOctets(0)
+        xmp = ""
+        primaries = .None
+        meta = model.NoPhotoMetadata()
+    }
+}
+
+fn freshWriteRequest() WriteRequest {
+
+    WriteRequest { cell = cells.NewCell(writeRequestFields()) }
+}
+
+fn NewWriteRequest(pixels rasters.FloatImage) WriteRequest {
+    const made = freshWriteRequest()
+    made.SetPixels(pixels.Clone())
+    made
+}
+
+@threadlocal
+var crcTableKept cells.List<u32> = cells.NullList<u32>()
+
+fn CrcTable() cells.List<u32> { crcTableKept.With(fn(value cells.List<u32>) cells.List<u32> { value.Clone() }) }
+
+fn SetCrcTable(fresh cells.List<u32>) void {
+    crcTableKept.Edit(fn(&value cells.List<u32>) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn Crc(data values.Octets, start u32) u32 {
+    if CrcTable().IsNull() {
+        const items = cells.NewList<u32>(fn(value u32) u32 { value }, fn(left u32, right u32) bool { left == right })
+        items.Resize(256, 0)
+        const t = items.Clone()
+        var n u32 = 0
+        while n < 256 {
+            var c = n
+            for k in range(0, 8, 1) {
+                c = u32.From(0xEDB88320) ^ (c >> 1) if (c & 1) != 0 else c >> 1
+            }
+            t.Set(values.IntOfU32(n), c)
+            n = values.AddU32(n, 1)
+        }
+        SetCrcTable(t.Copy())
+    }
+    var c = start
+    for b in data.Items() {
+        c = CrcTable().At(values.IntOfU32((c ^ u32.From(b)) & 0xFF)) ^ (c >> 8)
+    }
+    return c
+}
+
+fn Be32(b values.Octets, v u32) void {
+    const d = values.OctetsOfInts([i32.From(values.ByteOfU32(v >> 24)), i32.From(values.ByteOfU32((v >> 16) & 0xFF)), i32.From(values.ByteOfU32((v >> 8) & 0xFF)), i32.From(values.ByteOfU32(v & 0xFF))])
+    b.AddAll(d)
+}
+
+fn PngChunk(outData values.Octets, typeValue String, body values.Octets) void {
+    Be32(outData, values.UintOfI32(body.Size()))
+    const typed = values.NewOctets(0)
+    typed.AddAll(values.OctetsOfText(typeValue))
+    typed.AddAll(body)
+    outData.AddAll(typed)
+    Be32(outData, Crc(typed, 0xFFFFFFFF) ^ 0xFFFFFFFF)
+}
+
+fn Deflate(input values.Octets, level i32) values.Octets {
+    const conv = streams.ZipSettings { Format = streams.ZipFormat.Zlib Level = level }
+    const outData = values.NewOctets(0)
+    const buffer = values.NewOctets(1 << 17)
+    var inPos u64 = 0
+    var failure Option<values.Fault> = .None
+    while true {
+        while true {
+            var r u64 = 0
+            var w u64 = 0
+            const res = unported("output_image_writers:65", "call GLib.Converter.convert on GLib.ZlibCompressor")
+            inPos = values.AddU64(inPos, r)
+            outData.AddAll(buffer.Slice(0, values.IntOfU64(w)))
+            if res.Same(unported("output_image_writers:68", "enum value GLib.ConverterResult.FINISHED")) break
+        }
+        break
+    }
+    match failure {
+        Some(e): {
+            return values.NewOctets(0)
+        }
+        None: {}
+    }
+    return outData.Clone()
+}
+
+fn Paeth(a i32, b i32, c i32) i32 {
+    const p = a + b - c
+    const pa = values.AbsI32(p - a)
+    const pb = values.AbsI32(p - b)
+    const pc = values.AbsI32(p - c)
+    if pa <= pb && pa <= pc return a
+    if pb <= pc return b
+    return c
+}
+
+fn EncodePng(encoded rasters.FloatImage, depth i32, icc values.Octets, exif values.Octets, xmp String, ppi i32) values.Octets {
+    const alpha = !encoded.IsOpaque()
+    const channels = 4 if alpha else 3
+    const bpp = channels * (2 if depth == 16 else 1)
+    const w = encoded.Width()
+    const h = encoded.Height()
+    const stride = w * bpp
+    const raw = values.NewOctets(values.IntOfU64(values.MulU64(values.UlongOfI32(stride + 1), values.UlongOfI32(h))))
+    const lines = values.NewOctets(values.IntOfU64(values.MulU64(values.UlongOfI32(stride), values.UlongOfI32(h))))
+    const encoded2 = encoded.Clone()
+    const lines2 = lines.Clone()
+    rasters.Range(h, rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $encoded2, channels, stride, bpp, depth, $lines2) {
+        for y in range(start, end, 1) {
+            for x in range(0, w, 1) {
+                const s = encoded2.Offset(x, y)
+                for c in range(0, channels, 1) {
+                    var v = numeric.Clamp(encoded2.Data().At(values.IntOfU64(values.AddU64(s, values.UlongOfI32(c)))), 0.0, 1.0)
+                    const d = values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(stride)), values.UlongOfI32(x * bpp))
+                    if depth == 16 {
+                        const q = values.UshortOfF64(values.Single(values.Single(v * 65535.0) + 0.5))
+                        lines2.Set(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c * 2))), values.ByteOfU16(q >> 8))
+                        lines2.Set(values.IntOfU64(values.AddU64(values.AddU64(d, values.UlongOfI32(c * 2)), 1)), values.ByteOfI32(i32.From(q) & 0xFF))
+                    } else {
+                        lines2.Set(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c))), values.ByteOfF64(values.Single(values.Single(v * 255.0) + 0.5)))
+                    }
+                }
+            }
+        }
+    }), 8)
+    const lines3 = lines.Clone()
+    const raw2 = raw.Clone()
+    rasters.Range(h, rasters.NewRangeFunc(fn(start i32, end i32) void capture(stride, $lines3, bpp, $raw2) {
+        const candidate = values.NewOctets(stride)
+        for y in range(start, end, 1) {
+            const row = values.MulU64(values.UlongOfI32(y), values.UlongOfI32(stride))
+            const dst = values.MulU64(values.UlongOfI32(y), values.UlongOfI32(stride + 1))
+            var best = unported("output_image_writers:115", "constant long.MAX")
+            for f in range(0, 5, 1) {
+                var sum i64 = 0
+                for i in range(0, stride, 1) {
+                    const cur = i32.From(lines3.At(values.IntOfU64(values.AddU64(row, values.UlongOfI32(i)))))
+                    const a = i32.From(lines3.At(values.IntOfU64(values.SubU64(values.AddU64(row, values.UlongOfI32(i)), values.UlongOfI32(bpp))))) if i >= bpp else 0
+                    const b = i32.From(lines3.At(values.IntOfU64(values.AddU64(values.SubU64(row, values.UlongOfI32(stride)), values.UlongOfI32(i))))) if y > 0 else 0
+                    const c = i32.From(lines3.At(values.IntOfU64(values.SubU64(values.AddU64(values.SubU64(row, values.UlongOfI32(stride)), values.UlongOfI32(i)), values.UlongOfI32(bpp))))) if i >= bpp && y > 0 else 0
+                    var v = 0
+                    if f == 1 {
+                        v = cur - a
+                    }
+                    if f == 2 {
+                        v = cur - b
+                    }
+                    if f == 3 {
+                        v = cur - (a + b) / 2
+                    }
+                    if f == 4 {
+                        v = cur - Paeth(a, b, c)
+                    }
+                    if f != 1 && f != 2 && f != 3 && f != 4 {
+                        v = cur
+                    }
+                    candidate.Set(i, values.ByteOfI32(v & 0xFF))
+                    const sv = i32.From(values.SmallOfU8(candidate.At(i)))
+                    sum = sum + i64.From(values.AbsI32(sv))
+                }
+                if sum < best {
+                    best = sum
+                    raw2.Set(values.IntOfU64(dst), values.ByteOfI32(f))
+                    raw2.Write(values.IntOfU64(values.AddU64(dst, 1)), candidate, 0, stride)
+                }
+            }
+        }
+    }), 8)
+    const outData = values.NewOctets(0)
+    const sig = values.OctetsOfInts([0x89, 80, 78, 71, 0x0D, 0x0A, 0x1A, 0x0A])
+    outData.AddAll(sig)
+    const ihdr = values.NewOctets(0)
+    Be32(ihdr, values.UintOfI32(w))
+    Be32(ihdr, values.UintOfI32(h))
+    const rest = values.OctetsOfInts([i32.From(values.ByteOfI32(depth)), i32.From(6 if alpha else 2), 0, 0, 0])
+    ihdr.AddAll(rest)
+    PngChunk(outData, "IHDR", ihdr.Clone())
+    if icc.Size() > 0 {
+        const body = values.NewOctets(0)
+        body.AddAll(values.OctetsOfText("ICC profile"))
+        const z = values.OctetsOfInts([0, 0])
+        body.AddAll(z)
+        body.AddAll(Deflate(icc, 6))
+        PngChunk(outData, "iCCP", body.Clone())
+    }
+    if ppi > 0 {
+        const phys = values.NewOctets(0)
+        const ppm = values.UintOfF64(numeric.Round(f64.From(ppi) / 0.0254))
+        Be32(phys, ppm)
+        Be32(phys, ppm)
+        const unit = values.OctetsOfInts([1])
+        phys.AddAll(unit)
+        PngChunk(outData, "pHYs", phys.Clone())
+    }
+    if exif.Size() > 0 {
+        PngChunk(outData, "eXIf", exif)
+    }
+    if xmp != "" {
+        const body = values.NewOctets(0)
+        body.AddAll(values.OctetsOfText("XML:com.adobe.xmp"))
+        const z = values.OctetsOfInts([0, 0, 0, 0, 0])
+        body.AddAll(z)
+        body.AddAll(values.OctetsOfText(xmp))
+        PngChunk(outData, "iTXt", body.Clone())
+    }
+    PngChunk(outData, "IDAT", Deflate(raw, 6))
+    PngChunk(outData, "IEND", values.NewOctets(0))
+    return outData.Clone()
+}
+
+fn EncodeJpeg(encoded rasters.FloatImage, quality i32, icc values.Octets, exif values.Octets, xmp String, ppi i32) Result<values.Octets, values.Fault> {
+    const w = encoded.Width()
+    const h = encoded.Height()
+    const rgb = values.NewOctets(values.IntOfU64(values.MulU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h)), 3)))
+    const encoded2 = encoded.Clone()
+    const rgb2 = rgb.Clone()
+    rasters.Range(h, rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $encoded2, $rgb2) {
+        for y in range(start, end, 1) {
+            for x in range(0, w, 1) {
+                const s = encoded2.Offset(x, y)
+                const a = numeric.Clamp(encoded2.Data().At(values.IntOfU64(values.AddU64(s, 3))), 0.0, 1.0)
+                for c in range(0, 3, 1) {
+                    const v = values.Single(values.Single(numeric.Clamp(encoded2.Data().At(values.IntOfU64(values.AddU64(s, values.UlongOfI32(c)))), 0.0, 1.0) * a) + values.Single(1.0 - a))
+                    rgb2.Set(values.IntOfU64(values.AddU64(values.MulU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x)), 3), values.UlongOfI32(c))), values.ByteOfF64(values.Single(values.Single(v * 255.0) + 0.5)))
+                }
+            }
+        }
+    }), 8)
+    const pixbuf = unported("output_image_writers:198", "new Gdk.Pixbuf (Gdk.Pixbuf.from_bytes)")
+    var keys = cells.TextsOf(["quality"])
+    var valuesValue = cells.TextsOf([format.I32(numeric.ClampInt(quality, 1, 100))])
+    if icc.Size() > 0 {
+        keys.Add("icc-profile")
+        valuesValue.Add(values.EncodeBase64(icc))
+    }
+    var data = values.NoOctets()
+    data = pixbuf.Jpeg(75)
+    if data.Size() > 20 && i32.From(data.At(2)) == 0xFF && i32.From(data.At(3)) == 0xE0 && values.CompareBytes(data, 6, values.OctetsOfText("JFIF"), 0, 4) == 0 {
+        const d = numeric.ClampInt(ppi, 1, 65535)
+        data.Set(13, 1)
+        data.Set(14, values.ByteOfI32(d >> 8))
+        data.Set(15, values.ByteOfI32(d & 0xFF))
+        data.Set(16, values.ByteOfI32(d >> 8))
+        data.Set(17, values.ByteOfI32(d & 0xFF))
+    }
+    const segments = cells.NewList<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() }, fn(left values.Octets, right values.Octets) bool { false })
+    if exif.Size() > 0 {
+        const b = values.NewOctets(0)
+        b.AddAll(values.OctetsOfText("Exif"))
+        const z = values.OctetsOfInts([0, 0])
+        b.AddAll(z)
+        b.AddAll(exif)
+        segments.Add(b.Copy())
+    }
+    if xmp != "" {
+        segments.Add(model.EmbeddedMetadataJpegXmpSegment(xmp))
+    }
+    return .Ok(model.EmbeddedMetadataInjectJpeg(data, segments))
+}
+
+fn ImageWritersWrite(r WriteRequest, path String) Result<bool, values.Fault> {
+    const img = r.Pixels()
+    const subject = r.Format()
+    if subject == "png" {
+        const done = values.WriteFile(path, EncodePng(img, 16 if r.BitDepth() == 16 else 8, r.Icc(), r.Exif(), r.Xmp(), r.Ppi())) else fault { return .Err(fault) }
+        discard done
+        return .Ok(true)
+    }
+    if subject == "jpeg" {
+        const got = EncodeJpeg(img, r.Quality(), r.Icc(), r.Exif(), r.Xmp(), r.Ppi()) else fault { return .Err(fault) }
+        const done = values.WriteFile(path, got) else fault { return .Err(fault) }
+        discard done
+        return .Ok(true)
+    }
+    if subject == "tiff" {
+        const done = WriteTiff(r, path) else fault { return .Err(fault) }
+        discard done
+        return .Ok(true)
+    }
+    if subject == "webp" {
+        const px = img.ToRgba8(false)
+        var encoded = values.NoOctets()
+        const exif = r.Exif().Copy() if r.Exif().Size() > 0 else values.NewOctets(0)
+        if !unported("output_image_writers:244", "function SintyCodecs.webp_encode") {
+            return .Err(values.NewFault("GLib.IOError.FAILED", i18n.TrIn("singularity-photos", "The WebP encoder failed")))
+        }
+        const done = values.WriteFile(path, encoded) else fault { return .Err(fault) }
+        discard done
+        return .Ok(true)
+    }
+    if subject == "avif" || subject == "heif" {
+        var error Option<String> = .None
+        const words = img.ToRgba16(false)
+        const depth = numeric.MinInt(r.BitDepth(), 10 if r.Format() == "heif" else 12) if r.BitDepth() > 8 else 8
+        if !unported("output_image_writers:253", "function SintyCodecs.heif_encode") {
+            return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", cells.Or(error, i18n.TrIn("singularity-photos", "This format cannot be written on this system"))))
+        }
+        return .Ok(true)
+    }
+    if subject == "jxl" {
+        var jerror Option<String> = .None
+        const distance = 0.10000000149011612 if r.Quality() >= 100 else values.Single(0.1 + f64.From(100 - r.Quality()) * 0.09)
+        if !unported("output_image_writers:259", "function SintyCodecs.jxl_encode") {
+            return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", cells.Or(jerror, i18n.TrIn("singularity-photos", "This format cannot be written on this system"))))
+        }
+        return .Ok(true)
+    }
+    if subject == "dng" {
+        const done = model.WriteLinear(img, platform.FileForPath(path), r.Meta(), r.BitDepth() == 32) else fault { return .Err(fault) }
+        discard done
+        return .Ok(true)
+    }
+    if subject == "exr" {
+        const done = model.ExrWrite(img, path, r.BitDepth() != 32, model.CompressionZip() if r.Compress() else model.CompressionNone(), r.Primaries()) else fault { return .Err(fault) }
+        discard done
+        return .Ok(true)
+    }
+    return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-photos", "Unknown export format")))
+    .Ok(true)
+}
+
+fn WriteTiff(r WriteRequest, path String) Result<bool, values.Fault> {
+    const img = r.Pixels()
+    const alpha = !img.IsOpaque()
+    const channels = 4 if alpha else 3
+    const depth = r.BitDepth()
+    const n = img.PixelCount()
+    var ok = false
+    var error Option<String> = .None
+    if depth == 32 {
+        const f = samples.NewSingles(values.IntOfU64(values.MulU64(n, values.UlongOfI32(channels))))
+        var i u64 = 0
+        while i < n {
+            for c in range(0, channels, 1) {
+                f.Set(values.IntOfU64(values.AddU64(values.MulU64(i, values.UlongOfI32(channels)), values.UlongOfI32(c))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))))
+            }
+            i = values.AddU64(i, 1)
+        }
+        ok = unported("output_image_writers:284", "function SintyCodecs.tiff_write")
+    } else {
+        if depth == 16 {
+            const items = cells.NewList<u16>(fn(value u16) u16 { value }, fn(left u16, right u16) bool { left == right })
+            items.Resize(values.IntOfU64(values.MulU64(n, values.UlongOfI32(channels))), 0)
+            const words = items.Clone()
+            var i u64 = 0
+            while i < n {
+                for c in range(0, channels, 1) {
+                    words.Set(values.IntOfU64(values.AddU64(values.MulU64(i, values.UlongOfI32(channels)), values.UlongOfI32(c))), values.UshortOfF64(values.Single(values.Single(numeric.Clamp(img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))), 0.0, 1.0) * 65535.0) + 0.5)))
+                }
+                i = values.AddU64(i, 1)
+            }
+            ok = unported("output_image_writers:288", "function SintyCodecs.tiff_write")
+        } else {
+            const bytes = values.NewOctets(values.IntOfU64(values.MulU64(n, values.UlongOfI32(channels))))
+            var i u64 = 0
+            while i < n {
+                for c in range(0, channels, 1) {
+                    bytes.Set(values.IntOfU64(values.AddU64(values.MulU64(i, values.UlongOfI32(channels)), values.UlongOfI32(c))), values.ByteOfF64(values.Single(values.Single(numeric.Clamp(img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))), 0.0, 1.0) * 255.0) + 0.5)))
+                }
+                i = values.AddU64(i, 1)
+            }
+            ok = unported("output_image_writers:292", "function SintyCodecs.tiff_write")
+        }
+    }
+    if !ok {
+        return .Err(values.NewFault("GLib.IOError.FAILED", cells.Or(error, i18n.TrIn("singularity-photos", "Cannot write the TIFF file"))))
+    }
+    .Ok(true)
+}

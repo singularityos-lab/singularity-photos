@@ -1,0 +1,413 @@
+package photos
+
+import photos.engine
+import sinty
+import sinty.cells
+import sinty.collections
+import sinty.collections as col
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct syncDialogData {
+    library platform.File
+    accounts cells.List<sinty.Account>
+    targetDd IndexChoiceRow
+    folderRow Option<sinty.ActionRow>
+    originalsRow Option<sinty.SwitchRow>
+    catalogRow Option<sinty.SwitchRow>
+    result Option<sit.Label>
+    syncButton Option<sit.Button>
+    restoreButton Option<sit.Button>
+    folder String
+    urlRow Option<sinty.EntryRow>
+    userRow Option<sinty.EntryRow>
+    passwordEntry Option<sit.PasswordEntry>
+    passwordRow Option<sinty.ActionRow>
+    running bool
+}
+
+struct SyncDialog implements cells.Handle<SyncDialog> {
+    native Option<sinty.AppDialog>
+    cell cells.Cell<syncDialogData>
+
+    fn Clone(self) SyncDialog { SyncDialog { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other SyncDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.AppDialog { values.Must(self.native) }
+
+    fn Library(self) platform.File { cells.Read(self.cell, fn(data syncDialogData) platform.File { data.library.Clone() }) }
+
+    fn SetLibrary(self, value platform.File) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.library = value.Clone() }) }
+
+    fn Accounts(self) cells.List<sinty.Account> { cells.Read(self.cell, fn(data syncDialogData) cells.List<sinty.Account> { data.accounts.Clone() }) }
+
+    fn SetAccounts(self, value cells.List<sinty.Account>) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.accounts = value.Clone() }) }
+
+    fn TargetDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data syncDialogData) IndexChoiceRow { data.targetDd.Clone() }) }
+
+    fn SetTargetDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.targetDd = value.Clone() }) }
+
+    fn FolderRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data syncDialogData) sinty.ActionRow { values.Must(data.folderRow) }) }
+
+    fn SetFolderRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.folderRow = .Some(value) }) }
+
+    fn OriginalsRow(self) sinty.SwitchRow { cells.Read(self.cell, fn(data syncDialogData) sinty.SwitchRow { values.Must(data.originalsRow) }) }
+
+    fn SetOriginalsRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.originalsRow = .Some(value) }) }
+
+    fn CatalogRow(self) sinty.SwitchRow { cells.Read(self.cell, fn(data syncDialogData) sinty.SwitchRow { values.Must(data.catalogRow) }) }
+
+    fn SetCatalogRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.catalogRow = .Some(value) }) }
+
+    fn Result(self) sit.Label { cells.Read(self.cell, fn(data syncDialogData) sit.Label { values.Must(data.result) }) }
+
+    fn SetResult(self, value sit.Label) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.result = .Some(value) }) }
+
+    fn SyncButton(self) sit.Button { cells.Read(self.cell, fn(data syncDialogData) sit.Button { values.Must(data.syncButton) }) }
+
+    fn SetSyncButton(self, value sit.Button) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.syncButton = .Some(value) }) }
+
+    fn RestoreButton(self) sit.Button { cells.Read(self.cell, fn(data syncDialogData) sit.Button { values.Must(data.restoreButton) }) }
+
+    fn SetRestoreButton(self, value sit.Button) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.restoreButton = .Some(value) }) }
+
+    fn Folder(self) String { cells.Read(self.cell, fn(data syncDialogData) String { strings.Copy(data.folder) }) }
+
+    fn SetFolder(self, value String) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.folder = strings.Copy(value) }) }
+
+    fn UrlRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data syncDialogData) sinty.EntryRow { values.Must(data.urlRow) }) }
+
+    fn SetUrlRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.urlRow = .Some(value) }) }
+
+    fn UserRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data syncDialogData) sinty.EntryRow { values.Must(data.userRow) }) }
+
+    fn SetUserRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.userRow = .Some(value) }) }
+
+    fn PasswordEntry(self) sit.PasswordEntry { cells.Read(self.cell, fn(data syncDialogData) sit.PasswordEntry { values.Must(data.passwordEntry) }) }
+
+    fn SetPasswordEntry(self, value sit.PasswordEntry) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.passwordEntry = .Some(value) }) }
+
+    fn PasswordRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data syncDialogData) sinty.ActionRow { values.Must(data.passwordRow) }) }
+
+    fn SetPasswordRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.passwordRow = .Some(value) }) }
+
+    fn Running(self) bool { cells.Read(self.cell, fn(data syncDialogData) bool { data.running }) }
+
+    fn SetRunning(self, value bool) void { self.cell.Edit(fn(&data syncDialogData) void capture(value) { data.running = value }) }
+
+    fn Build(self) void {
+        const box = sit.NewBox(sit.Orientation.Vertical, 12)
+        box.SetMarginEnd(18)
+        box.SetMarginStart(box.GetMarginEnd())
+        box.SetMarginTop(6)
+        box.SetVexpand(true)
+        const group = sinty.NewDescribedPreferencesGroup(i18n.TrIn("singularity-photos", "Sync With"), i18n.TrIn("singularity-photos", "Edits travel as sidecar files; your folders stay the source of truth"))
+        var names = cells.Texts()
+        for a in self.Accounts().Items() {
+            names.Add(a.DisplayName())
+        }
+        names.Add(i18n.TrIn("singularity-photos", "A Folder"))
+        names.Add(i18n.TrIn("singularity-photos", "A WebDAV Server"))
+        var result IndexChoiceRow = NoIndexChoiceRow()
+        const outcome = OutputRowsChoice(i18n.TrIn("singularity-photos", "Destination"), names, 0, &result)
+        self.SetTargetDd(result.Clone())
+        group.AddRow(outcome.base().AsWidget())
+        self.SetFolderRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Folder"), i18n.TrIn("singularity-photos", "No folder chosen")))
+        const choose = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Choose…"))
+        choose.SetValign(sit.Align.Center)
+        const owner = self.Clone()
+        discard choose.OnClicked(fn() void capture($owner) {
+            owner.ChooseFolder()
+        })
+        self.FolderRow().AddSuffix(choose)
+        group.AddRow(self.FolderRow().AsWidget())
+        self.SetUrlRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Server Address"), ""))
+        self.UrlRow().Entry.SetText(Get("url"))
+        group.AddRow(self.UrlRow().AsWidget())
+        self.SetUserRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "User Name"), ""))
+        self.UserRow().Entry.SetText(Get("user"))
+        group.AddRow(self.UserRow().AsWidget())
+        self.SetPasswordRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Password"), ""))
+        self.PasswordRow().Row.SetActivatable(false)
+        self.SetPasswordEntry(sit.NewPasswordEntry())
+        self.PasswordEntry().SetShowPeekIcon(true)
+        self.PasswordEntry().SetValign(sit.Align.Center)
+        self.PasswordEntry().SetHexpand(true)
+        self.PasswordRow().AddSuffix(self.PasswordEntry())
+        group.AddRow(self.PasswordRow().AsWidget())
+        const owner2 = self.Clone()
+        discard self.UrlRow().Row.OnNotify("text", fn() void capture($owner2) {
+            owner2.Update()
+        })
+        box.Append(group.AsWidget())
+        const what = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Content"))
+        what.AddRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Edits and Metadata"), cells.OrEmpty(self.Library().GetPath())).AsWidget())
+        self.SetOriginalsRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Original Files"), i18n.TrIn("singularity-photos", "Copy photos that are missing on either side"), false))
+        what.AddRow(self.OriginalsRow().AsWidget())
+        self.SetCatalogRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Catalog Backup"), i18n.TrIn("singularity-photos", "Keep a copy of this device's catalog"), true))
+        what.AddRow(self.CatalogRow().AsWidget())
+        box.Append(what.AsWidget())
+        self.SetResult(sit.NewLabel(""))
+        self.Result().SetWrap(true)
+        self.Result().SetXalign(0)
+        self.Result().SetMarginStart(12)
+        self.Result().AddCssClass("dim-label")
+        box.Append(self.Result())
+        self.base().Content.Append(box)
+        const owner3 = self.Clone()
+        discard self.TargetDd().OnNotify("selected-index", fn() void capture($owner3) {
+            owner3.Update()
+        })
+        const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        bar.SetMarginEnd(18)
+        bar.SetMarginStart(bar.GetMarginEnd())
+        bar.SetMarginBottom(16)
+        bar.SetMarginTop(8)
+        self.SetRestoreButton(sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Restore Catalog…")))
+        const owner5 = self.Clone()
+        discard self.RestoreButton().OnClicked(fn() void capture($owner5) {
+            const owner4 = owner5.Clone()
+            fibers.Start(fn() void capture($owner4) {
+                owner4.ChooseBackup()
+            })
+        })
+        bar.Append(self.RestoreButton())
+        const spacer = sit.NewBox(sit.Orientation.Horizontal, 0)
+        spacer.SetHexpand(true)
+        bar.Append(spacer)
+        bar.Append(self.base().AddCancelButton(i18n.TrIn("singularity-photos", "Close")))
+        self.SetSyncButton(sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Sync Now")))
+        self.SyncButton().AddCssClass("suggested-action")
+        const owner7 = self.Clone()
+        discard self.SyncButton().OnClicked(fn() void capture($owner7) {
+            const owner6 = owner7.Clone()
+            fibers.Start(fn() void capture($owner6) {
+                owner6.RunSync()
+            })
+        })
+        bar.Append(self.SyncButton())
+        self.base().Content.Append(bar)
+        self.Update()
+    }
+
+    fn FolderMode(self) bool {
+        return values.IntOfU32(self.TargetDd().SelectedIndex()) == self.Accounts().Size()
+    }
+
+    fn DavMode(self) bool {
+        return values.IntOfU32(self.TargetDd().SelectedIndex()) == self.Accounts().Size() + 1
+    }
+
+    fn MakeRemote(self) SyncRemote {
+        if self.FolderMode() return NewFolderRemote(self.Folder()).base.Clone()
+        if self.DavMode() {
+            Set("url", cells.Strip(self.UrlRow().Entry.GetText()))
+            Set("user", cells.Strip(self.UserRow().Entry.GetText()))
+            const url = cells.Strip(self.UrlRow().Entry.GetText())
+            return NewDavRemote(NewWebDav(url, NewBasicDavTransport(cells.Strip(self.UserRow().Entry.GetText()), self.PasswordEntry().GetText()).base), "webdav:" + url + "|" + cells.Strip(self.UserRow().Entry.GetText())).base.Clone()
+        }
+        return DavRemoteForAccount(self.Accounts().At(values.IntOfU32(self.TargetDd().SelectedIndex()))).base.Clone()
+    }
+
+    fn Update(self) void {
+        self.FolderRow().Row.SetVisible(self.FolderMode())
+        self.UrlRow().Row.SetVisible(self.DavMode())
+        self.UserRow().Row.SetVisible(self.DavMode())
+        self.PasswordRow().Row.SetVisible(self.DavMode())
+        const ready = self.Folder() != "" if self.FolderMode() else (strings.StartsWith(cells.Strip(self.UrlRow().Entry.GetText()), "http") if self.DavMode() else true)
+        self.SyncButton().SetSensitive(!self.Running() && ready)
+        self.RestoreButton().SetSensitive(!self.Running() && ready)
+    }
+
+    fn ChooseFolder(self) void {
+        const chooser = sit.NewFileDialog()
+        chooser.SetTitle(i18n.TrIn("singularity-photos", "Sync Folder"))
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(chooser, $owner) {
+            const outcome = chooser.SelectFolder(.Some(owner.Clone()), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const f = outcome
+                if f.IsNull() return
+                owner.SetFolder(cells.OrEmpty(f.GetPath()))
+                owner.FolderRow().SetSubtitle(owner.Folder())
+                owner.Update()
+                break
+            }
+        })
+    }
+
+    fn ChooseBackup(self) void {
+        const engine = NewSyncEngine(cells.OrEmpty(self.Library().GetPath()), self.MakeRemote())
+        const devices = values.NewVar<cells.List<String>>(cells.NullList<String>(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = engine.CatalogBackups(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            devices.Set(got.Clone())
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Result().SetLabel(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't list the backups: %s"), e.Message))
+                return
+            }
+            None: {}
+        }
+        if devices.Get().Size() == 0 {
+            self.Result().SetLabel(i18n.TrIn("singularity-photos", "There is no catalog backup at this destination yet"))
+            return
+        }
+        const dlg = sinty.NewApplicationDialog(sinty.DefaultApplication(), "", -1, true)
+        dlg.Window.SetTransientFor(self.Clone())
+        dlg.Window.SetTitle(i18n.TrIn("singularity-photos", "Restore Catalog"))
+        dlg.Window.SetDefaultSize(420, 260)
+        const group = sinty.NewDescribedPreferencesGroup("", i18n.TrIn("singularity-photos", "The current catalog is kept beside it. Photos uses the restored catalog after a restart."))
+        group.Root.SetMarginEnd(18)
+        group.Root.SetMarginStart(group.Root.GetMarginEnd())
+        const dd = values.NewVar<IndexChoiceRow>(NoIndexChoiceRow(), fn(value IndexChoiceRow) IndexChoiceRow { value.Clone() })
+        var result IndexChoiceRow = NoIndexChoiceRow()
+        const outcome = OutputRowsChoice(i18n.TrIn("singularity-photos", "From Device"), devices.Get().Copy(), 0, &result)
+        dd.Set(result.Clone())
+        group.AddRow(outcome.base().AsWidget())
+        dlg.Content.Append(group.AsWidget())
+        const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        bar.SetMarginEnd(18)
+        bar.SetMarginStart(bar.GetMarginEnd())
+        bar.SetMarginBottom(16)
+        const spacer = sit.NewBox(sit.Orientation.Horizontal, 0)
+        spacer.SetHexpand(true)
+        bar.Append(spacer)
+        bar.Append(dlg.AddCancelButton(""))
+        const go = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Restore"))
+        go.AddCssClass("destructive-action")
+        const devices2 = devices.Clone()
+        const dd2 = dd.Clone()
+        const engine3 = engine.Clone()
+        const owner2 = self.Clone()
+        discard go.OnClicked(fn() void capture($devices2, $dd2, dlg, $engine3, $owner2) {
+            const device = devices2.Get().At(numeric.ClampInt(values.IntOfU32(dd2.Get().SelectedIndex()), 0, devices2.Get().Size() - 1))
+            dlg.CloseDialog()
+            const engine2 = engine3.Clone()
+            const device2 = strings.Copy(device)
+            const owner = owner2.Clone()
+            fibers.Start(fn() void capture($engine2, $device2, $owner) {
+                const outcome2 = engine2.RestoreCatalog(device2, CatalogDefaultPath(), streams.NoCancellable())
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const done = outcome2 else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    discard done
+                    owner.Result().SetLabel(i18n.Fill1(i18n.TrIn("singularity-photos", "Catalog restored from %s. Restart Photos to use it."), device2))
+                    break
+                }
+                match failure2 {
+                    Some(e): {
+                        owner.Result().SetLabel(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't restore the catalog: %s"), e.Message))
+                    }
+                    None: {}
+                }
+            })
+        })
+        bar.Append(go)
+        dlg.Content.Append(bar)
+        dlg.OpenDialog()
+    }
+
+    fn RunSync(self) void {
+        self.SetRunning(true)
+        self.Update()
+        self.Result().SetLabel(i18n.TrIn("singularity-photos", "Syncing…"))
+        const remote = self.MakeRemote()
+        const engine = NewSyncEngine(cells.OrEmpty(self.Library().GetPath()), remote)
+        engine.SetOriginals(self.OriginalsRow().GetActive())
+        engine.SetCatalogSnapshot(self.CatalogRow().GetActive())
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = engine.Sync(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const r = got.Clone()
+            var text = i18n.Fill3(i18n.TrIn("singularity-photos", "%d sent, %d received, %d conflicts kept as copies"), format.I32(r.Pushed()), format.I32(r.Pulled()), format.I32(r.Conflicts()))
+            if r.Errors().Size() > 0 {
+                text += "\n" + r.Errors().At(0)
+            }
+            self.Result().SetLabel(text)
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Result().SetLabel(i18n.Fill1(i18n.TrIn("singularity-photos", "Sync failed: %s"), e.Message))
+            }
+            None: {}
+        }
+        self.SetRunning(false)
+        self.Update()
+    }
+}
+
+fn NoSyncDialog() SyncDialog { SyncDialog { native = .None cell = cells.NullCell<syncDialogData>() } }
+
+fn syncDialogFields() syncDialogData {
+
+    syncDialogData {
+        library = platform.NoFile()
+        accounts = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() }, fn(left sinty.Account, right sinty.Account) bool { false })
+        targetDd = NoIndexChoiceRow()
+        folderRow = .None
+        originalsRow = .None
+        catalogRow = .None
+        result = .None
+        syncButton = .None
+        restoreButton = .None
+        folder = ""
+        urlRow = .None
+        userRow = .None
+        passwordEntry = .None
+        passwordRow = .None
+        running = false
+    }
+}
+
+fn freshSyncDialog() SyncDialog {
+    const base = sinty.NewApplicationDialog(.None, "", 460, true)
+    SyncDialog { native = .Some(base) cell = cells.NewCell(syncDialogFields()) }
+}
+
+fn NewSyncDialog(parent sit.Window, library platform.File) SyncDialog {
+    const made = freshSyncDialog()
+    unported("output_sync_dialog:25", "base constructor")
+    made.SetLibrary(library.Clone())
+    made.base().Window.SetTransientFor(parent)
+    made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Sync Photos"))
+    made.base().Window.SetDefaultSize(500, 460)
+    const found = sinty.AccountsManagerDefault().GetAccountsFor(sinty.AccountsCapability.Photos)
+    const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() })
+    for at in range(0, found.Len(), 1) {
+        each.Add(col.At(found, at))
+    }
+    for a in each.Items() {
+        if PhotoSourceApiOf(a) == "nextcloud" {
+            made.Accounts().Add(a)
+        }
+    }
+    made.Build()
+    made
+}

@@ -1,0 +1,24 @@
+format foundation.package/v1
+name photos.model
+version 0.1.0
+language 1
+fcs standard
+target linux
+source src
+test_source tests
+dependency photos.engine 0.1.0 path ../engine
+dependency sinty.cells 0.1.0 path ../../libsinty-own/repo/cells
+dependency sinty.values 0.1.0 path ../../libsinty-own/repo/values
+dependency sinty.samples 0.1.0 path ../../libsinty-own/repo/samples
+dependency sinty.platform 0.1.0 path ../../libsinty-own/repo/platform
+dependency sinty.jsondoc 0.1.0 path ../../libsinty-own/repo/jsondoc
+dependency sinty.rasters 0.1.0 path ../../libsinty-own/repo/rasters
+dependency sinty.fibers 0.1.0 path ../../libsinty-own/repo/fibers
+dependency sinty.drawing 0.1.0 path ../../libsinty-own/repo/drawing
+dependency sinty.numeric 0.1.4 path ../../libsinty-own/repo/numeric
+dependency sinty.imaging 0.1.2 path ../../libsinty-own/repo/imaging
+dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
+dependency sinty.collections ^0.1.0 registry foundation
+dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit
+dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
+dependency texts ^0.1.15 registry foundation

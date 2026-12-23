@@ -1,0 +1,946 @@
+package photos.model
+
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.samples
+import sinty.values
+import std.text as strings
+
+enum Adjustment {
+    Exposure
+    Brightness
+    Contrast
+    Highlights
+    Shadows
+    Saturation
+    Vibrance
+    Warmth
+    Tint
+    Sharpness
+    Vignette
+    Whites
+    Blacks
+    Texture
+    Clarity
+    Dehaze
+}
+
+methods Adjustment {
+    fn Value(self) i32 {
+        match self {
+            Exposure: 0
+            Brightness: 1
+            Contrast: 2
+            Highlights: 3
+            Shadows: 4
+            Saturation: 5
+            Vibrance: 6
+            Warmth: 7
+            Tint: 8
+            Sharpness: 9
+            Vignette: 10
+            Whites: 11
+            Blacks: 12
+            Texture: 13
+            Clarity: 14
+            Dehaze: 15
+        }
+    }
+
+    fn Key(self) String {
+        match self {
+            Exposure: {
+                return "exposure"
+            }
+            Brightness: {
+                return "brightness"
+            }
+            Contrast: {
+                return "contrast"
+            }
+            Highlights: {
+                return "highlights"
+            }
+            Shadows: {
+                return "shadows"
+            }
+            Saturation: {
+                return "saturation"
+            }
+            Vibrance: {
+                return "vibrance"
+            }
+            Warmth: {
+                return "warmth"
+            }
+            Tint: {
+                return "tint"
+            }
+            Sharpness: {
+                return "sharpness"
+            }
+            Whites: {
+                return "whites"
+            }
+            Blacks: {
+                return "blacks"
+            }
+            Texture: {
+                return "texture"
+            }
+            Clarity: {
+                return "clarity"
+            }
+            Dehaze: {
+                return "dehaze"
+            }
+            _: {
+                return "vignette"
+            }
+        }
+    }
+
+    fn Label(self) String {
+        match self {
+            Exposure: {
+                return i18n.TrIn("singularity-photos", "Exposure")
+            }
+            Brightness: {
+                return i18n.TrIn("singularity-photos", "Brightness")
+            }
+            Contrast: {
+                return i18n.TrIn("singularity-photos", "Contrast")
+            }
+            Highlights: {
+                return i18n.TrIn("singularity-photos", "Highlights")
+            }
+            Shadows: {
+                return i18n.TrIn("singularity-photos", "Shadows")
+            }
+            Saturation: {
+                return i18n.TrIn("singularity-photos", "Saturation")
+            }
+            Vibrance: {
+                return i18n.TrIn("singularity-photos", "Vibrance")
+            }
+            Warmth: {
+                return i18n.TrIn("singularity-photos", "Warmth")
+            }
+            Tint: {
+                return i18n.TrIn("singularity-photos", "Tint")
+            }
+            Sharpness: {
+                return i18n.TrIn("singularity-photos", "Sharpness")
+            }
+            Whites: {
+                return i18n.TrIn("singularity-photos", "Whites")
+            }
+            Blacks: {
+                return i18n.TrIn("singularity-photos", "Blacks")
+            }
+            Texture: {
+                return i18n.TrIn("singularity-photos", "Texture")
+            }
+            Clarity: {
+                return i18n.TrIn("singularity-photos", "Clarity")
+            }
+            Dehaze: {
+                return i18n.TrIn("singularity-photos", "Dehaze")
+            }
+            _: {
+                return i18n.TrIn("singularity-photos", "Vignette")
+            }
+        }
+    }
+
+    fn MinValue(self) f64 {
+        if self.Value() == Adjustment.Sharpness.Value() return 0.0
+        if self.Value() == Adjustment.Exposure.Value() return -2.5
+        return -1.0
+    }
+
+    fn MaxValue(self) f64 {
+        return 2.5 if self.Value() == Adjustment.Exposure.Value() else 1.0
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn AdjustmentOf(value i32) Adjustment {
+    if value == 1 return Adjustment.Brightness
+    if value == 2 return Adjustment.Contrast
+    if value == 3 return Adjustment.Highlights
+    if value == 4 return Adjustment.Shadows
+    if value == 5 return Adjustment.Saturation
+    if value == 6 return Adjustment.Vibrance
+    if value == 7 return Adjustment.Warmth
+    if value == 8 return Adjustment.Tint
+    if value == 9 return Adjustment.Sharpness
+    if value == 10 return Adjustment.Vignette
+    if value == 11 return Adjustment.Whites
+    if value == 12 return Adjustment.Blacks
+    if value == 13 return Adjustment.Texture
+    if value == 14 return Adjustment.Clarity
+    if value == 15 return Adjustment.Dehaze
+    Adjustment.Exposure
+}
+
+fn AdjustmentFromKey(key String) Option<Adjustment> {
+    for i in range(0, AdjustmentCount(), 1) {
+        if AdjustmentOf(i).Key() == key return .Some(AdjustmentOf(i))
+    }
+    return .None
+}
+
+fn AdjustmentCount() i32 { 16 }
+
+enum AspectPreset {
+    Free
+    Original
+    Square
+    FourThree
+    ThreeTwo
+    SixteenNine
+    FiveFour
+}
+
+methods AspectPreset {
+    fn Value(self) i32 {
+        match self {
+            Free: 0
+            Original: 1
+            Square: 2
+            FourThree: 3
+            ThreeTwo: 4
+            SixteenNine: 5
+            FiveFour: 6
+        }
+    }
+
+    fn Label(self) String {
+        match self {
+            Free: {
+                return i18n.TrIn("singularity-photos", "Free")
+            }
+            Original: {
+                return i18n.TrIn("singularity-photos", "Original")
+            }
+            Square: {
+                return i18n.TrIn("singularity-photos", "Square")
+            }
+            FourThree: {
+                return "4:3"
+            }
+            ThreeTwo: {
+                return "3:2"
+            }
+            SixteenNine: {
+                return "16:9"
+            }
+            _: {
+                return "5:4"
+            }
+        }
+    }
+
+    fn Ratio(self, imageRatio f64) f64 {
+        match self {
+            Free: {
+                return 0.0
+            }
+            Original: {
+                return imageRatio
+            }
+            Square: {
+                return 1.0
+            }
+            FourThree: {
+                return 4.0 / 3.0 if imageRatio >= 1.0 else 3.0 / 4.0
+            }
+            ThreeTwo: {
+                return 3.0 / 2.0 if imageRatio >= 1.0 else 2.0 / 3.0
+            }
+            SixteenNine: {
+                return 16.0 / 9.0 if imageRatio >= 1.0 else 9.0 / 16.0
+            }
+            _: {
+                return 5.0 / 4.0 if imageRatio >= 1.0 else 4.0 / 5.0
+            }
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn AspectPresetOf(value i32) AspectPreset {
+    if value == 1 return AspectPreset.Original
+    if value == 2 return AspectPreset.Square
+    if value == 3 return AspectPreset.FourThree
+    if value == 4 return AspectPreset.ThreeTwo
+    if value == 5 return AspectPreset.SixteenNine
+    if value == 6 return AspectPreset.FiveFour
+    AspectPreset.Free
+}
+
+fn AspectPresetCount() i32 { 7 }
+
+struct editSnapshotData {
+    name String
+    time i64
+    paramsJson String
+}
+
+struct EditSnapshot implements cells.Handle<EditSnapshot> {
+    cell cells.Cell<editSnapshotData>
+
+    fn Clone(self) EditSnapshot { EditSnapshot { cell = self.cell.Clone() } }
+
+    fn Same(self, other EditSnapshot) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data editSnapshotData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data editSnapshotData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Time(self) i64 { cells.Read(self.cell, fn(data editSnapshotData) i64 { data.time }) }
+
+    fn SetTime(self, value i64) void { self.cell.Edit(fn(&data editSnapshotData) void capture(value) { data.time = value }) }
+
+    fn ParamsJson(self) String { cells.Read(self.cell, fn(data editSnapshotData) String { strings.Copy(data.paramsJson) }) }
+
+    fn SetParamsJson(self, value String) void { self.cell.Edit(fn(&data editSnapshotData) void capture(value) { data.paramsJson = strings.Copy(value) }) }
+
+    fn Restore(self) EditParams {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = EditParamsFromJson(self.ParamsJson()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return got.Clone()
+        }
+        match failure {
+            Some(e): {
+                return NoEditParams()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+}
+
+fn NoEditSnapshot() EditSnapshot { EditSnapshot { cell = cells.NullCell<editSnapshotData>() } }
+
+fn editSnapshotFields() editSnapshotData {
+
+    editSnapshotData {
+        name = ""
+        time = 0
+        paramsJson = ""
+    }
+}
+
+fn freshEditSnapshot() EditSnapshot {
+
+    EditSnapshot { cell = cells.NewCell(editSnapshotFields()) }
+}
+
+fn NewEditSnapshot(name String, p EditParams) EditSnapshot {
+    const made = freshEditSnapshot()
+    made.SetName(strings.Copy(name))
+    made.SetTime(values.RealMicros() / 1000000)
+    made.SetParamsJson(p.ToJson(false))
+    made
+}
+
+struct editParamsData {
+    values samples.Doubles
+    develop DevelopSettings
+    locals cells.List<LocalAdjustment>
+    spots cells.List<SpotEdit>
+    snapshots cells.List<EditSnapshot>
+    history cells.List<EditSnapshot>
+    quarterTurns i32
+    flip bool
+    straighten f64
+    cropX f64
+    cropY f64
+    cropW f64
+    cropH f64
+    blackPoint f64
+    whitePoint f64
+    filter String
+}
+
+struct EditParams implements cells.Handle<EditParams> {
+    cell cells.Cell<editParamsData>
+
+    fn Clone(self) EditParams { EditParams { cell = self.cell.Clone() } }
+
+    fn Same(self, other EditParams) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Values(self) samples.Doubles { cells.Read(self.cell, fn(data editParamsData) samples.Doubles { data.values.Clone() }) }
+
+    fn SetValues(self, value samples.Doubles) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.values = value.Clone() }) }
+
+    fn Develop(self) DevelopSettings { cells.Read(self.cell, fn(data editParamsData) DevelopSettings { data.develop.Clone() }) }
+
+    fn SetDevelop(self, value DevelopSettings) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.develop = value.Clone() }) }
+
+    fn Locals(self) cells.List<LocalAdjustment> { cells.Read(self.cell, fn(data editParamsData) cells.List<LocalAdjustment> { data.locals.Clone() }) }
+
+    fn SetLocals(self, value cells.List<LocalAdjustment>) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.locals = value.Clone() }) }
+
+    fn Spots(self) cells.List<SpotEdit> { cells.Read(self.cell, fn(data editParamsData) cells.List<SpotEdit> { data.spots.Clone() }) }
+
+    fn SetSpots(self, value cells.List<SpotEdit>) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.spots = value.Clone() }) }
+
+    fn Snapshots(self) cells.List<EditSnapshot> { cells.Read(self.cell, fn(data editParamsData) cells.List<EditSnapshot> { data.snapshots.Clone() }) }
+
+    fn SetSnapshots(self, value cells.List<EditSnapshot>) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.snapshots = value.Clone() }) }
+
+    fn History(self) cells.List<EditSnapshot> { cells.Read(self.cell, fn(data editParamsData) cells.List<EditSnapshot> { data.history.Clone() }) }
+
+    fn SetHistory(self, value cells.List<EditSnapshot>) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.history = value.Clone() }) }
+
+    fn QuarterTurns(self) i32 { cells.Read(self.cell, fn(data editParamsData) i32 { data.quarterTurns }) }
+
+    fn SetQuarterTurns(self, value i32) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.quarterTurns = value }) }
+
+    fn Flip(self) bool { cells.Read(self.cell, fn(data editParamsData) bool { data.flip }) }
+
+    fn SetFlip(self, value bool) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.flip = value }) }
+
+    fn Straighten(self) f64 { cells.Read(self.cell, fn(data editParamsData) f64 { data.straighten }) }
+
+    fn SetStraighten(self, value f64) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.straighten = value }) }
+
+    fn CropX(self) f64 { cells.Read(self.cell, fn(data editParamsData) f64 { data.cropX }) }
+
+    fn SetCropX(self, value f64) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.cropX = value }) }
+
+    fn CropY(self) f64 { cells.Read(self.cell, fn(data editParamsData) f64 { data.cropY }) }
+
+    fn SetCropY(self, value f64) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.cropY = value }) }
+
+    fn CropW(self) f64 { cells.Read(self.cell, fn(data editParamsData) f64 { data.cropW }) }
+
+    fn SetCropW(self, value f64) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.cropW = value }) }
+
+    fn CropH(self) f64 { cells.Read(self.cell, fn(data editParamsData) f64 { data.cropH }) }
+
+    fn SetCropH(self, value f64) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.cropH = value }) }
+
+    fn BlackPoint(self) f64 { cells.Read(self.cell, fn(data editParamsData) f64 { data.blackPoint }) }
+
+    fn SetBlackPoint(self, value f64) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.blackPoint = value }) }
+
+    fn WhitePoint(self) f64 { cells.Read(self.cell, fn(data editParamsData) f64 { data.whitePoint }) }
+
+    fn SetWhitePoint(self, value f64) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.whitePoint = value }) }
+
+    fn Filter(self) String { cells.Read(self.cell, fn(data editParamsData) String { strings.Copy(data.filter) }) }
+
+    fn SetFilter(self, value String) void { self.cell.Edit(fn(&data editParamsData) void capture(value) { data.filter = strings.Copy(value) }) }
+
+    fn GetValue(self, a Adjustment) f64 {
+        return self.Values().At(a.Value())
+    }
+
+    fn SetValue(self, a Adjustment, v f64) void {
+        self.Values().Set(a.Value(), numeric.Clamp(v, a.MinValue(), a.MaxValue()))
+    }
+
+    fn SetCrop(self, x f64, y f64, w f64, h f64) void {
+        var w2 = w
+        var h2 = h
+        w2 = numeric.Clamp(w2, 0.01, 1.0)
+        h2 = numeric.Clamp(h2, 0.01, 1.0)
+        self.SetCropX(numeric.Clamp(x, 0.0, 1.0 - w2))
+        self.SetCropY(numeric.Clamp(y, 0.0, 1.0 - h2))
+        self.SetCropW(w2)
+        self.SetCropH(h2)
+    }
+
+    fn Rotate(self, turns i32) void {
+        self.SetQuarterTurns(((self.QuarterTurns() + turns) % 4 + 4) % 4)
+        var x = self.CropX()
+        var y = self.CropY()
+        var w = self.CropW()
+        var h = self.CropH()
+        const t = (turns % 4 + 4) % 4
+        for i in range(0, t, 1) {
+            const nx = 1.0 - y - h
+            const ny = x
+            x = nx
+            y = ny
+            const tmp = w
+            w = h
+            h = tmp
+        }
+        self.SetCrop(x, y, w, h)
+    }
+
+    fn ToggleFlip(self) void {
+        self.SetFlip(!self.Flip())
+        self.SetStraighten(-self.Straighten())
+        self.SetCrop(1.0 - self.CropX() - self.CropW(), self.CropY(), self.CropW(), self.CropH())
+    }
+
+    fn HasCrop(self) bool {
+        return self.CropX() > 1e-6 || self.CropY() > 1e-6 || self.CropW() < 1.0 - 1e-6 || self.CropH() < 1.0 - 1e-6
+    }
+
+    fn HasGeometry(self) bool {
+        return self.QuarterTurns() != 0 || self.Flip() || numeric.Abs(self.Straighten()) > 1e-6 || self.HasCrop() || self.HasTransform()
+    }
+
+    fn HasTransform(self) bool {
+        return self.Develop().HasPrefix("transform.") || self.Develop().GetString("upright", "off") != "off" || self.Develop().HasPrefix("lens.")
+    }
+
+    fn HasLocals(self) bool {
+        for l in self.Locals().Items() {
+            if l.HasEffect() return true
+        }
+        return false
+    }
+
+    fn HasColor(self) bool {
+        if self.Filter() != "none" return true
+        if self.BlackPoint() > 1e-6 || self.WhitePoint() < 1.0 - 1e-6 return true
+        for v in self.Values().Items() {
+            if numeric.Abs(v) > 1e-6 return true
+        }
+        if !self.Develop().IsDefault() || self.HasLocals() || self.Spots().Size() > 0 return true
+        return false
+    }
+
+    fn IsIdentity(self) bool {
+        return !self.HasGeometry() && !self.HasColor()
+    }
+
+    fn ResetColor(self) void {
+        for i in range(0, AdjustmentCount(), 1) {
+            self.Values().Set(i, 0.0)
+        }
+        self.SetBlackPoint(0.0)
+        self.SetWhitePoint(1.0)
+        self.SetFilter("none")
+        const keep = cells.TextMap<f64>(fn(value f64) f64 { value })
+        const table = self.Develop().Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            if strings.StartsWith(key, "transform.") || strings.StartsWith(key, "lens.") {
+                keep.Set(strings.Copy(key), entry)
+            }
+        }
+        const upright = self.Develop().GetString("upright", "")
+        self.SetDevelop(NewDevelopSettings())
+        for key2 in keep.Keys().Items() {
+            const entry2 = keep.At(key2)
+            self.Develop().Set(key2, entry2)
+        }
+        self.Develop().SetString("upright", .Some(strings.Copy(upright)))
+        self.Locals().Clear()
+        self.Spots().Clear()
+    }
+
+    fn Copy(self) EditParams {
+        const p = NewEditParams()
+        p.Assign(self)
+        return p
+    }
+
+    fn Assign(self, o EditParams) void {
+        for i in range(0, AdjustmentCount(), 1) {
+            self.Values().Set(i, o.Values().At(i))
+        }
+        self.SetQuarterTurns(o.QuarterTurns())
+        self.SetFlip(o.Flip())
+        self.SetStraighten(o.Straighten())
+        self.SetCropX(o.CropX())
+        self.SetCropY(o.CropY())
+        self.SetCropW(o.CropW())
+        self.SetCropH(o.CropH())
+        self.SetBlackPoint(o.BlackPoint())
+        self.SetWhitePoint(o.WhitePoint())
+        self.SetFilter(o.Filter())
+        self.SetDevelop(o.Develop().Copy())
+        self.Locals().Clear()
+        for l in o.Locals().Items() {
+            self.Locals().Add(l.Copy())
+        }
+        self.Spots().Clear()
+        for sp in o.Spots().Items() {
+            self.Spots().Add(sp.Copy())
+        }
+    }
+
+    fn AssignAll(self, o EditParams) void {
+        self.Assign(o)
+        self.Snapshots().Clear()
+        self.Snapshots().AddAll(o.Snapshots())
+        self.History().Clear()
+        self.History().AddAll(o.History())
+    }
+
+    fn LocalsJson(self) String {
+        const b = jsondoc.NewBuilder()
+        b.BeginArray()
+        for l in self.Locals().Items() {
+            l.Write(b)
+        }
+        for sp in self.Spots().Items() {
+            sp.Write(b)
+        }
+        b.EndArray()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(b.GetRoot())
+        return gen.ToData()
+    }
+
+    fn Equals(self, o EditParams) bool {
+        for i in range(0, AdjustmentCount(), 1) {
+            if numeric.Abs(self.Values().At(i) - o.Values().At(i)) > 1e-9 return false
+        }
+        return self.QuarterTurns() == o.QuarterTurns() && self.Flip() == o.Flip() && numeric.Abs(self.Straighten() - o.Straighten()) < 1e-9 && numeric.Abs(self.CropX() - o.CropX()) < 1e-9 && numeric.Abs(self.CropY() - o.CropY()) < 1e-9 && numeric.Abs(self.CropW() - o.CropW()) < 1e-9 && numeric.Abs(self.CropH() - o.CropH()) < 1e-9 && numeric.Abs(self.BlackPoint() - o.BlackPoint()) < 1e-9 && numeric.Abs(self.WhitePoint() - o.WhitePoint()) < 1e-9 && self.Filter() == o.Filter() && self.Develop().Equals(o.Develop()) && self.Locals().Size() == o.Locals().Size() && self.Spots().Size() == o.Spots().Size() && self.LocalsJson() == o.LocalsJson()
+    }
+
+    fn ToJson(self, withStore bool) String {
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        b.SetMemberName("version")
+        b.AddIntValue(i64.From(EditParamsFormatVersion()))
+        b.SetMemberName("rotation")
+        b.AddIntValue(i64.From(self.QuarterTurns() * 90))
+        b.SetMemberName("flip")
+        b.AddBooleanValue(self.Flip())
+        b.SetMemberName("straighten")
+        b.AddDoubleValue(self.Straighten())
+        b.SetMemberName("crop")
+        b.BeginArray()
+        b.AddDoubleValue(self.CropX())
+        b.AddDoubleValue(self.CropY())
+        b.AddDoubleValue(self.CropW())
+        b.AddDoubleValue(self.CropH())
+        b.EndArray()
+        b.SetMemberName("levels")
+        b.BeginArray()
+        b.AddDoubleValue(self.BlackPoint())
+        b.AddDoubleValue(self.WhitePoint())
+        b.EndArray()
+        b.SetMemberName("filter")
+        b.AddStringValue(self.Filter())
+        b.SetMemberName("adjust")
+        b.BeginObject()
+        for i in range(0, AdjustmentCount(), 1) {
+            if numeric.Abs(self.Values().At(i)) < 1e-9 continue
+            b.SetMemberName(AdjustmentOf(i).Key())
+            b.AddDoubleValue(self.Values().At(i))
+        }
+        b.EndObject()
+        if !self.Develop().IsDefault() {
+            b.SetMemberName("develop")
+            self.Develop().Write(b)
+        }
+        if self.Locals().Size() > 0 {
+            b.SetMemberName("locals")
+            b.BeginArray()
+            for l in self.Locals().Items() {
+                l.Write(b)
+            }
+            b.EndArray()
+        }
+        if self.Spots().Size() > 0 {
+            b.SetMemberName("spots")
+            b.BeginArray()
+            for sp in self.Spots().Items() {
+                sp.Write(b)
+            }
+            b.EndArray()
+        }
+        if withStore {
+            EditParamsWriteSnapshots(b, "snapshots", self.Snapshots())
+            EditParamsWriteSnapshots(b, "history", self.History())
+        }
+        b.EndObject()
+        const gen = jsondoc.NewGenerator()
+        gen.SetPretty(true)
+        gen.SetRoot(b.GetRoot())
+        return gen.ToData()
+    }
+}
+
+fn NoEditParams() EditParams { EditParams { cell = cells.NullCell<editParamsData>() } }
+
+fn editParamsFields() editParamsData {
+
+    editParamsData {
+        values = samples.NewDoubles(AdjustmentCount())
+        develop = NewDevelopSettings()
+        locals = cells.Handles<LocalAdjustment>()
+        spots = cells.Handles<SpotEdit>()
+        snapshots = cells.Handles<EditSnapshot>()
+        history = cells.Handles<EditSnapshot>()
+        quarterTurns = 0
+        flip = false
+        straighten = 0.0
+        cropX = 0.0
+        cropY = 0.0
+        cropW = 1.0
+        cropH = 1.0
+        blackPoint = 0.0
+        whitePoint = 1.0
+        filter = "none"
+    }
+}
+
+fn freshEditParams() EditParams {
+
+    EditParams { cell = cells.NewCell(editParamsFields()) }
+}
+
+fn NewEditParams() EditParams {
+    const made = freshEditParams()
+    made
+}
+
+fn EditParamsFormatVersion() i32 { 2 }
+
+fn EditParamsMaxStraighten() f64 { 45.0 }
+
+fn EditParamsWriteSnapshots(b jsondoc.Builder, member String, list cells.List<EditSnapshot>) void {
+    if list.Size() == 0 return
+    b.SetMemberName(member)
+    b.BeginArray()
+    for snap in list.Items() {
+        b.BeginObject()
+        b.SetMemberName("name")
+        b.AddStringValue(snap.Name())
+        b.SetMemberName("time")
+        b.AddIntValue(snap.Time())
+        b.SetMemberName("params")
+        b.AddStringValue(snap.ParamsJson())
+        b.EndObject()
+    }
+    b.EndArray()
+}
+
+fn EditParamsReadSnapshots(o jsondoc.Object, member String, list cells.List<EditSnapshot>) void {
+    if !o.HasMember(member) || o.GetMember(member).GetNodeType() != jsondoc.NodeType.Array return
+    const list2 = list.Clone()
+    o.GetArrayMember(member).ForeachElement(fn(a jsondoc.Array, i u32, e jsondoc.Node) void capture($list2) {
+        if e.GetNodeType() != jsondoc.NodeType.Object return
+        const so = e.GetObject()
+        const snap = NewEditSnapshot("", NewEditParams())
+        snap.SetName(so.GetStringMember("name") if so.HasMember("name") else "")
+        snap.SetTime(so.GetIntMember("time") if so.HasMember("time") else 0)
+        snap.SetParamsJson(so.GetStringMember("params") if so.HasMember("params") else "")
+        list2.Add(snap.Clone())
+    })
+}
+
+fn EditParamsMemberDouble(node jsondoc.Node) f64 {
+    return values.RealOfI64(node.GetInt()) if node.GetValueKind() == jsondoc.ValueKind.Int else node.GetDouble()
+}
+
+fn EditParamsFromJson(text String) Result<EditParams, values.Fault> {
+    const parser = jsondoc.NewParser()
+    const got = parser.LoadFromData(text) else fault { return .Err(fault) }
+    const root = parser.GetRoot()
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
+        return .Err(values.NewFault("GLib.IOError.INVALID_DATA", "Not an edit file"))
+    }
+    const o = root.GetObject()
+    if o.HasMember("version") && o.GetIntMember("version") > i64.From(EditParamsFormatVersion()) {
+        return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", "Edit file is from a newer version"))
+    }
+    const p = NewEditParams()
+    if o.HasMember("rotation") {
+        const deg = values.IntOfI64(o.GetIntMember("rotation"))
+        p.SetQuarterTurns((deg / 90 % 4 + 4) % 4)
+    }
+    if o.HasMember("flip") {
+        p.SetFlip(o.GetBooleanMember("flip"))
+    }
+    if o.HasMember("straighten") {
+        p.SetStraighten(numeric.Clamp(EditParamsMemberDouble(o.GetMember("straighten")), -EditParamsMaxStraighten(), EditParamsMaxStraighten()))
+    }
+    if o.HasMember("crop") {
+        const a = o.GetArrayMember("crop")
+        if a.GetLength() == 4 {
+            p.SetCrop(EditParamsMemberDouble(a.GetElement(0)), EditParamsMemberDouble(a.GetElement(1)), EditParamsMemberDouble(a.GetElement(2)), EditParamsMemberDouble(a.GetElement(3)))
+        }
+    }
+    if o.HasMember("levels") {
+        const a = o.GetArrayMember("levels")
+        if a.GetLength() == 2 {
+            p.SetBlackPoint(numeric.Clamp(EditParamsMemberDouble(a.GetElement(0)), 0.0, 0.9))
+            p.SetWhitePoint(numeric.Clamp(EditParamsMemberDouble(a.GetElement(1)), p.BlackPoint() + 0.05, 1.0))
+        }
+    }
+    if o.HasMember("filter") {
+        const f = o.GetStringMember("filter")
+        p.SetFilter(strings.Copy(f) if !FilterPresetFind(f).IsNull() else "none")
+    }
+    if o.HasMember("adjust") {
+        const adj = o.GetObjectMember("adjust")
+        for name in adj.GetMembers().Items() {
+            const a = AdjustmentFromKey(name)
+            if !a.IsNone() {
+                p.SetValue(values.Must(a), EditParamsMemberDouble(adj.GetMember(name)))
+            }
+        }
+    }
+    if o.HasMember("develop") {
+        p.SetDevelop(DevelopSettingsRead(o.GetMember("develop")))
+    }
+    if o.HasMember("locals") && o.GetMember("locals").GetNodeType() == jsondoc.NodeType.Array {
+        const p2 = p.Clone()
+        o.GetArrayMember("locals").ForeachElement(fn(arr jsondoc.Array, i u32, e jsondoc.Node) void capture($p2) {
+            if e.GetNodeType() == jsondoc.NodeType.Object {
+                p2.Locals().Add(LocalAdjustmentRead(e.GetObject()))
+            }
+        })
+    }
+    if o.HasMember("spots") && o.GetMember("spots").GetNodeType() == jsondoc.NodeType.Array {
+        const p2 = p.Clone()
+        o.GetArrayMember("spots").ForeachElement(fn(arr jsondoc.Array, i u32, e jsondoc.Node) void capture($p2) {
+            if e.GetNodeType() == jsondoc.NodeType.Object {
+                p2.Spots().Add(SpotEditRead(e.GetObject()))
+            }
+        })
+    }
+    EditParamsReadSnapshots(o, "snapshots", p.Snapshots())
+    EditParamsReadSnapshots(o, "history", p.History())
+    return .Ok(p)
+}
+
+enum Mode {
+    Color
+    Mono
+    Sepia
+}
+
+methods Mode {
+    fn Value(self) i32 {
+        match self {
+            Color: 0
+            Mono: 1
+            Sepia: 2
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn ModeOf(value i32) Mode {
+    if value == 1 return Mode.Mono
+    if value == 2 return Mode.Sepia
+    Mode.Color
+}
+
+struct filterPresetData {
+    id String
+    name String
+    mode Mode
+    offsets samples.Doubles
+}
+
+struct FilterPreset implements cells.Handle<FilterPreset> {
+    cell cells.Cell<filterPresetData>
+
+    fn Clone(self) FilterPreset { FilterPreset { cell = self.cell.Clone() } }
+
+    fn Same(self, other FilterPreset) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data filterPresetData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data filterPresetData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data filterPresetData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data filterPresetData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Mode(self) Mode { cells.Read(self.cell, fn(data filterPresetData) Mode { data.mode }) }
+
+    fn SetMode(self, value Mode) void { self.cell.Edit(fn(&data filterPresetData) void capture(value) { data.mode = value }) }
+
+    fn Offsets(self) samples.Doubles { cells.Read(self.cell, fn(data filterPresetData) samples.Doubles { data.offsets.Clone() }) }
+
+    fn SetOffsets(self, value samples.Doubles) void { self.cell.Edit(fn(&data filterPresetData) void capture(value) { data.offsets = value.Clone() }) }
+
+    fn With(self, a Adjustment, v f64) FilterPreset {
+        self.Offsets().Set(a.Value(), v)
+        return self.Clone()
+    }
+}
+
+fn NoFilterPreset() FilterPreset { FilterPreset { cell = cells.NullCell<filterPresetData>() } }
+
+fn filterPresetFields() filterPresetData {
+
+    filterPresetData {
+        id = ""
+        name = ""
+        mode = Mode.Color
+        offsets = samples.NewDoubles(AdjustmentCount())
+    }
+}
+
+fn freshFilterPreset() FilterPreset {
+
+    FilterPreset { cell = cells.NewCell(filterPresetFields()) }
+}
+
+fn NewFilterPreset(id String, name String, mode Mode) FilterPreset {
+    const made = freshFilterPreset()
+    made.SetIdValue(strings.Copy(id))
+    made.SetName(strings.Copy(name))
+    made.SetMode(mode)
+    made
+}
+
+@threadlocal
+var filterPresetPresetsKept cells.List<FilterPreset> = cells.NullList<FilterPreset>()
+
+fn FilterPresetPresets() cells.List<FilterPreset> { filterPresetPresetsKept.With(fn(value cells.List<FilterPreset>) cells.List<FilterPreset> { value.Clone() }) }
+
+fn SetFilterPresetPresets(fresh cells.List<FilterPreset>) void {
+    filterPresetPresetsKept.Edit(fn(&value cells.List<FilterPreset>) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn FilterPresetAll() cells.List<FilterPreset> {
+    if FilterPresetPresets().IsNull() {
+        const items = cells.Handles<FilterPreset>()
+        items.Add(NewFilterPreset("none", i18n.TrIn("singularity-photos", "Original"), Mode.Color))
+        items.Add(NewFilterPreset("vivid", i18n.TrIn("singularity-photos", "Vivid"), Mode.Color).With(Adjustment.Saturation, 0.25).With(Adjustment.Contrast, 0.15).With(Adjustment.Vibrance, 0.2))
+        items.Add(NewFilterPreset("warm", i18n.TrIn("singularity-photos", "Warm"), Mode.Color).With(Adjustment.Warmth, 0.45).With(Adjustment.Vibrance, 0.1))
+        items.Add(NewFilterPreset("cool", i18n.TrIn("singularity-photos", "Cool"), Mode.Color).With(Adjustment.Warmth, -0.45).With(Adjustment.Contrast, 0.05))
+        items.Add(NewFilterPreset("fade", i18n.TrIn("singularity-photos", "Fade"), Mode.Color).With(Adjustment.Contrast, -0.3).With(Adjustment.Brightness, 0.12).With(Adjustment.Saturation, -0.25))
+        items.Add(NewFilterPreset("dramatic", i18n.TrIn("singularity-photos", "Dramatic"), Mode.Color).With(Adjustment.Contrast, 0.35).With(Adjustment.Highlights, -0.3).With(Adjustment.Shadows, -0.2).With(Adjustment.Vignette, 0.4))
+        items.Add(NewFilterPreset("mono", i18n.TrIn("singularity-photos", "Mono"), Mode.Mono))
+        items.Add(NewFilterPreset("noir", i18n.TrIn("singularity-photos", "Noir"), Mode.Mono).With(Adjustment.Contrast, 0.45).With(Adjustment.Vignette, 0.3))
+        items.Add(NewFilterPreset("sepia", i18n.TrIn("singularity-photos", "Sepia"), Mode.Sepia))
+        SetFilterPresetPresets(items.Clone())
+    }
+    return FilterPresetPresets()
+}
+
+fn FilterPresetFind(id String) FilterPreset {
+    for f in FilterPresetAll().Items() {
+        if f.IdValue() == id return f.Clone()
+    }
+    return NoFilterPreset()
+}

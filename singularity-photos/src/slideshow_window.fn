@@ -1,0 +1,591 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct slideStageData {
+    compositor SlideCompositor
+    time f64
+}
+
+struct SlideStage implements cells.Handle<SlideStage> {
+    base sit.WidgetRef
+    cell cells.Cell<slideStageData>
+
+    fn Clone(self) SlideStage { SlideStage { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other SlideStage) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Compositor(self) SlideCompositor { cells.Read(self.cell, fn(data slideStageData) SlideCompositor { data.compositor.Clone() }) }
+
+    fn SetCompositor(self, value SlideCompositor) void { self.cell.Edit(fn(&data slideStageData) void capture(value) { data.compositor = value.Clone() }) }
+
+    fn Time(self) f64 { cells.Read(self.cell, fn(data slideStageData) f64 { data.time }) }
+
+    fn SetTime(self, value f64) void { self.cell.Edit(fn(&data slideStageData) void capture(value) { data.time = value }) }
+
+    fn Snapshot(self, snapshot sit.Snapshot) void {
+        var rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = f64.From(self.base.GetWidth()) Height = f64.From(self.base.GetHeight()) }
+        const drawn = self.Clone()
+        snapshot.AppendCairo(rect.X, rect.Y, rect.Width, rect.Height, fn(cr sit.Canvas) void capture(drawn) {
+            cr.SetSourceRgb(0.0, 0.0, 0.0)
+            cr.Paint()
+            if drawn.Compositor().IsNull() return
+            const s = numeric.Min(f64.From(drawn.base.GetWidth()) / f64.From(drawn.Compositor().Width()), f64.From(drawn.base.GetHeight()) / f64.From(drawn.Compositor().Height()))
+            cr.Translate((f64.From(drawn.base.GetWidth()) - f64.From(drawn.Compositor().Width()) * s) / 2.0, (f64.From(drawn.base.GetHeight()) - f64.From(drawn.Compositor().Height()) * s) / 2.0)
+            cr.Scale(s, s)
+            cr.Rectangle(0.0, 0.0, f64.From(drawn.Compositor().Width()), f64.From(drawn.Compositor().Height()))
+            cr.Clip()
+            drawn.Compositor().Draw(cr, drawn.Time())
+        })
+    }
+}
+
+fn NoSlideStage() SlideStage { SlideStage { base = sit.NoWidget() cell = cells.NullCell<slideStageData>() } }
+
+fn slideStageFields() slideStageData {
+
+    slideStageData {
+        compositor = NoSlideCompositor()
+        time = 0.0
+    }
+}
+
+fn freshSlideStage() SlideStage {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    SlideStage { base = base cell = cells.NewCell(slideStageFields()) }
+}
+
+fn NewSlideStage() SlideStage {
+    const made = freshSlideStage()
+    wireSlideStage(made)
+    made.base.SetHexpand(true)
+    made.base.SetVexpand(true)
+    made
+}
+
+struct slideshowWindowData {
+    files cells.List<platform.File>
+    spec SlideshowSpec
+    stage SlideStage
+    spinner Option<sit.Spinner>
+    controls Option<sit.Box>
+    playButton Option<sit.Button>
+    transitionDd Option<sinty.ChoiceButton>
+    captionDd Option<sinty.ChoiceButton>
+    secondsSpin Option<sit.SpinButton>
+    musicButton Option<sit.Button>
+    exportProgress Option<sit.ProgressBar>
+    player Unported_Gst_Element_
+    playing bool
+    lastFrame i64
+    tickId u32
+    hideId u32
+    loadSerial u32
+    parentWindow Option<sit.Window>
+}
+
+struct SlideshowWindow implements cells.Handle<SlideshowWindow> {
+    native Option<sit.Window>
+    cell cells.Cell<slideshowWindowData>
+
+    fn Clone(self) SlideshowWindow { SlideshowWindow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other SlideshowWindow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Window { values.Must(self.native) }
+
+    fn Files(self) cells.List<platform.File> { cells.Read(self.cell, fn(data slideshowWindowData) cells.List<platform.File> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.List<platform.File>) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.files = value.Clone() }) }
+
+    fn Spec(self) SlideshowSpec { cells.Read(self.cell, fn(data slideshowWindowData) SlideshowSpec { data.spec.Clone() }) }
+
+    fn SetSpec(self, value SlideshowSpec) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.spec = value.Clone() }) }
+
+    fn Stage(self) SlideStage { cells.Read(self.cell, fn(data slideshowWindowData) SlideStage { data.stage.Clone() }) }
+
+    fn SetStage(self, value SlideStage) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.stage = value.Clone() }) }
+
+    fn Spinner(self) sit.Spinner { cells.Read(self.cell, fn(data slideshowWindowData) sit.Spinner { values.Must(data.spinner) }) }
+
+    fn SetSpinner(self, value sit.Spinner) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.spinner = .Some(value) }) }
+
+    fn Controls(self) sit.Box { cells.Read(self.cell, fn(data slideshowWindowData) sit.Box { values.Must(data.controls) }) }
+
+    fn SetControls(self, value sit.Box) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.controls = .Some(value) }) }
+
+    fn PlayButton(self) sit.Button { cells.Read(self.cell, fn(data slideshowWindowData) sit.Button { values.Must(data.playButton) }) }
+
+    fn SetPlayButton(self, value sit.Button) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.playButton = .Some(value) }) }
+
+    fn TransitionDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data slideshowWindowData) sinty.ChoiceButton { values.Must(data.transitionDd) }) }
+
+    fn SetTransitionDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.transitionDd = .Some(value) }) }
+
+    fn CaptionDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data slideshowWindowData) sinty.ChoiceButton { values.Must(data.captionDd) }) }
+
+    fn SetCaptionDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.captionDd = .Some(value) }) }
+
+    fn SecondsSpin(self) sit.SpinButton { cells.Read(self.cell, fn(data slideshowWindowData) sit.SpinButton { values.Must(data.secondsSpin) }) }
+
+    fn SetSecondsSpin(self, value sit.SpinButton) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.secondsSpin = .Some(value) }) }
+
+    fn MusicButton(self) sit.Button { cells.Read(self.cell, fn(data slideshowWindowData) sit.Button { values.Must(data.musicButton) }) }
+
+    fn SetMusicButton(self, value sit.Button) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.musicButton = .Some(value) }) }
+
+    fn ExportProgress(self) sit.ProgressBar { cells.Read(self.cell, fn(data slideshowWindowData) sit.ProgressBar { values.Must(data.exportProgress) }) }
+
+    fn SetExportProgress(self, value sit.ProgressBar) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.exportProgress = .Some(value) }) }
+
+    fn Player(self) Unported_Gst_Element_ { cells.Read(self.cell, fn(data slideshowWindowData) Unported_Gst_Element_ { data.player }) }
+
+    fn SetPlayer(self, value Unported_Gst_Element_) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.player = value }) }
+
+    fn Playing(self) bool { cells.Read(self.cell, fn(data slideshowWindowData) bool { data.playing }) }
+
+    fn SetPlaying(self, value bool) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.playing = value }) }
+
+    fn LastFrame(self) i64 { cells.Read(self.cell, fn(data slideshowWindowData) i64 { data.lastFrame }) }
+
+    fn SetLastFrame(self, value i64) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.lastFrame = value }) }
+
+    fn TickId(self) u32 { cells.Read(self.cell, fn(data slideshowWindowData) u32 { data.tickId }) }
+
+    fn SetTickId(self, value u32) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.tickId = value }) }
+
+    fn HideId(self) u32 { cells.Read(self.cell, fn(data slideshowWindowData) u32 { data.hideId }) }
+
+    fn SetHideId(self, value u32) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.hideId = value }) }
+
+    fn LoadSerial(self) u32 { cells.Read(self.cell, fn(data slideshowWindowData) u32 { data.loadSerial }) }
+
+    fn SetLoadSerial(self, value u32) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.loadSerial = value }) }
+
+    fn ParentWindow(self) sit.Window { cells.Read(self.cell, fn(data slideshowWindowData) sit.Window { values.Must(data.parentWindow) }) }
+
+    fn SetParentWindow(self, value sit.Window) void { self.cell.Edit(fn(&data slideshowWindowData) void capture(value) { data.parentWindow = .Some(value) }) }
+
+    fn OsdButton(self, icon String, tooltip String) sit.Button {
+        const b = sit.NewButtonFromIconName(icon)
+        b.AddCssClass("flat")
+        b.SetTooltipText(tooltip)
+        self.Controls().Append(b)
+        return b
+    }
+
+    fn BuildControls(self) sit.Box {
+        self.SetControls(sit.NewBox(sit.Orientation.Horizontal, 8))
+        self.Controls().AddCssClass("photo-viewer-controls")
+        self.Controls().SetHalign(sit.Align.Center)
+        self.Controls().SetValign(sit.Align.End)
+        self.Controls().SetMarginBottom(20)
+        const owner = self.Clone()
+        discard self.OsdButton("go-previous-symbolic", i18n.TrIn("singularity-photos", "Previous (Left)")).OnClicked(fn() void capture($owner) {
+            owner.Step(-1)
+        })
+        self.SetPlayButton(self.OsdButton("media-playback-pause-symbolic", i18n.TrIn("singularity-photos", "Pause (Space)")))
+        const owner2 = self.Clone()
+        discard self.PlayButton().OnClicked(fn() void capture($owner2) {
+            owner2.TogglePlay()
+        })
+        const owner3 = self.Clone()
+        discard self.OsdButton("go-next-symbolic", i18n.TrIn("singularity-photos", "Next (Right)")).OnClicked(fn() void capture($owner3) {
+            owner3.Step(1)
+        })
+        self.SetTransitionDd(OutputRowsDropdown(cells.TextsOf([i18n.TrIn("singularity-photos", "No Transition"), i18n.TrIn("singularity-photos", "Crossfade"), i18n.TrIn("singularity-photos", "Slide"), i18n.TrIn("singularity-photos", "Zoom")]), OutputRowsIndexOf(SlideshowSpecTransitions(), self.Spec().Transition())))
+        self.TransitionDd().Button.SetTooltipText(i18n.TrIn("singularity-photos", "Transition"))
+        const owner4 = self.Clone()
+        discard self.TransitionDd().Button.OnNotify("selected", fn() void capture($owner4) {
+            owner4.Spec().SetTransition(SlideshowSpecTransitions().At(numeric.ClampInt(values.IntOfU32(owner4.TransitionDd().Selected()), 0, 3)))
+            owner4.Reload()
+        })
+        self.Controls().Append(self.TransitionDd().AsWidget())
+        self.SetSecondsSpin(sit.NewSpinButtonWithRange(1.0, 60.0, 1.0))
+        self.SecondsSpin().SetValue(self.Spec().SlideSeconds())
+        self.SecondsSpin().SetTooltipText(i18n.TrIn("singularity-photos", "Seconds per Photo"))
+        self.SecondsSpin().SetValign(sit.Align.Center)
+        const owner5 = self.Clone()
+        discard self.SecondsSpin().OnValueChanged(fn() void capture($owner5) {
+            const index = numeric.Floor(owner5.Stage().Time() / owner5.Spec().SlideSeconds())
+            owner5.Spec().SetSlideSeconds(owner5.SecondsSpin().GetValue())
+            owner5.Spec().SetTransitionSeconds(numeric.Min(1.0, owner5.Spec().SlideSeconds() / 3.0))
+            owner5.Stage().SetTime(index * owner5.Spec().SlideSeconds())
+        })
+        self.Controls().Append(self.SecondsSpin())
+        self.SetCaptionDd(OutputRowsDropdown(cells.TextsOf([i18n.TrIn("singularity-photos", "No Captions"), i18n.TrIn("singularity-photos", "File Name"), i18n.TrIn("singularity-photos", "Title"), i18n.TrIn("singularity-photos", "Caption")]), 0))
+        self.CaptionDd().Button.SetTooltipText(i18n.TrIn("singularity-photos", "Captions"))
+        const owner6 = self.Clone()
+        discard self.CaptionDd().Button.OnNotify("selected", fn() void capture($owner6) {
+            const ids = cells.TextsOf(["none", "filename", "title", "caption"])
+            owner6.Spec().SetCaption(ids.At(numeric.ClampInt(values.IntOfU32(owner6.CaptionDd().Selected()), 0, 3)))
+            owner6.Reload()
+        })
+        self.Controls().Append(self.CaptionDd().AsWidget())
+        self.SetMusicButton(self.OsdButton("audio-x-generic-symbolic", i18n.TrIn("singularity-photos", "Background Music")))
+        const owner7 = self.Clone()
+        discard self.MusicButton().OnClicked(fn() void capture($owner7) {
+            owner7.ChooseMusic()
+        })
+        const owner8 = self.Clone()
+        discard self.OsdButton("document-save-symbolic", i18n.TrIn("singularity-photos", "Export as Video")).OnClicked(fn() void capture($owner8) {
+            owner8.ChooseVideoTarget()
+        })
+        const owner9 = self.Clone()
+        discard self.OsdButton("view-fullscreen-symbolic", i18n.TrIn("singularity-photos", "Full Screen (F11)")).OnClicked(fn() void capture($owner9) {
+            if owner9.base().IsFullscreen() {
+                owner9.base().Unfullscreen()
+            } else {
+                owner9.base().Fullscreen()
+            }
+        })
+        const owner10 = self.Clone()
+        discard self.OsdButton("window-close-symbolic", i18n.TrIn("singularity-photos", "Close (Esc)")).OnClicked(fn() void capture($owner10) {
+            owner10.base().Close()
+        })
+        return self.Controls()
+    }
+
+    fn RevealControls(self) void {
+        self.Controls().SetOpacity(1.0)
+        if self.HideId() != 0 {
+            discard sit.RemoveSource(self.HideId())
+        }
+        const owner = self.Clone()
+        self.SetHideId(sit.AddTimeoutSeconds(0, 3, fn() bool capture($owner) {
+            owner.SetHideId(0)
+            if owner.Playing() {
+                discard sinty.Tween(owner.Controls(), "opacity", 0.0, sinty.Duration.Large, sinty.Curve.Exit)
+            }
+            return false
+        }))
+    }
+
+    fn Reload(self) void {
+        self.SetLoadSerial(values.AddU32(self.LoadSerial(), 1))
+        const serial = self.LoadSerial()
+        self.Spinner().SetSpinning(true)
+        self.Spinner().SetVisible(true)
+        const s = self.Spec()
+        const list = self.Files().Copy()
+        const s2 = s.Clone()
+        const list2 = list.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($s2, $list2, serial, $owner) {
+            const comp = NewSlideCompositor(s2, 1920, 1080)
+            for f in list2.Items() {
+                var failure Option<values.Fault> = .None
+                while true {
+                    const done = comp.AddFile(f) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    discard done
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        values.Warn("Photos: slideshow skipped " + cells.OrEmpty(f.GetPath()) + ": " + e.Message)
+                    }
+                    None: {}
+                }
+            }
+            if true {
+                if serial != owner.LoadSerial() return
+                owner.Spinner().SetSpinning(false)
+                owner.Spinner().SetVisible(false)
+                owner.Stage().SetCompositor(comp.Clone())
+                owner.Stage().base.QueueDraw()
+            }
+            return
+        })
+    }
+
+    fn TogglePlay(self) void {
+        self.SetPlaying(!self.Playing())
+        self.PlayButton().SetIconName("media-playback-pause-symbolic" if self.Playing() else "media-playback-start-symbolic")
+        self.PlayButton().SetTooltipText(i18n.TrIn("singularity-photos", "Pause (Space)") if self.Playing() else i18n.TrIn("singularity-photos", "Play (Space)"))
+        if !self.Player().IsNone() {
+            unported("output_slideshow_window:207", "call Gst.Element.set_state on Gst.Element?")
+        }
+        self.RevealControls()
+    }
+
+    fn Step(self, delta i32) void {
+        var index = numeric.Floor(self.Stage().Time() / self.Spec().SlideSeconds()) + f64.From(delta)
+        if index < 0.0 {
+            index = f64.From(numeric.MaxInt(0, self.Files().Size() - 1))
+        }
+        self.Stage().SetTime(index * self.Spec().SlideSeconds())
+        self.Stage().base.QueueDraw()
+        self.RevealControls()
+    }
+
+    fn ChooseMusic(self) void {
+        const chooser = sit.NewFileDialog()
+        chooser.SetTitle(i18n.TrIn("singularity-photos", "Choose Music"))
+        const filter = sit.NewFileFilter()
+        filter.SetName(i18n.TrIn("singularity-photos", "Audio"))
+        filter.AddMimeType("audio/*")
+        const filters = sinty.NewFileFilters()
+        filters.Append(filter)
+        chooser.SetFilters(filters)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(chooser, $owner) {
+            const outcome = chooser.Open(.Some(owner.Clone()), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const f = outcome
+                if f.IsNull() return
+                owner.Spec().SetMusic(cells.OrEmpty(f.GetPath()))
+                owner.MusicButton().SetTooltipText(cells.OrEmpty(f.GetBasename()))
+                owner.StartMusic()
+                break
+            }
+        })
+    }
+
+    fn StartMusic(self) void {
+        self.StopMusic()
+        if self.Spec().Music() == "" return
+        self.SetPlayer(unported("output_slideshow_window:243", "function Gst.ElementFactory.make"))
+        if self.Player().IsNone() return
+        unported("output_slideshow_window:245", "call GLib.Object.set on Gst.Element?")
+        unported("output_slideshow_window:246", "call GLib.Object.set on Gst.Element?")
+        const bus = unported("output_slideshow_window:247", "call Gst.Pipeline.get_bus on Gst.Pipeline")
+        unported("output_slideshow_window:248", "call Gst.Bus.add_signal_watch on Gst.Bus")
+        unported("output_slideshow_window:249", "signal Gst.Bus.message")
+        unported("output_slideshow_window:252", "call Gst.Element.set_state on Gst.Element?")
+    }
+
+    fn StopMusic(self) void {
+        if self.Player().IsNone() return
+        unported("output_slideshow_window:257", "call Gst.Element.set_state on Gst.Element?")
+        self.SetPlayer(.None)
+    }
+
+    fn ChooseVideoTarget(self) void {
+        const containers = AvailableContainers()
+        if containers.Size() == 0 {
+            OutputRowsToast(.Some(self.ParentWindow()), i18n.TrIn("singularity-photos", "No video encoder is available on this system"))
+            return
+        }
+        const chooser = sit.NewFileDialog()
+        chooser.SetTitle(i18n.TrIn("singularity-photos", "Export Slideshow"))
+        chooser.SetInitialName(i18n.TrIn("singularity-photos", "Slideshow") + "." + containers.At(0))
+        const owner = self.Clone()
+        const containers2 = containers.Clone()
+        fibers.Start(fn() void capture(chooser, $owner, $containers2) {
+            const outcome = chooser.Save(.Some(owner.Clone()), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const f = outcome
+                if f.IsNull() return
+                var path = f.GetPath()
+                const container = "webm" if strings.EndsWith(values.Down(cells.OrEmpty(path)), ".webm") && containers2.Contains("webm") else containers2.At(0)
+                if !strings.EndsWith(values.Down(cells.OrEmpty(path)), "." + container) {
+                    path = .Some(cells.OrEmpty(path) + ("." + container))
+                }
+                owner.ExportVideo(cells.OrEmpty(path), container)
+                break
+            }
+        })
+    }
+
+    fn ExportVideo(self, path String, container String) void {
+        const copy = NewSlideshowSpec()
+        copy.SetSlideSeconds(self.Spec().SlideSeconds())
+        copy.SetTransitionSeconds(self.Spec().TransitionSeconds())
+        copy.SetTransition(self.Spec().Transition())
+        copy.SetCaption(self.Spec().Caption())
+        copy.SetMusic(self.Spec().Music())
+        self.ExportProgress().SetVisible(true)
+        self.ExportProgress().SetFraction(0.0)
+        self.ExportProgress().SetText(i18n.TrIn("singularity-photos", "Exporting video…"))
+        const list = self.Files().Copy()
+        const list2 = list.Clone()
+        const copy2 = copy.Clone()
+        const container2 = strings.Copy(container)
+        const path2 = strings.Copy(path)
+        const owner3 = self.Clone()
+        fibers.Start(fn() void capture($list2, $copy2, $container2, $path2, $owner3) {
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const owner2 = owner3.Clone()
+                const done = Export(list2, copy2, 1920, 1080, 30, container2, path2, streams.NoCancellable(), NewSlideshowProgress(fn(f f64) void capture($owner2) {
+                    const owner = owner2.Clone()
+                    sit.GetUiDispatcher().Post(fn() void capture($owner, f) {
+                        owner.ExportProgress().SetFraction(f)
+                    })
+                })) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner3.ExportProgress().SetVisible(false)
+                OutputRowsToast(.Some(owner3.ParentWindow()), i18n.Fill1(i18n.TrIn("singularity-photos", "Saved %s"), values.BaseName(path2)) if error.IsNone() else i18n.Fill1(i18n.TrIn("singularity-photos", "Can't export the video: %s"), cells.OrEmpty(error)))
+            }
+            return
+        })
+    }
+}
+
+fn NoSlideshowWindow() SlideshowWindow { SlideshowWindow { native = .None cell = cells.NullCell<slideshowWindowData>() } }
+
+fn slideshowWindowFields() slideshowWindowData {
+
+    slideshowWindowData {
+        files = cells.NullList<platform.File>()
+        spec = NewSlideshowSpec()
+        stage = NoSlideStage()
+        spinner = .None
+        controls = .None
+        playButton = .None
+        transitionDd = .None
+        captionDd = .None
+        secondsSpin = .None
+        musicButton = .None
+        exportProgress = .None
+        player = .None
+        playing = true
+        lastFrame = 0
+        tickId = 0
+        hideId = 0
+        loadSerial = 0
+        parentWindow = .None
+    }
+}
+
+fn freshSlideshowWindow() SlideshowWindow {
+    const base = sit.NewWindow()
+    SlideshowWindow { native = .Some(base) cell = cells.NewCell(slideshowWindowFields()) }
+}
+
+fn NewSlideshowWindow(parent sit.Window, files cells.List<platform.File>) SlideshowWindow {
+    const made = freshSlideshowWindow()
+    made.base().SetApplication(values.Must(parent.GetApplication()))
+    made.base().SetTitle(i18n.TrIn("singularity-photos", "Slideshow"))
+    made.SetFiles(files.Copy())
+    made.SetParentWindow(parent)
+    made.base().SetTransientFor(parent)
+    made.base().SetDefaultSize(1100, 700)
+    made.base().AddCssClass("photo-slideshow")
+    if sinty.MotionReduced() {
+        made.Spec().SetTransition("fade")
+    }
+    const overlay = sit.NewOverlay()
+    made.SetStage(NewSlideStage())
+    overlay.SetChild(made.Stage().base)
+    made.SetSpinner(sit.NewSpinner())
+    made.Spinner().SetHalign(sit.Align.Center)
+    made.Spinner().SetValign(sit.Align.Center)
+    const place = made.Spinner()
+    place.SetSizeRequest(48, place.GetSizeRequest()[1])
+    const place2 = made.Spinner()
+    place2.SetSizeRequest(place2.GetSizeRequest()[0], 48)
+    overlay.AddOverlay(made.Spinner())
+    made.SetControls(made.BuildControls())
+    overlay.AddOverlay(made.Controls())
+    made.SetExportProgress(sit.NewProgressBar())
+    made.ExportProgress().SetHalign(sit.Align.Center)
+    made.ExportProgress().SetValign(sit.Align.Start)
+    made.ExportProgress().SetMarginTop(16)
+    const place3 = made.ExportProgress()
+    place3.SetSizeRequest(320, place3.GetSizeRequest()[1])
+    made.ExportProgress().SetShowText(true)
+    made.ExportProgress().SetVisible(false)
+    overlay.AddOverlay(made.ExportProgress())
+    made.base().SetChild(overlay)
+    const keys = sit.NewEventControllerKey()
+    const owner = made.Clone()
+    discard keys.OnKeyPressed(fn(keyval u32, code u32, stateValue u32) bool capture($owner) {
+        if keyval == sit.KeyEscape() {
+            owner.base().Close()
+            return true
+        }
+        if keyval == sit.Keyspace() {
+            owner.TogglePlay()
+            return true
+        }
+        if keyval == sit.KeyLeft() {
+            owner.Step(-1)
+            return true
+        }
+        if keyval == sit.KeyRight() {
+            owner.Step(1)
+            return true
+        }
+        if keyval == sit.KeyF11() || keyval == sit.Keyf() {
+            if owner.base().IsFullscreen() {
+                owner.base().Unfullscreen()
+            } else {
+                owner.base().Fullscreen()
+            }
+            return true
+        }
+        return false
+    })
+    made.base().AddController(keys)
+    const motion = sit.NewEventControllerMotion()
+    const owner2 = made.Clone()
+    discard motion.OnMotion(fn(valueValue f64, valueValue2 f64) void capture($owner2) {
+        owner2.RevealControls()
+    })
+    made.base().AddController(motion)
+    const owner3 = made.Clone()
+    discard made.base().OnCloseRequest(fn() bool capture($owner3) {
+        owner3.StopMusic()
+        if owner3.TickId() != 0 {
+            owner3.Stage().base.RemoveTickCallback(owner3.TickId())
+        }
+        owner3.SetTickId(0)
+        return false
+    })
+    made.Reload()
+    const owner4 = made.Clone()
+    made.SetTickId(made.Stage().base.AddTickCallback(fn(w sit.FrameClock) bool capture($owner4) {
+        const now = unported("output_slideshow_window:105", "member Singularity.Apps.Photos.SlideshowWindow.new._lambda985_.clock of Sit.Window").GetFrameTime()
+        if owner4.LastFrame() != 0 && owner4.Playing() {
+            owner4.Stage().SetTime(owner4.Stage().Time() + values.RealOfI64(now - owner4.LastFrame()) / 1000000.0)
+        }
+        owner4.SetLastFrame(now)
+        owner4.Stage().base.QueueDraw()
+        return true
+    }))
+    made.RevealControls()
+    made
+}
+
+fn wireSlideStage(made SlideStage) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+}

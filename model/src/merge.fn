@@ -1,0 +1,47 @@
+package photos.model
+
+import sinty.cells
+
+struct mergeProgressData {
+    run fn(f64, String) void
+}
+
+struct MergeProgress implements cells.Handle<MergeProgress> {
+    cell cells.Cell<mergeProgressData>
+
+    fn Clone(self) MergeProgress { MergeProgress { cell = self.cell.Clone() } }
+
+    fn Same(self, other MergeProgress) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, fraction f64, stage String) void { self.cell.With(fn(data mergeProgressData) void capture(fraction, stage) { runMergeProgress(data.run, fraction, stage) }) }
+}
+
+fn NoMergeProgress() MergeProgress { MergeProgress { cell = cells.NullCell<mergeProgressData>() } }
+
+fn NewMergeProgress($run fn(f64, String) void) MergeProgress { MergeProgress { cell = cells.NewCell<mergeProgressData>(mergeProgressData { run = run }) } }
+
+fn runMergeProgress(call fn(f64, String) void, fraction f64, stage String) void { call(fraction, stage) }
+
+struct FaceBox {
+    X f64
+    Y f64
+    Width f64
+    Height f64
+    Score f64
+
+}
+
+fn ZeroFaceBox() FaceBox {
+    FaceBox { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 Score = 0.0 }
+}
+
+fn valueFaceBox(from Option<FaceBox>) FaceBox {
+    match from {
+        Some(held): held
+        None: panic("no value")
+    }
+}

@@ -1,0 +1,4 @@
+format foundation.workspace/v1
+member engine engine library
+member model model library
+member singularity-photos singularity-photos

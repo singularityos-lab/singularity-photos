@@ -1,0 +1,428 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct ratingBarData {
+    stars cells.List<sit.Button>
+    value i32
+    ratedEvent cells.Signal<i32>
+}
+
+struct RatingBar implements cells.Handle<RatingBar> {
+    native Option<sit.Box>
+    cell cells.Cell<ratingBarData>
+
+    fn Clone(self) RatingBar { RatingBar { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other RatingBar) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Stars(self) cells.List<sit.Button> { cells.Read(self.cell, fn(data ratingBarData) cells.List<sit.Button> { data.stars.Clone() }) }
+
+    fn SetStars(self, value cells.List<sit.Button>) void { self.cell.Edit(fn(&data ratingBarData) void capture(value) { data.stars = value.Clone() }) }
+
+    fn Value(self) i32 { cells.Read(self.cell, fn(data ratingBarData) i32 { data.value }) }
+
+    fn SetValue(self, value i32) void { self.cell.Edit(fn(&data ratingBarData) void capture(value) { data.value = value }) }
+
+    fn OnRated(self, $handler fn(i32) void) u64 { cells.Read(self.cell, fn(data ratingBarData) cells.Signal<i32> { data.ratedEvent.Clone() }).Connect($handler) }
+
+    fn EmitRated(self, stars i32) void { cells.Read(self.cell, fn(data ratingBarData) cells.Signal<i32> { data.ratedEvent.Clone() }).Emit(stars) }
+
+    fn ForgetRated(self, id u64) void { cells.Read(self.cell, fn(data ratingBarData) cells.Signal<i32> { data.ratedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data ratingBarData) cells.Signal<i32> { data.ratedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn ApplyValue(self, v i32) void {
+        self.SetValue(v)
+        for i in range(0, self.Stars().Size(), 1) {
+            self.Stars().At(i).SetIconName("starred-symbolic" if i < v else "non-starred-symbolic")
+        }
+    }
+}
+
+fn NoRatingBar() RatingBar { RatingBar { native = .None cell = cells.NullCell<ratingBarData>() } }
+
+fn ratingBarFields() ratingBarData {
+
+    ratingBarData {
+        stars = cells.NewList<sit.Button>(fn(value sit.Button) sit.Button { value }, fn(left sit.Button, right sit.Button) bool { false })
+        value = 0
+        ratedEvent = cells.NewSignal<i32>()
+    }
+}
+
+fn freshRatingBar() RatingBar {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    RatingBar { native = .Some(base) cell = cells.NewCell(ratingBarFields()) }
+}
+
+fn NewRatingBar() RatingBar {
+    const made = freshRatingBar()
+    made.base().SetOrientation(sit.Orientation.Horizontal)
+    made.base().SetSpacing(0)
+    made.base().AddCssClass("photos-rating-bar")
+    for i in range(1, 5 + 1, 1) {
+        const b = sit.NewButtonFromIconName("non-starred-symbolic")
+        b.AddCssClass("flat")
+        b.SetTooltipText(i18n.Fill2(i18n.TrNIn("singularity-photos", "%d star (%d)", "%d stars (%d)", i), format.I32(i), format.I32(i)))
+        const n = i
+        const owner = made.Clone()
+        discard b.OnClicked(fn() void capture($owner, n) {
+            owner.EmitRated(0 if owner.Value() == n else n)
+        })
+        made.Stars().Add(b)
+        made.base().Append(b)
+    }
+    made
+}
+
+struct flagBarData {
+    pick Option<sit.ToggleButton>
+    reject Option<sit.ToggleButton>
+    syncing bool
+    flaggedEvent cells.Signal<i32>
+}
+
+struct FlagBar implements cells.Handle<FlagBar> {
+    native Option<sit.Box>
+    cell cells.Cell<flagBarData>
+
+    fn Clone(self) FlagBar { FlagBar { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other FlagBar) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Pick(self) sit.ToggleButton { cells.Read(self.cell, fn(data flagBarData) sit.ToggleButton { values.Must(data.pick) }) }
+
+    fn SetPick(self, value sit.ToggleButton) void { self.cell.Edit(fn(&data flagBarData) void capture(value) { data.pick = .Some(value) }) }
+
+    fn Reject(self) sit.ToggleButton { cells.Read(self.cell, fn(data flagBarData) sit.ToggleButton { values.Must(data.reject) }) }
+
+    fn SetReject(self, value sit.ToggleButton) void { self.cell.Edit(fn(&data flagBarData) void capture(value) { data.reject = .Some(value) }) }
+
+    fn Syncing(self) bool { cells.Read(self.cell, fn(data flagBarData) bool { data.syncing }) }
+
+    fn SetSyncing(self, value bool) void { self.cell.Edit(fn(&data flagBarData) void capture(value) { data.syncing = value }) }
+
+    fn OnFlagged(self, $handler fn(i32) void) u64 { cells.Read(self.cell, fn(data flagBarData) cells.Signal<i32> { data.flaggedEvent.Clone() }).Connect($handler) }
+
+    fn EmitFlagged(self, flag i32) void { cells.Read(self.cell, fn(data flagBarData) cells.Signal<i32> { data.flaggedEvent.Clone() }).Emit(flag) }
+
+    fn ForgetFlagged(self, id u64) void { cells.Read(self.cell, fn(data flagBarData) cells.Signal<i32> { data.flaggedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data flagBarData) cells.Signal<i32> { data.flaggedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn SetValue(self, flag i32) void {
+        self.SetSyncing(true)
+        self.Pick().SetActive(flag == PickFlag.Pick.Value())
+        self.Reject().SetActive(flag == PickFlag.Reject.Value())
+        self.SetSyncing(false)
+    }
+}
+
+fn NoFlagBar() FlagBar { FlagBar { native = .None cell = cells.NullCell<flagBarData>() } }
+
+fn flagBarFields() flagBarData {
+
+    flagBarData {
+        pick = .None
+        reject = .None
+        syncing = false
+        flaggedEvent = cells.NewSignal<i32>()
+    }
+}
+
+fn freshFlagBar() FlagBar {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    FlagBar { native = .Some(base) cell = cells.NewCell(flagBarFields()) }
+}
+
+fn NewFlagBar() FlagBar {
+    const made = freshFlagBar()
+    made.base().SetOrientation(sit.Orientation.Horizontal)
+    made.base().SetSpacing(2)
+    made.SetPick(sit.NewToggleButton())
+    made.Pick().SetIconName("object-select-symbolic")
+    made.Pick().SetTooltipText(i18n.TrIn("singularity-photos", "Pick (P)"))
+    made.Pick().AddCssClass("flat")
+    made.SetReject(sit.NewToggleButton())
+    made.Reject().SetIconName("action-unavailable-symbolic")
+    made.Reject().SetTooltipText(i18n.TrIn("singularity-photos", "Reject (X)"))
+    made.Reject().AddCssClass("flat")
+    const owner = made.Clone()
+    discard made.Pick().OnToggled(fn() void capture($owner) {
+        if owner.Syncing() return
+        owner.EmitFlagged((PickFlag.Pick if owner.Pick().GetActive() else PickFlag.None).Value())
+    })
+    const owner2 = made.Clone()
+    discard made.Reject().OnToggled(fn() void capture($owner2) {
+        if owner2.Syncing() return
+        owner2.EmitFlagged((PickFlag.Reject if owner2.Reject().GetActive() else PickFlag.None).Value())
+    })
+    made.base().Append(made.Pick())
+    made.base().Append(made.Reject())
+    made
+}
+
+struct labelBarData {
+    buttons cells.Map<String, sit.ToggleButton>
+    syncing bool
+    labeledEvent cells.Signal<String>
+}
+
+struct LabelBar implements cells.Handle<LabelBar> {
+    native Option<sit.Box>
+    cell cells.Cell<labelBarData>
+
+    fn Clone(self) LabelBar { LabelBar { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other LabelBar) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Buttons(self) cells.Map<String, sit.ToggleButton> { cells.Read(self.cell, fn(data labelBarData) cells.Map<String, sit.ToggleButton> { data.buttons.Clone() }) }
+
+    fn SetButtons(self, value cells.Map<String, sit.ToggleButton>) void { self.cell.Edit(fn(&data labelBarData) void capture(value) { data.buttons = value.Clone() }) }
+
+    fn Syncing(self) bool { cells.Read(self.cell, fn(data labelBarData) bool { data.syncing }) }
+
+    fn SetSyncing(self, value bool) void { self.cell.Edit(fn(&data labelBarData) void capture(value) { data.syncing = value }) }
+
+    fn OnLabeled(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data labelBarData) cells.Signal<String> { data.labeledEvent.Clone() }).Connect($handler) }
+
+    fn EmitLabeled(self, label String) void { cells.Read(self.cell, fn(data labelBarData) cells.Signal<String> { data.labeledEvent.Clone() }).Emit(label) }
+
+    fn ForgetLabeled(self, id u64) void { cells.Read(self.cell, fn(data labelBarData) cells.Signal<String> { data.labeledEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data labelBarData) cells.Signal<String> { data.labeledEvent.Clone() }).Disconnect(id)
+    }
+
+    fn SetValue(self, label String) void {
+        self.SetSyncing(true)
+        const table = self.Buttons()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            entry.SetActive(key == label)
+        }
+        self.SetSyncing(false)
+    }
+}
+
+fn NoLabelBar() LabelBar { LabelBar { native = .None cell = cells.NullCell<labelBarData>() } }
+
+fn labelBarFields() labelBarData {
+
+    labelBarData {
+        buttons = cells.TextMap<sit.ToggleButton>(fn(value sit.ToggleButton) sit.ToggleButton { value })
+        syncing = false
+        labeledEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshLabelBar() LabelBar {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    LabelBar { native = .Some(base) cell = cells.NewCell(labelBarFields()) }
+}
+
+fn NewLabelBar() LabelBar {
+    const made = freshLabelBar()
+    made.base().SetOrientation(sit.Orientation.Horizontal)
+    made.base().SetSpacing(4)
+    var key = 6
+    for l in ColorLabels().Items() {
+        const b = sit.NewToggleButton()
+        b.AddCssClass("photos-label-dot")
+        b.AddCssClass("photos-label-" + l)
+        b.SetTooltipText(ColorLabelTitle(l) + " (" + format.I32(key) + ")" if key <= 9 else ColorLabelTitle(l))
+        key += 1
+        const id = strings.Copy(l)
+        const owner = made.Clone()
+        const id2 = strings.Copy(id)
+        discard b.OnToggled(fn() void capture($owner, $id2) {
+            if owner.Syncing() return
+            owner.EmitLabeled(id2)
+        })
+        made.Buttons().Set(strings.Copy(l), b)
+        made.base().Append(b)
+    }
+    made
+}
+
+struct actionData {
+    run fn() void
+}
+
+struct Action implements cells.Handle<Action> {
+    cell cells.Cell<actionData>
+
+    fn Clone(self) Action { Action { cell = self.cell.Clone() } }
+
+    fn Same(self, other Action) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) void { self.cell.With(fn(data actionData) void { runAction(data.run) }) }
+}
+
+fn NoAction() Action { Action { cell = cells.NullCell<actionData>() } }
+
+fn NewAction($run fn() void) Action { Action { cell = cells.NewCell<actionData>(actionData { run = run }) } }
+
+fn runAction(call fn() void) void { call() }
+
+struct textActionData {
+    run fn(String) void
+}
+
+struct TextAction implements cells.Handle<TextAction> {
+    cell cells.Cell<textActionData>
+
+    fn Clone(self) TextAction { TextAction { cell = self.cell.Clone() } }
+
+    fn Same(self, other TextAction) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, text String) void { self.cell.With(fn(data textActionData) void capture(text) { runTextAction(data.run, text) }) }
+}
+
+fn NoTextAction() TextAction { TextAction { cell = cells.NullCell<textActionData>() } }
+
+fn NewTextAction($run fn(String) void) TextAction { TextAction { cell = cells.NewCell<textActionData>(textActionData { run = run }) } }
+
+fn runTextAction(call fn(String) void, text String) void { call(text) }
+
+fn LibraryDialogsMake(parent sit.Window, title String, width i32) sinty.AppDialog {
+    const dlg = sinty.NewApplicationDialog(sinty.DefaultApplication(), "", -1, true)
+    dlg.Window.SetTitle(title)
+    dlg.Window.SetTransientFor(parent)
+    dlg.Window.SetDefaultSize(width, -1)
+    return dlg
+}
+
+fn Footer(dlg sinty.AppDialog, label String, actionValue Action, destructive bool, closeOnOk bool) sit.Button {
+    const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+    bar.SetMarginEnd(18)
+    bar.SetMarginStart(bar.GetMarginEnd())
+    bar.SetMarginBottom(16)
+    bar.SetMarginTop(4)
+    bar.SetHalign(sit.Align.End)
+    const cancel = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Cancel"))
+    discard cancel.OnClicked(fn() void capture(dlg) {
+        dlg.CloseDialog()
+    })
+    dlg.SetCancelButton(cancel)
+    const ok = sit.NewButtonWithLabel(label)
+    ok.AddCssClass("destructive-action" if destructive else "suggested-action")
+    const actionValue2 = actionValue.Clone()
+    discard ok.OnClicked(fn() void capture(closeOnOk, dlg, $actionValue2) {
+        if closeOnOk {
+            dlg.CloseDialog()
+        }
+        actionValue2.Call()
+    })
+    bar.Append(cancel)
+    bar.Append(ok)
+    dlg.Content.Append(bar)
+    dlg.Window.SetDefaultWidget(ok)
+    return ok
+}
+
+fn Body(dlg sinty.AppDialog) sit.Box {
+    const box = sit.NewBox(sit.Orientation.Vertical, 12)
+    box.SetMarginEnd(18)
+    box.SetMarginStart(box.GetMarginEnd())
+    box.SetMarginTop(6)
+    box.SetMarginBottom(8)
+    dlg.Content.Append(box)
+    return box
+}
+
+fn AskText(parent sit.Window, title String, rowTitle String, initial String, actionLabel String, actionValue TextAction) void {
+    const dlg = LibraryDialogsMake(parent, title, 380)
+    const box = Body(dlg)
+    const group = sinty.NewPreferencesGroup("")
+    const row = sinty.NewEntryRow(rowTitle, "")
+    row.Entry.SetText(strings.Copy(initial))
+    group.AddRow(row.AsWidget())
+    box.Append(group.AsWidget())
+    const actionValue2 = actionValue.Clone()
+    discard Footer(dlg, actionLabel, NewAction(fn() void capture(row, $actionValue2) {
+        const t = cells.Strip(row.Entry.GetText())
+        if t != "" {
+            actionValue2.Call(t)
+        }
+    }), false, true)
+    dlg.OpenDialog()
+}
+
+fn Confirm(parent sit.Window, title String, message String, actionLabel String, actionValue Action) void {
+    const dlg = LibraryDialogsMake(parent, title, 380)
+    const box = Body(dlg)
+    const label = sit.NewLabel(message)
+    label.SetWrap(true)
+    label.SetXalign(0)
+    label.SetMaxWidthChars(44)
+    box.Append(label)
+    discard Footer(dlg, actionLabel, actionValue, true, true)
+    dlg.OpenDialog()
+}
+
+fn StringDropdown(labels cells.List<String>, selected i32) sinty.ChoiceButton {
+    const modelValue = sit.NewStringList(values.PlainTexts(labels))
+    const dd = sinty.NewChoiceButton(sinty.ListModelOf(modelValue))
+    dd.SetSelected(values.UintOfI32(numeric.ClampInt(selected, 0, numeric.MaxInt(0, labels.Size() - 1))))
+    dd.Button.SetValign(sit.Align.Center)
+    return dd
+}
+
+@threadlocal
+var installedKept bool = false
+
+fn Installed() bool { installedKept.With(fn(value bool) bool { value }) }
+
+fn SetInstalled(fresh bool) void {
+    installedKept.Edit(fn(&value bool) void capture(fresh) { value = fresh })
+}
+
+fn Install() void {
+    if Installed() return
+    SetInstalled(true)
+    const sb = cells.NewWriter()
+    sb.Append("\n.photos-badges { margin: 4px; }\n.photos-badge label { margin: 0; padding: 0; }\n.photos-badge { background-color: alpha(black, 0.55); color: white; border-radius: 99px; padding: 1px 6px; font-size: 10px; font-weight: bold; }\n.photos-badge image { color: white; -sit-icon-size: 12px; }\n.photos-badge.reject { background-color: alpha(#e5484d, 0.85); }\n.photos-badge.pick { background-color: alpha(#30a46c, 0.85); }\n.photos-rating-bar button { min-width: 24px; min-height: 24px; padding: 3px; }\n.photos-label-strip { min-height: 4px; border-radius: 2px; margin: 0 8px; }\n.photo-grid-item.rejected image { opacity: 0.45; }\n.photo-grid-item.missing image { opacity: 0.35; }\nbutton.photos-label-dot { min-width: 18px; min-height: 18px; padding: 0; border-radius: 99px; border: 2px solid transparent; }\nbutton.photos-label-dot:checked { border-color: @window_fg_color; }\n.photos-filter-bar { border-bottom: 1px solid alpha(@window_fg_color, 0.08); }\n.photos-keyword-chip { border-radius: 99px; padding: 2px 4px 2px 10px; background-color: alpha(@accent_color, 0.15); }\n.photos-keyword-chip button { min-width: 18px; min-height: 18px; padding: 0; }\n.photos-compare-host { background-color: @window_bg_color; }\n.photos-compare-pane { background-color: alpha(black, 0.04); border-radius: 12px; }\n.photos-compare-pane.selected { box-shadow: inset 0 0 0 2px @accent_color; }\n.photos-face { border-radius: 99px; }\ngridview > child:selected .photo-grid-item { background-color: alpha(@accent_color, 0.3); }\n.photos-sidebar-add { min-width: 22px; min-height: 22px; padding: 0; }\n")
+    for l in ColorLabels().Items() {
+        sb.Append("button.photos-label-" + l + ", .photos-label-strip.photos-label-" + l + " { background-color: " + ColorLabelCss(l) + "; }\n")
+    }
+    sinty.AddAppCss(sb.Text())
+}

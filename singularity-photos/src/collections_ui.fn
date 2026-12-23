@@ -1,0 +1,295 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct collectionDoneData {
+    run fn(CollectionRecord) void
+}
+
+struct CollectionDone implements cells.Handle<CollectionDone> {
+    cell cells.Cell<collectionDoneData>
+
+    fn Clone(self) CollectionDone { CollectionDone { cell = self.cell.Clone() } }
+
+    fn Same(self, other CollectionDone) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, collection CollectionRecord) void { self.cell.With(fn(data collectionDoneData) void capture(collection) { runCollectionDone(data.run, collection) }) }
+}
+
+fn NoCollectionDone() CollectionDone { CollectionDone { cell = cells.NullCell<collectionDoneData>() } }
+
+fn NewCollectionDone($run fn(CollectionRecord) void) CollectionDone { CollectionDone { cell = cells.NewCell<collectionDoneData>(collectionDoneData { run = run }) } }
+
+fn runCollectionDone(call fn(CollectionRecord) void, collection CollectionRecord) void { call(collection) }
+
+fn ParentDropdown(catalog Catalog, selected i64, &sets cells.List<CollectionRecord>) IndexChoiceRow {
+    sets = cells.Handles<CollectionRecord>()
+    var labels = cells.TextsOf([i18n.TrIn("singularity-photos", "Top Level")])
+    var index u32 = 0
+    for c in catalog.Collections().Values().Items() {
+        if !c.IsSet() continue
+        sets.Add(c.Clone())
+    }
+    sets.Sort(fn(a CollectionRecord, b CollectionRecord) i32 {
+        values.Collate(a.Name(), b.Name())
+    })
+    for i in range(0, sets.Size(), 1) {
+        labels.Add(sets.At(i).Name())
+        if sets.At(i).IdValue() == selected {
+            index = values.UintOfI32(i + 1)
+        }
+    }
+    return NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Inside"), labels, index)
+}
+
+fn Create(parent sit.Window, catalog Catalog, kind String, selection cells.List<PhotoRecord>, done CollectionDone) void {
+    const title = i18n.TrIn("singularity-photos", "New Collection Set") if kind == "set" else i18n.TrIn("singularity-photos", "New Collection")
+    const dlg = LibraryDialogsMake(parent, title, 420)
+    const box = Body(dlg)
+    const group = sinty.NewPreferencesGroup("")
+    const nameRow = sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Name"), "")
+    group.AddRow(nameRow.AsWidget())
+    const sets = values.NewVar<cells.List<CollectionRecord>>(cells.NullList<CollectionRecord>(), fn(value cells.List<CollectionRecord>) cells.List<CollectionRecord> { value.Clone() })
+    var result cells.List<CollectionRecord> = cells.NullList<CollectionRecord>()
+    const outcome = ParentDropdown(catalog, 0, &result)
+    sets.Set(result.Clone())
+    const parentDd = outcome.Clone()
+    const parentRow = parentDd.Clone()
+    group.AddRow(parentRow.base().AsWidget())
+    const include = values.NewVar<Option<sinty.SwitchRow>>(.None, fn(value Option<sinty.SwitchRow>) Option<sinty.SwitchRow> { value })
+    if kind == "manual" && selection.Size() > 0 {
+        include.Set(.Some(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Include Selected Photos"), i18n.Fill1(i18n.TrNIn("singularity-photos", "%d photo", "%d photos", selection.Size()), format.I32(selection.Size())), true)))
+        group.AddRow(values.Must(include.Get()).AsWidget())
+    }
+    box.Append(group.AsWidget())
+    const kind2 = strings.Copy(kind)
+    const parentDd2 = parentDd.Clone()
+    const sets2 = sets.Clone()
+    const catalog2 = catalog.Clone()
+    const include2 = include.Clone()
+    const selection2 = selection.Clone()
+    const done2 = done.Clone()
+    discard Footer(dlg, i18n.TrIn("singularity-photos", "Create"), NewAction(fn() void capture(nameRow, $kind2, $parentDd2, $sets2, $catalog2, $include2, $selection2, $done2) {
+        var name = cells.Strip(nameRow.Entry.GetText())
+        if name == "" {
+            name = i18n.TrIn("singularity-photos", "Untitled Set") if kind2 == "set" else i18n.TrIn("singularity-photos", "Untitled Collection")
+        }
+        const pid i64 = sets2.Get().At(values.IntOfU32(parentDd2.SelectedIndex()) - 1).IdValue() if parentDd2.SelectedIndex() > 0 else 0
+        const c = catalog2.CreateCollection(name, kind2, pid, "")
+        if !include2.Get().IsNone() && values.Must(include2.Get()).GetActive() {
+            catalog2.Begin()
+            for r in selection2.Items() {
+                catalog2.AddToCollection(c, r)
+            }
+            catalog2.Commit()
+        }
+        done2.Call(c)
+    }), false, true)
+    dlg.OpenDialog()
+}
+
+fn EditSmart(parent sit.Window, catalog Catalog, existing CollectionRecord, done CollectionDone) void {
+    const dlg = LibraryDialogsMake(parent, i18n.TrIn("singularity-photos", "Edit Smart Collection") if !existing.IsNull() else i18n.TrIn("singularity-photos", "New Smart Collection"), 620)
+    const box = Body(dlg)
+    const head = sinty.NewPreferencesGroup("")
+    const nameRow = sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Name"), "")
+    nameRow.Entry.SetText(existing.Name() if !existing.IsNull() else "")
+    head.AddRow(nameRow.AsWidget())
+    const sets = values.NewVar<cells.List<CollectionRecord>>(cells.NullList<CollectionRecord>(), fn(value cells.List<CollectionRecord>) cells.List<CollectionRecord> { value.Clone() })
+    var result cells.List<CollectionRecord> = cells.NullList<CollectionRecord>()
+    const outcome = ParentDropdown(catalog, existing.ParentId() if !existing.IsNull() else 0, &result)
+    sets.Set(result.Clone())
+    const parentDd = outcome.Clone()
+    const parentRow = parentDd.Clone()
+    head.AddRow(parentRow.base().AsWidget())
+    const rules = SmartRulesParse(existing.Rules()) if !existing.IsNull() else NewSmartRules()
+    if rules.Rules().Size() == 0 {
+        rules.Rules().Add(NewSmartRule("rating", ">=", "3"))
+    }
+    const matchDd = NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Match"), cells.TextsOf([i18n.TrIn("singularity-photos", "All Rules"), i18n.TrIn("singularity-photos", "Any Rule")]), 0 if rules.MatchAll() else 1)
+    const matchRow = matchDd.Clone()
+    head.AddRow(matchRow.base().AsWidget())
+    box.Append(head.AsWidget())
+    const rulesBox = sit.NewBox(sit.Orientation.Vertical, 12)
+    box.Append(rulesBox)
+    const previewGroup = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Result"))
+    const preview = sit.NewLabel("")
+    preview.SetXalign(0)
+    preview.SetMarginBottom(12)
+    preview.SetMarginTop(preview.GetMarginBottom())
+    preview.SetMarginEnd(12)
+    preview.SetMarginStart(preview.GetMarginEnd())
+    const previewRow = sinty.NewPreferencesRow()
+    previewRow.Row.SetActivatable(false)
+    previewRow.Row.SetChild(preview)
+    previewGroup.AddRow(previewRow.AsWidget())
+    const rules2 = rules.Clone()
+    const matchDd2 = matchDd.Clone()
+    const catalog2 = catalog.Clone()
+    const refreshPreview = NewAction(fn() void capture($rules2, $matchDd2, $catalog2, preview) {
+        rules2.SetMatchAll(matchDd2.SelectedIndex() == 0)
+        var n = 0
+        for r in catalog2.Photos().Values().Items() {
+            if rules2.Matches(r, catalog2) {
+                n += 1
+            }
+        }
+        preview.SetLabel(i18n.Fill1(i18n.TrNIn("singularity-photos", "%d photo matches", "%d photos match", n), format.I32(n)))
+    })
+    const rebuild = values.NewVar<Action>(NewAction(fn() void {
+
+    }), fn(value Action) Action { value.Clone() })
+    const rules4 = rules.Clone()
+    const rebuild5 = rebuild.Clone()
+    const refreshPreview3 = refreshPreview.Clone()
+    rebuild.Set(NewAction(fn() void capture(rulesBox, $rules4, $rebuild5, $refreshPreview3, previewGroup) {
+        var c Option<sit.WidgetRef> = .None
+        while true {
+            c = rulesBox.GetFirstChild()
+            if !(!c.IsNone()) break
+            rulesBox.Remove(values.Must(c))
+        }
+        var number = 0
+        for rule in rules4.Rules().Items() {
+            number += 1
+            var fieldLabels = cells.Texts()
+            var fsel u32 = 0
+            for i in range(0, SmartRulesFields().Size(), 1) {
+                fieldLabels.Add(SmartRulesFieldTitle(SmartRulesFields().At(i)))
+                if strings.Equal(SmartRulesFields().At(i), rule.Field()) {
+                    fsel = values.UintOfI32(i)
+                }
+            }
+            const ops = SmartRulesOpsFor(rule.Field())
+            var opLabels = cells.Texts()
+            var osel u32 = 0
+            for i in range(0, ops.Size(), 1) {
+                opLabels.Add(SmartRulesOpTitle(ops.At(i)))
+                if strings.Equal(ops.At(i), rule.Op()) {
+                    osel = values.UintOfI32(i)
+                }
+            }
+            const group = sinty.NewPreferencesGroup(i18n.Fill1(i18n.TrIn("singularity-photos", "Rule %d"), format.I32(number)))
+            const fieldDd = NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Field"), fieldLabels, fsel)
+            const opDd = NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Condition"), opLabels, osel)
+            const valueValue = NewHintRow(i18n.TrIn("singularity-photos", "Value"), PlaceholderFor(rule.Field()))
+            valueValue.base().Entry.SetText(rule.Value())
+            const remove = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Remove"))
+            remove.SetValign(sit.Align.Center)
+            remove.SetTooltipText(i18n.TrIn("singularity-photos", "Remove Rule"))
+            const r = rule.Clone()
+            const r2 = r.Clone()
+            const fieldDd2 = fieldDd.Clone()
+            const rebuild3 = rebuild5.Clone()
+            discard fieldDd.OnNotify("selected-index", fn() void capture($r2, $fieldDd2, $rebuild3) {
+                r2.SetField(SmartRulesFields().At(values.IntOfU32(fieldDd2.SelectedIndex())))
+                r2.SetOp(SmartRulesOpsFor(r2.Field()).At(0))
+                r2.SetValue(DefaultValue(r2.Field()))
+                const rebuild2 = rebuild3.Clone()
+                discard sit.AddIdle(200, fn() bool capture($rebuild2) {
+                    rebuild2.Get().Call()
+                    return false
+                })
+            })
+            const r3 = r.Clone()
+            const opDd2 = opDd.Clone()
+            const refreshPreview2 = refreshPreview3.Clone()
+            discard opDd.OnNotify("selected-index", fn() void capture($r3, $opDd2, $refreshPreview2) {
+                r3.SetOp(SmartRulesOpsFor(r3.Field()).At(values.IntOfU32(opDd2.SelectedIndex())))
+                refreshPreview2.Call()
+            })
+            unported("library_collections_ui:138", "signal Singularity.Widgets.EntryRow.entry_changed")
+            const rules3 = rules4.Clone()
+            const r4 = r.Clone()
+            const rebuild4 = rebuild5.Clone()
+            discard remove.OnClicked(fn() void capture($rules3, $r4, $rebuild4) {
+                discard rules3.Rules().Remove(r4)
+                rebuild4.Get().Call()
+            })
+            group.AddHeaderSuffix(remove)
+            group.AddRow(fieldDd.base().AsWidget())
+            group.AddRow(opDd.base().AsWidget())
+            group.AddRow(valueValue.base().AsWidget())
+            rulesBox.Append(group.AsWidget())
+        }
+        const addGroup = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "More Rules"))
+        const row = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Add Rule"), "")
+        row.SetIconName("list-add-symbolic")
+        const add = row
+        const rules3 = rules4.Clone()
+        const rebuild2 = rebuild5.Clone()
+        discard add.OnActivated(fn() void capture($rules3, $rebuild2) {
+            rules3.Rules().Add(NewSmartRule("rating", ">=", "1"))
+            rebuild2.Get().Call()
+        })
+        addGroup.AddRow(add.AsWidget())
+        rulesBox.Append(addGroup.AsWidget())
+        if !previewGroup.Root.GetParent().IsNone() {
+            rulesBox.Remove(previewGroup.AsWidget())
+        }
+        rulesBox.Append(previewGroup.AsWidget())
+        refreshPreview3.Call()
+    }))
+    const refreshPreview4 = refreshPreview.Clone()
+    discard matchDd.OnNotify("selected-index", fn() void capture($refreshPreview4) {
+        refreshPreview4.Call()
+    })
+    rebuild.Get().Call()
+    const rules5 = rules.Clone()
+    const matchDd3 = matchDd.Clone()
+    const parentDd2 = parentDd.Clone()
+    const sets2 = sets.Clone()
+    const existing2 = existing.Clone()
+    const catalog3 = catalog.Clone()
+    const done2 = done.Clone()
+    discard Footer(dlg, i18n.TrIn("singularity-photos", "Save") if !existing.IsNull() else i18n.TrIn("singularity-photos", "Create"), NewAction(fn() void capture($rules5, $matchDd3, nameRow, $parentDd2, $sets2, $existing2, $catalog3, $done2) {
+        rules5.SetMatchAll(matchDd3.SelectedIndex() == 0)
+        var name = cells.Strip(nameRow.Entry.GetText())
+        if name == "" {
+            name = i18n.TrIn("singularity-photos", "Smart Collection")
+        }
+        const pid i64 = sets2.Get().At(values.IntOfU32(parentDd2.SelectedIndex()) - 1).IdValue() if parentDd2.SelectedIndex() > 0 else 0
+        var c = NoCollectionRecord()
+        if !existing2.IsNull() {
+            existing2.SetName(strings.Copy(name))
+            existing2.SetParentId(pid)
+            existing2.SetRules(rules5.ToJson())
+            catalog3.UpdateCollection(existing2)
+            c = existing2.Clone()
+        } else {
+            c = catalog3.CreateCollection(name, "smart", pid, rules5.ToJson())
+        }
+        done2.Call(c)
+    }), false, true)
+    dlg.OpenDialog()
+}
+
+fn PlaceholderFor(field String) String {
+    if field == "rating" return "0-5"
+    if field == "flag" return "pick, reject, none"
+    if field == "label" return "red, yellow, green, blue, purple, none"
+    if field == "date" return i18n.TrIn("singularity-photos", "days or YYYY-MM-DD")
+    if field == "kind" return "photo, raw, video, virtual"
+    if field == "edited" || field == "gps" return "true, false"
+    return ""
+}
+
+fn DefaultValue(field String) String {
+    if field == "rating" return "3"
+    if field == "flag" return "pick"
+    if field == "label" return "red"
+    if field == "date" return "30"
+    if field == "kind" return "raw"
+    if field == "edited" || field == "gps" return "true"
+    return ""
+}

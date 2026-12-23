@@ -1,0 +1,465 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct slideshowProgressData {
+    run fn(f64) void
+}
+
+struct SlideshowProgress implements cells.Handle<SlideshowProgress> {
+    cell cells.Cell<slideshowProgressData>
+
+    fn Clone(self) SlideshowProgress { SlideshowProgress { cell = self.cell.Clone() } }
+
+    fn Same(self, other SlideshowProgress) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, fraction f64) void { self.cell.With(fn(data slideshowProgressData) void capture(fraction) { runSlideshowProgress(data.run, fraction) }) }
+}
+
+fn NoSlideshowProgress() SlideshowProgress { SlideshowProgress { cell = cells.NullCell<slideshowProgressData>() } }
+
+fn NewSlideshowProgress($run fn(f64) void) SlideshowProgress { SlideshowProgress { cell = cells.NewCell<slideshowProgressData>(slideshowProgressData { run = run }) } }
+
+fn runSlideshowProgress(call fn(f64) void, fraction f64) void { call(fraction) }
+
+struct slideshowSpecData {
+    slideSeconds f64
+    transitionSeconds f64
+    transition String
+    caption String
+    music String
+    loop bool
+}
+
+struct SlideshowSpec implements cells.Handle<SlideshowSpec> {
+    cell cells.Cell<slideshowSpecData>
+
+    fn Clone(self) SlideshowSpec { SlideshowSpec { cell = self.cell.Clone() } }
+
+    fn Same(self, other SlideshowSpec) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn SlideSeconds(self) f64 { cells.Read(self.cell, fn(data slideshowSpecData) f64 { data.slideSeconds }) }
+
+    fn SetSlideSeconds(self, value f64) void { self.cell.Edit(fn(&data slideshowSpecData) void capture(value) { data.slideSeconds = value }) }
+
+    fn TransitionSeconds(self) f64 { cells.Read(self.cell, fn(data slideshowSpecData) f64 { data.transitionSeconds }) }
+
+    fn SetTransitionSeconds(self, value f64) void { self.cell.Edit(fn(&data slideshowSpecData) void capture(value) { data.transitionSeconds = value }) }
+
+    fn Transition(self) String { cells.Read(self.cell, fn(data slideshowSpecData) String { strings.Copy(data.transition) }) }
+
+    fn SetTransition(self, value String) void { self.cell.Edit(fn(&data slideshowSpecData) void capture(value) { data.transition = strings.Copy(value) }) }
+
+    fn Caption(self) String { cells.Read(self.cell, fn(data slideshowSpecData) String { strings.Copy(data.caption) }) }
+
+    fn SetCaption(self, value String) void { self.cell.Edit(fn(&data slideshowSpecData) void capture(value) { data.caption = strings.Copy(value) }) }
+
+    fn Music(self) String { cells.Read(self.cell, fn(data slideshowSpecData) String { strings.Copy(data.music) }) }
+
+    fn SetMusic(self, value String) void { self.cell.Edit(fn(&data slideshowSpecData) void capture(value) { data.music = strings.Copy(value) }) }
+
+    fn Loop(self) bool { cells.Read(self.cell, fn(data slideshowSpecData) bool { data.loop }) }
+
+    fn SetLoop(self, value bool) void { self.cell.Edit(fn(&data slideshowSpecData) void capture(value) { data.loop = value }) }
+
+    fn TotalSeconds(self, count i32) f64 {
+        return f64.From(count) * self.SlideSeconds()
+    }
+}
+
+fn NoSlideshowSpec() SlideshowSpec { SlideshowSpec { cell = cells.NullCell<slideshowSpecData>() } }
+
+fn slideshowSpecFields() slideshowSpecData {
+
+    slideshowSpecData {
+        slideSeconds = 4.0
+        transitionSeconds = 1.0
+        transition = "fade"
+        caption = "none"
+        music = ""
+        loop = true
+    }
+}
+
+fn freshSlideshowSpec() SlideshowSpec {
+
+    SlideshowSpec { cell = cells.NewCell(slideshowSpecFields()) }
+}
+
+fn NewSlideshowSpec() SlideshowSpec {
+    const made = freshSlideshowSpec()
+    made
+}
+
+@threadlocal
+var slideshowSpecTransitionsKept cells.List<String> = cells.TextsOf(["none", "fade", "slide", "zoom"])
+
+fn SlideshowSpecTransitions() cells.List<String> { slideshowSpecTransitionsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+struct slideCompositorData {
+    slides cells.List<drawing.Picture>
+    captions cells.List<String>
+    spec SlideshowSpec
+    width i32
+    height i32
+}
+
+struct SlideCompositor implements cells.Handle<SlideCompositor> {
+    cell cells.Cell<slideCompositorData>
+
+    fn Clone(self) SlideCompositor { SlideCompositor { cell = self.cell.Clone() } }
+
+    fn Same(self, other SlideCompositor) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Slides(self) cells.List<drawing.Picture> { cells.Read(self.cell, fn(data slideCompositorData) cells.List<drawing.Picture> { data.slides.Clone() }) }
+
+    fn SetSlides(self, value cells.List<drawing.Picture>) void { self.cell.Edit(fn(&data slideCompositorData) void capture(value) { data.slides = value.Clone() }) }
+
+    fn Captions(self) cells.List<String> { cells.Read(self.cell, fn(data slideCompositorData) cells.List<String> { data.captions.Clone() }) }
+
+    fn SetCaptions(self, value cells.List<String>) void { self.cell.Edit(fn(&data slideCompositorData) void capture(value) { data.captions = value.Clone() }) }
+
+    fn Spec(self) SlideshowSpec { cells.Read(self.cell, fn(data slideCompositorData) SlideshowSpec { data.spec.Clone() }) }
+
+    fn SetSpec(self, value SlideshowSpec) void { self.cell.Edit(fn(&data slideCompositorData) void capture(value) { data.spec = value.Clone() }) }
+
+    fn Width(self) i32 { cells.Read(self.cell, fn(data slideCompositorData) i32 { data.width }) }
+
+    fn SetWidth(self, value i32) void { self.cell.Edit(fn(&data slideCompositorData) void capture(value) { data.width = value }) }
+
+    fn Height(self) i32 { cells.Read(self.cell, fn(data slideCompositorData) i32 { data.height }) }
+
+    fn SetHeight(self, value i32) void { self.cell.Edit(fn(&data slideCompositorData) void capture(value) { data.height = value }) }
+
+    fn Count(self) i32 {
+        return self.Slides().Size()
+    }
+
+    fn AddImage(self, working rasters.FloatImage, caption String) void {
+        const fitted = working.ScaledToFit(values.IntOfF64(f64.From(numeric.MaxInt(self.Width(), self.Height())) * (1.15 if self.Spec().Transition() == "zoom" else 1.0)))
+        self.Slides().Add(PhotoPrintSourceToSurface(model.ToSrgbEncoded(fitted)))
+        self.Captions().Add(strings.Copy(caption))
+    }
+
+    fn AddFile(self, file platform.File) Result<bool, values.Fault> {
+        const got = OutputRenderRender(file, numeric.MaxInt(self.Width(), self.Height()) * 2) else fault { return .Err(fault) }
+        const r = got.Clone()
+        var text = ""
+        const subject = self.Spec().Caption()
+        if subject == "filename" {
+            text = cells.Or(file.GetBasename(), "")
+        }
+        if subject == "title" {
+            text = r.Meta().Title() if r.Meta().Title() != "" else cells.Or(file.GetBasename(), "")
+        }
+        if subject == "caption" {
+            text = r.Meta().Caption()
+        }
+        self.AddImage(r.Image(), text)
+        .Ok(true)
+    }
+
+    fn DrawSlide(self, cr sit.Canvas, index i32, progress f64, alpha f64, shift f64) void {
+        if index < 0 || index >= self.Slides().Size() || alpha <= 0.0 return
+        const s = self.Slides().At(index)
+        const sw = f64.From(s.Width())
+        const sh = f64.From(s.Height())
+        var scale = numeric.Min(f64.From(self.Width()) / sw, f64.From(self.Height()) / sh)
+        if self.Spec().Transition() == "zoom" {
+            scale *= 1.0 + 0.08 * numeric.Clamp(progress, 0.0, 1.0)
+        }
+        cr.Save()
+        cr.Translate(f64.From(self.Width()) / 2.0 + shift * f64.From(self.Width()), f64.From(self.Height()) / 2.0)
+        cr.Scale(scale, scale)
+        cr.Translate(-sw / 2.0, -sh / 2.0)
+        cr.SetSourceSurface(s.Surface(), 0.0, 0.0)
+        drawing.SourceOf(cr).SetFilter(sit.CanvasFilter.Good)
+        cr.PaintWithAlpha(alpha)
+        cr.Restore()
+        const text = self.Captions().At(index)
+        if text != "" {
+            const pl = drawing.NewTextLayout(cr)
+            const font = drawing.ParseFontSpec("Sans")
+            font.SetAbsoluteSize(f64.From(numeric.MaxInt(10, self.Height() / 28) * 1024))
+            pl.SetFont(font)
+            pl.SetWidth(self.Width() * 1024)
+            pl.SetAlignment(sit.LayoutAlignment.Center)
+            pl.SetText(text)
+            var lw = 0
+            var lh = 0
+            const size = pl.PixelSize()
+            lw = size.Width
+            lh = size.Height
+            cr.MoveTo(shift * f64.From(self.Width()) + 1.0, f64.From(self.Height() - lh - self.Height() / 20 + 1))
+            cr.SetSourceRgba(0.0, 0.0, 0.0, 0.6 * alpha)
+            pl.Show(cr)
+            cr.MoveTo(shift * f64.From(self.Width()), f64.From(self.Height() - lh - self.Height() / 20))
+            cr.SetSourceRgba(1.0, 1.0, 1.0, alpha)
+            pl.Show(cr)
+        }
+    }
+
+    fn Draw(self, cr sit.Canvas, t f64) void {
+        cr.SetSourceRgb(0.0, 0.0, 0.0)
+        cr.Paint()
+        if self.Slides().Size() == 0 return
+        const d = self.Spec().SlideSeconds()
+        var index = values.IntOfF64(numeric.Floor(t / d))
+        var local = t - f64.From(index) * d
+        if self.Spec().Loop() {
+            index = index % self.Slides().Size()
+        } else {
+            if index >= self.Slides().Size() {
+                index = self.Slides().Size() - 1
+                local = d
+            }
+        }
+        const next = (index + 1) % self.Slides().Size() if self.Spec().Loop() else index + 1
+        const tr = numeric.Min(self.Spec().TransitionSeconds(), d * 0.5)
+        const into = local - (d - tr)
+        const transitioning = self.Spec().Transition() != "none" && tr > 0.0 && into > 0.0 && next < self.Slides().Size() && next != index
+        var k = numeric.Clamp(into / tr, 0.0, 1.0) if transitioning else 0.0
+        k = k * k * (3.0 - 2.0 * k)
+        const subject = self.Spec().Transition()
+        if subject == "slide" {
+            self.DrawSlide(cr, index, local / d, 1.0, -k)
+            if transitioning {
+                self.DrawSlide(cr, next, 0.0, 1.0, 1.0 - k)
+            }
+        }
+        if subject != "slide" {
+            self.DrawSlide(cr, index, local / d, 1.0, 0.0)
+            if transitioning {
+                self.DrawSlide(cr, next, 0.0, k, 0.0)
+            }
+        }
+    }
+}
+
+fn NoSlideCompositor() SlideCompositor { SlideCompositor { cell = cells.NullCell<slideCompositorData>() } }
+
+fn slideCompositorFields() slideCompositorData {
+
+    slideCompositorData {
+        slides = cells.NewList<drawing.Picture>(fn(value drawing.Picture) drawing.Picture { value.Clone() }, fn(left drawing.Picture, right drawing.Picture) bool { false })
+        captions = cells.Texts()
+        spec = NoSlideshowSpec()
+        width = 0
+        height = 0
+    }
+}
+
+fn freshSlideCompositor() SlideCompositor {
+
+    SlideCompositor { cell = cells.NewCell(slideCompositorFields()) }
+}
+
+fn NewSlideCompositor(spec SlideshowSpec, width i32, height i32) SlideCompositor {
+    const made = freshSlideCompositor()
+    made.SetSpec(spec.Clone())
+    made.SetWidth(width)
+    made.SetHeight(height)
+    made
+}
+
+fn Has(element String) bool {
+    return !unported("output_slideshow_engine:123", "function Gst.ElementFactory.find").IsNone()
+}
+
+fn AvailableContainers() cells.List<String> {
+    var outList = cells.Texts()
+    if Has("mp4mux") && (Has("x264enc") || Has("openh264enc")) {
+        outList.Add("mp4")
+    }
+    if Has("webmmux") && (Has("vp9enc") || Has("vp8enc")) {
+        outList.Add("webm")
+    }
+    return outList.Copy()
+}
+
+fn VideoEncoder(container String) String {
+    if container == "mp4" {
+        return "x264enc speed-preset=medium tune=stillimage bitrate=8000 ! video/x-h264,profile=high" if Has("x264enc") else "openh264enc bitrate=8000000"
+    }
+    return "vp9enc deadline=1 cpu-used=4 target-bitrate=8000000" if Has("vp9enc") else "vp8enc deadline=1 target-bitrate=8000000"
+}
+
+fn AudioEncoder(container String) Option<String> {
+    if container == "mp4" {
+        return .Some("voaacenc bitrate=192000") if Has("voaacenc") else (.Some("avenc_aac") if Has("avenc_aac") else .None)
+    }
+    return .Some("opusenc bitrate=160000") if Has("opusenc") else (.Some("vorbisenc") if Has("vorbisenc") else .None)
+}
+
+fn DecodeMusic(path String, seconds f64) Result<values.Octets, values.Fault> {
+    const uri = unported("output_slideshow_engine:144", "function GLib.Filename.to_uri")
+    const pipe = unported("output_slideshow_engine:145", "cast from Gst.Element? to Gst.Pipeline")
+    const sink = unported("output_slideshow_engine:146", "cast from Gst.Element? to Gst.App.Sink")
+    unported("output_slideshow_engine:147", "call Gst.Element.set_state on Gst.Pipeline")
+    const pcm = values.NewOctets(0)
+    const wanted = values.MulU64(values.UlongOfF64(seconds * 48000.0), 4)
+    while values.UlongOfI32(pcm.Size()) < wanted {
+        const sample = unported("output_slideshow_engine:151", "emission of Gst.App.Sink.try_pull_sample")
+        if sample.IsNull() break
+        const buffer = unported("output_slideshow_engine:153", "call Gst.Sample.get_buffer on Gst.Sample")
+        var map = unported("", "no empty value for Gst.MapInfo")
+        if unported("output_slideshow_engine:155", "call Gst.Buffer.map on Gst.Buffer?") {
+            pcm.AddAll(unported("output_slideshow_engine:156", "member Gst.MapInfo.data of Gst.MapInfo"))
+            unported("output_slideshow_engine:157", "call Gst.Buffer.unmap on Gst.Buffer?")
+        }
+    }
+    unported("output_slideshow_engine:160", "call Gst.Element.set_state on Gst.Pipeline")
+    if pcm.Size() == 0 return .Ok(values.NoOctets())
+    const looped = values.NewOctets(values.IntOfU64(wanted))
+    const n = values.UlongOfI32(pcm.Size())
+    var i u64 = 0
+    while i < wanted {
+        looped.Set(values.IntOfU64(i), pcm.At(values.IntOfU64(i % n)))
+        i = values.AddU64(i, 1)
+    }
+    var fade = values.MulU64(values.UlongOfF64(2.0 * 48000.0), 4)
+    if fade > wanted {
+        fade = wanted
+    }
+    var f u64 = 0
+    while values.AddU64(f, 1) < fade {
+        const i2 = values.AddU64(values.SubU64(wanted, fade), f)
+        const v = values.ShortOfI32(i32.From(looped.At(values.IntOfU64(i2))) | (i32.From(looped.At(values.IntOfU64(values.AddU64(i2, 1)))) << 8))
+        const g = 1.0 - values.RealOfU64(f) / values.RealOfU64(fade)
+        const nv = values.ShortOfF64(f64.From(v) * g)
+        looped.Set(values.IntOfU64(i2), values.ByteOfI32(i32.From(nv) & 0xFF))
+        looped.Set(values.IntOfU64(values.AddU64(i2, 1)), values.ByteOfI32(i32.From(nv >> 8) & 0xFF))
+        f = values.AddU64(f, 2)
+    }
+    return .Ok(looped.Copy())
+}
+
+fn Export(files cells.List<platform.File>, spec SlideshowSpec, width i32, height i32, fps i32, container String, path String, cancellable streams.Cancellable, progress SlideshowProgress) Result<bool, values.Fault> {
+    var width2 = width
+    var height2 = height
+    if !AvailableContainers().Contains(container) {
+        return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-photos", "No video encoder is available for this format")))
+    }
+    width2 = width2 / 2 * 2
+    height2 = height2 / 2 * 2
+    const comp = NewSlideCompositor(spec, width2, height2)
+    for f in files.Items() {
+        const done = comp.AddFile(f) else fault { return .Err(fault) }
+        discard done
+    }
+    if comp.Count() == 0 {
+        return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", i18n.TrIn("singularity-photos", "There are no photos to show")))
+    }
+    const looping = spec.Loop()
+    spec.SetLoop(false)
+    const seconds = spec.TotalSeconds(comp.Count())
+    var chosen values.Octets = values.NoOctets()
+    if spec.Music() != "" {
+        const got = DecodeMusic(spec.Music(), seconds) else fault { return .Err(fault) }
+        chosen = got.Clone()
+    } else {
+        chosen = values.NoOctets()
+    }
+    const music = chosen.Clone()
+    const aenc = AudioEncoder(container) if !music.IsNull() else .None
+    const mux = "mp4mux faststart=true" if container == "mp4" else "webmmux"
+    const desc = cells.NewWriter()
+    desc.Append("appsrc name=video format=time is-live=false do-timestamp=false caps=video/x-raw,format=BGRx,width=" + format.I32(width2) + ",height=" + format.I32(height2) + ",framerate=" + format.I32(fps) + "/1 ! videoconvert ! video/x-raw,format=I420 ! " + VideoEncoder(container) + " ! queue ! " + mux + " name=mux ! filesink location=\"" + values.Replaced(path, "\"", "\\\"") + "\"")
+    if !aenc.IsNone() {
+        desc.Append(" appsrc name=audio format=time caps=audio/x-raw,format=S16LE,channels=2,rate=48000,layout=interleaved ! audioconvert ! " + cells.OrEmpty(aenc) + " ! queue ! mux.")
+    }
+    const pipe = unported("output_slideshow_engine:196", "cast from Gst.Element? to Gst.Pipeline")
+    const vsrc = unported("output_slideshow_engine:197", "cast from Gst.Element? to Gst.App.Src")
+    const asrc Unported_Gst_App_Src_ = .Some(unported("output_slideshow_engine:198", "cast from Gst.Element? to Gst.App.Src")) if !aenc.IsNone() else .None
+    unported("output_slideshow_engine:199", "call Gst.Element.set_state on Gst.Pipeline")
+    const frames = values.IntOfF64(numeric.Ceil(seconds * f64.From(fps)))
+    const surface = drawing.NewPictureOf(sit.SurfaceFormat.Rgb24, width2, height2)
+    const cr = surface.Canvas()
+    var audioPos u64 = 0
+    const audioStep = values.UlongOfI32(48000 / fps * 4)
+    var failed = false
+    var i = 0
+    while i < frames && !failed {
+        if !cancellable.IsNull() && cancellable.IsCancelled() break
+        comp.Draw(cr, f64.From(i) / f64.From(fps))
+        const px = unported("output_slideshow_engine:210", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface")
+        const stride = unported("output_slideshow_engine:211", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface")
+        const data = values.NewOctets(width2 * height2 * 4)
+        for y in range(0, height2, 1) {
+            data.Write(y * width2 * 4, px, y * stride, width2 * 4)
+        }
+        const buffer = unported("output_slideshow_engine:214", "new Gst.Buffer (Gst.Buffer.wrapped)")
+        unported("output_slideshow_engine:215", "assignment to Gst.Buffer.pts")
+        unported("output_slideshow_engine:216", "assignment to Gst.Buffer.duration")
+        if !unported("output_slideshow_engine:217", "call Gst.App.Src.push_buffer on Gst.App.Src").Same(unported("output_slideshow_engine:217", "enum value Gst.FlowReturn.OK")) {
+            failed = true
+        }
+        if !asrc.IsNone() && audioPos < values.UlongOfI32(music.Size()) {
+            const end = unported("output_slideshow_engine:219", "function size_t.min")
+            const chunk = values.NewOctets(values.IntOfU64(values.SubU64(end, audioPos)))
+            chunk.Write(0, music, values.IntOfU64(audioPos), values.IntOfU64(values.SubU64(end, audioPos)))
+            const abuf = unported("output_slideshow_engine:222", "new Gst.Buffer (Gst.Buffer.wrapped)")
+            unported("output_slideshow_engine:223", "assignment to Gst.Buffer.pts")
+            unported("output_slideshow_engine:224", "assignment to Gst.Buffer.duration")
+            unported("output_slideshow_engine:225", "call Gst.App.Src.push_buffer on Gst.App.Src?")
+            audioPos = end
+        }
+        if !progress.IsNull() {
+            progress.Call(f64.From(i + 1) / f64.From(frames))
+        }
+        const msg = unported("output_slideshow_engine:229", "call Gst.Bus.pop_filtered on Gst.Bus")
+        if !msg.IsNone() {
+            failed = true
+        }
+        i += 1
+    }
+    unported("output_slideshow_engine:232", "emission of Gst.App.Src.end_of_stream")
+    if !asrc.IsNone() {
+        unported("output_slideshow_engine:233", "emission of Gst.App.Src.end_of_stream")
+    }
+    const done = unported("output_slideshow_engine:234", "call Gst.Bus.timed_pop_filtered on Gst.Bus")
+    var error Option<String> = .None
+    if done.IsNone() {
+        error = .Some(i18n.TrIn("singularity-photos", "The video encoder did not finish"))
+    } else {
+        if unported("output_slideshow_engine:237", "member Gst.Message.type of Gst.Message?").Same(unported("output_slideshow_engine:237", "enum value Gst.MessageType.ERROR")) {
+            var e = values.NoFault()
+            var debug Option<String> = .None
+            unported("output_slideshow_engine:240", "call Gst.Message.parse_error on Gst.Message?")
+            error = .Some(strings.Copy(e.Message))
+        }
+    }
+    unported("output_slideshow_engine:243", "call Gst.Element.set_state on Gst.Pipeline")
+    spec.SetLoop(looping)
+    if !cancellable.IsNull() && cancellable.IsCancelled() {
+        discard values.RemoveFile(path)
+        return .Err(values.NewFault("GLib.IOError.CANCELLED", i18n.TrIn("singularity-photos", "Export cancelled")))
+    }
+    if failed || !error.IsNone() {
+        return .Err(values.NewFault("GLib.IOError.FAILED", cells.Or(error, i18n.TrIn("singularity-photos", "Couldn't write the video"))))
+    }
+    .Ok(true)
+}

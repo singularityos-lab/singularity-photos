@@ -1,0 +1,561 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct tetherDialogData {
+    folder platform.File
+    stack Option<sit.Stack>
+    cameraDd IndexChoiceRow
+    presetDd IndexChoiceRow
+    folderRow Option<sinty.ActionRow>
+    watchRow Option<sinty.SwitchRow>
+    liveRow Option<sinty.SwitchRow>
+    liveId u32
+    liveBusy bool
+    lastShot Option<sit.Picture>
+    status Option<sit.Label>
+    captureButton Option<sit.Button>
+    cameras cells.List<TetherCamera>
+    presets cells.List<model.DevelopPreset>
+    session TetherSession
+    busy bool
+    watching bool
+    captured i32
+}
+
+struct TetherDialog implements cells.Handle<TetherDialog> {
+    native Option<sinty.AppDialog>
+    cell cells.Cell<tetherDialogData>
+
+    fn Clone(self) TetherDialog { TetherDialog { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other TetherDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.AppDialog { values.Must(self.native) }
+
+    fn Folder(self) platform.File { cells.Read(self.cell, fn(data tetherDialogData) platform.File { data.folder.Clone() }) }
+
+    fn SetFolder(self, value platform.File) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.folder = value.Clone() }) }
+
+    fn Stack(self) sit.Stack { cells.Read(self.cell, fn(data tetherDialogData) sit.Stack { values.Must(data.stack) }) }
+
+    fn SetStack(self, value sit.Stack) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.stack = .Some(value) }) }
+
+    fn CameraDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data tetherDialogData) IndexChoiceRow { data.cameraDd.Clone() }) }
+
+    fn SetCameraDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.cameraDd = value.Clone() }) }
+
+    fn PresetDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data tetherDialogData) IndexChoiceRow { data.presetDd.Clone() }) }
+
+    fn SetPresetDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.presetDd = value.Clone() }) }
+
+    fn FolderRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data tetherDialogData) sinty.ActionRow { values.Must(data.folderRow) }) }
+
+    fn SetFolderRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.folderRow = .Some(value) }) }
+
+    fn WatchRow(self) sinty.SwitchRow { cells.Read(self.cell, fn(data tetherDialogData) sinty.SwitchRow { values.Must(data.watchRow) }) }
+
+    fn SetWatchRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.watchRow = .Some(value) }) }
+
+    fn LiveRow(self) sinty.SwitchRow { cells.Read(self.cell, fn(data tetherDialogData) sinty.SwitchRow { values.Must(data.liveRow) }) }
+
+    fn SetLiveRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.liveRow = .Some(value) }) }
+
+    fn LiveId(self) u32 { cells.Read(self.cell, fn(data tetherDialogData) u32 { data.liveId }) }
+
+    fn SetLiveId(self, value u32) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.liveId = value }) }
+
+    fn LiveBusy(self) bool { cells.Read(self.cell, fn(data tetherDialogData) bool { data.liveBusy }) }
+
+    fn SetLiveBusy(self, value bool) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.liveBusy = value }) }
+
+    fn LastShot(self) sit.Picture { cells.Read(self.cell, fn(data tetherDialogData) sit.Picture { values.Must(data.lastShot) }) }
+
+    fn SetLastShot(self, value sit.Picture) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.lastShot = .Some(value) }) }
+
+    fn Status(self) sit.Label { cells.Read(self.cell, fn(data tetherDialogData) sit.Label { values.Must(data.status) }) }
+
+    fn SetStatus(self, value sit.Label) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.status = .Some(value) }) }
+
+    fn CaptureButton(self) sit.Button { cells.Read(self.cell, fn(data tetherDialogData) sit.Button { values.Must(data.captureButton) }) }
+
+    fn SetCaptureButton(self, value sit.Button) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.captureButton = .Some(value) }) }
+
+    fn Cameras(self) cells.List<TetherCamera> { cells.Read(self.cell, fn(data tetherDialogData) cells.List<TetherCamera> { data.cameras.Clone() }) }
+
+    fn SetCameras(self, value cells.List<TetherCamera>) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.cameras = value.Clone() }) }
+
+    fn Presets(self) cells.List<model.DevelopPreset> { cells.Read(self.cell, fn(data tetherDialogData) cells.List<model.DevelopPreset> { data.presets.Clone() }) }
+
+    fn SetPresets(self, value cells.List<model.DevelopPreset>) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.presets = value.Clone() }) }
+
+    fn Session(self) TetherSession { cells.Read(self.cell, fn(data tetherDialogData) TetherSession { data.session.Clone() }) }
+
+    fn SetSession(self, value TetherSession) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.session = value.Clone() }) }
+
+    fn Busy(self) bool { cells.Read(self.cell, fn(data tetherDialogData) bool { data.busy }) }
+
+    fn SetBusy(self, value bool) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.busy = value }) }
+
+    fn Watching(self) bool { cells.Read(self.cell, fn(data tetherDialogData) bool { data.watching }) }
+
+    fn SetWatching(self, value bool) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.watching = value }) }
+
+    fn Captured(self) i32 { cells.Read(self.cell, fn(data tetherDialogData) i32 { data.captured }) }
+
+    fn SetCaptured(self, value i32) void { self.cell.Edit(fn(&data tetherDialogData) void capture(value) { data.captured = value }) }
+
+    fn Build(self) void {
+        self.SetStack(sit.NewStack())
+        self.Stack().SetVexpand(true)
+        const empty = sinty.NewStatusPage("", "", "")
+        empty.SetIconName("camera-photo")
+        empty.SetTitle(i18n.TrIn("singularity-photos", "No Camera Connected"))
+        empty.SetDescription(i18n.TrIn("singularity-photos", "Connect a camera with a USB cable, switch it on and set it to PC or PTP mode"))
+        const retry = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Look Again"))
+        retry.SetHalign(sit.Align.Center)
+        retry.AddCssClass("pill")
+        const owner = self.Clone()
+        discard retry.OnClicked(fn() void capture($owner) {
+            owner.Refresh()
+        })
+        empty.SetChild(.Some(retry.AsWidget()))
+        discard self.Stack().AddNamed(empty.Root, "empty")
+        const page = sit.NewBox(sit.Orientation.Horizontal, 18)
+        page.SetMarginEnd(18)
+        page.SetMarginStart(page.GetMarginEnd())
+        page.SetMarginTop(6)
+        const left = sit.NewBox(sit.Orientation.Vertical, 8)
+        left.SetHexpand(true)
+        self.SetLastShot(sit.NewPicture())
+        self.LastShot().SetContentFit(sit.ContentFit.Contain)
+        self.LastShot().SetVexpand(true)
+        left.Append(self.LastShot())
+        self.SetStatus(sit.NewLabel(i18n.TrIn("singularity-photos", "Ready")))
+        self.Status().AddCssClass("dim-label")
+        self.Status().SetWrap(true)
+        left.Append(self.Status())
+        page.Append(left)
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Session"))
+        const place = group.AsWidget()
+        place.SetSizeRequest(300, place.GetSizeRequest()[1])
+        var result IndexChoiceRow = NoIndexChoiceRow()
+        const outcome = OutputRowsChoice(i18n.TrIn("singularity-photos", "Camera"), cells.TextsOf([""]), 0, &result)
+        self.SetCameraDd(result.Clone())
+        group.AddRow(outcome.base().AsWidget())
+        const owner2 = self.Clone()
+        discard self.CameraDd().OnNotify("selected-index", fn() void capture($owner2) {
+            owner2.SetLive(false)
+            if !owner2.Session().IsNull() {
+                owner2.Session().Close()
+            }
+            owner2.SetSession(NoTetherSession())
+            owner2.Probe()
+        })
+        self.SetFolderRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Save To"), cells.OrEmpty(self.Folder().GetPath())))
+        const choose = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Choose…"))
+        choose.SetValign(sit.Align.Center)
+        const owner3 = self.Clone()
+        discard choose.OnClicked(fn() void capture($owner3) {
+            owner3.ChooseFolder()
+        })
+        self.FolderRow().AddSuffix(choose)
+        group.AddRow(self.FolderRow().AsWidget())
+        var names = cells.TextsOf([i18n.TrIn("singularity-photos", "None")])
+        for p in self.Presets().Items() {
+            names.Add(p.Name())
+        }
+        var result2 IndexChoiceRow = NoIndexChoiceRow()
+        const outcome2 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Develop Preset"), names, 0, &result2)
+        self.SetPresetDd(result2.Clone())
+        group.AddRow(outcome2.base().AsWidget())
+        self.SetWatchRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Import Shots Taken on the Camera"), "", false))
+        const owner4 = self.Clone()
+        discard self.WatchRow().Switch.OnNotify("active", fn() void capture($owner4) {
+            owner4.SetWatch(owner4.WatchRow().GetActive())
+        })
+        group.AddRow(self.WatchRow().AsWidget())
+        self.SetLiveRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Live View"), "", false))
+        const owner5 = self.Clone()
+        discard self.LiveRow().Switch.OnNotify("active", fn() void capture($owner5) {
+            owner5.SetLive(owner5.LiveRow().GetActive())
+        })
+        group.AddRow(self.LiveRow().AsWidget())
+        const importRow = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Photos on the Camera"), i18n.TrIn("singularity-photos", "Copy the shots that are not in Photos yet"))
+        const importButton = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Import"))
+        importButton.SetValign(sit.Align.Center)
+        const owner6 = self.Clone()
+        discard importButton.OnClicked(fn() void capture($owner6) {
+            owner6.ImportCard()
+        })
+        importRow.AddSuffix(importButton)
+        group.AddRow(importRow.AsWidget())
+        page.Append(group.AsWidget())
+        discard self.Stack().AddNamed(page, "session")
+        self.base().Content.Append(self.Stack())
+        const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        bar.SetMarginEnd(18)
+        bar.SetMarginStart(bar.GetMarginEnd())
+        bar.SetMarginBottom(16)
+        bar.SetMarginTop(8)
+        const spacer = sit.NewBox(sit.Orientation.Horizontal, 0)
+        spacer.SetHexpand(true)
+        bar.Append(spacer)
+        bar.Append(self.base().AddCancelButton(i18n.TrIn("singularity-photos", "Close")))
+        self.SetCaptureButton(sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Take Photo")))
+        self.CaptureButton().AddCssClass("suggested-action")
+        const owner7 = self.Clone()
+        discard self.CaptureButton().OnClicked(fn() void capture($owner7) {
+            owner7.Capture()
+        })
+        bar.Append(self.CaptureButton())
+        self.base().Content.Append(bar)
+    }
+
+    fn Refresh(self) void {
+        self.Status().SetLabel(i18n.TrIn("singularity-photos", "Looking for cameras…"))
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            const found = TetherSessionDetect()
+            if true {
+                owner.SetCameras(found.Clone())
+                var names = cells.Texts()
+                for c in owner.Cameras().Items() {
+                    names.Add(c.Model())
+                }
+                owner.CameraDd().ApplyLabels(names)
+                owner.Stack().SetVisibleChildName("session" if owner.Cameras().Size() > 0 else "empty")
+                owner.CaptureButton().SetVisible(owner.Cameras().Size() > 0)
+                owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Ready"))
+                if owner.Cameras().Size() > 0 {
+                    owner.Probe()
+                }
+            }
+            return
+        })
+    }
+
+    fn CurrentSession(self) TetherSession {
+        if self.Session().IsNull() {
+            self.SetSession(NewTetherSession(self.Cameras().At(numeric.ClampInt(values.IntOfU32(self.CameraDd().SelectedIndex()), 0, self.Cameras().Size() - 1))))
+        }
+        return self.Session()
+    }
+
+    fn Probe(self) void {
+        if self.Cameras().Size() == 0 return
+        const s = self.CurrentSession()
+        const s2 = s.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($s2, $owner) {
+            var captureValue = false
+            var preview = false
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = s2.CanCapture() else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                captureValue = got
+                const got2 = s2.CanPreview() else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                preview = got2
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner.CaptureButton().SetVisible(captureValue)
+                owner.LiveRow().Action.Row.SetVisible(preview)
+                if !error.IsNone() {
+                    owner.Status().SetLabel(cells.OrEmpty(error))
+                } else {
+                    if !captureValue {
+                        owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Remote shooting unsupported. Importing works."))
+                    }
+                }
+            }
+            return
+        })
+    }
+
+    fn SetLive(self, on bool) void {
+        if !on {
+            if self.LiveId() != 0 {
+                discard sit.RemoveSource(self.LiveId())
+            }
+            self.SetLiveId(0)
+            return
+        }
+        if self.LiveId() != 0 || self.Cameras().Size() == 0 return
+        const s = self.CurrentSession()
+        const owner2 = self.Clone()
+        const s3 = s.Clone()
+        self.SetLiveId(sit.AddTimeout(0, 125, fn() bool capture($owner2, $s3) {
+            if owner2.LiveBusy() || owner2.Busy() return true
+            owner2.SetLiveBusy(true)
+            const s2 = s3.Clone()
+            const owner = owner2.Clone()
+            fibers.Start(fn() void capture($s2, $owner) {
+                var frame Option<sit.Texture> = .None
+                var error Option<String> = .None
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got = s2.Preview() else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    const texture = values.OrFault(sit.NewTextureFromBytes(got))
+                    const got2 = texture else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    frame = .Some(got2)
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        error = .Some(strings.Copy(e.Message))
+                    }
+                    None: {}
+                }
+                if true {
+                    owner.SetLiveBusy(false)
+                    if !frame.IsNone() {
+                        owner.LastShot().SetPaintable(values.Must(frame))
+                    } else {
+                        if !error.IsNone() {
+                            owner.Status().SetLabel(cells.OrEmpty(error))
+                            owner.LiveRow().SetActive(false)
+                        }
+                    }
+                }
+                return
+            })
+            return true
+        }))
+    }
+
+    fn ImportCard(self) void {
+        if self.Busy() || self.Cameras().Size() == 0 return
+        self.SetBusy(true)
+        self.Status().SetLabel(i18n.TrIn("singularity-photos", "Copying photos from the camera…"))
+        const s = self.CurrentSession()
+        const dir = self.Folder()
+        const preset = self.PresetId()
+        const s2 = s.Clone()
+        const dir2 = dir.Clone()
+        const preset2 = strings.Copy(preset)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($s2, $dir2, $preset2, $owner) {
+            var got = cells.NullList<platform.File>()
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got2 = ImportNew(s2, dir2, preset2) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                got = got2.Clone()
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner.SetBusy(false)
+                if !error.IsNone() {
+                    owner.Status().SetLabel(cells.OrEmpty(error))
+                } else {
+                    if got.Size() == 0 {
+                        owner.Status().SetLabel(i18n.TrIn("singularity-photos", "Every photo on the camera is already in Photos"))
+                    } else {
+                        for f in got.Items() {
+                            owner.Imported(f)
+                        }
+                    }
+                }
+            }
+            return
+        })
+    }
+
+    fn PresetId(self) String {
+        const i = values.IntOfU32(self.PresetDd().SelectedIndex())
+        return "" if i <= 0 || i > self.Presets().Size() else self.Presets().At(i - 1).IdValue()
+    }
+
+    fn ChooseFolder(self) void {
+        const chooser = sit.NewFileDialog()
+        chooser.SetTitle(i18n.TrIn("singularity-photos", "Save Captures To"))
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(chooser, $owner) {
+            const outcome = chooser.SelectFolder(.Some(owner.Clone()), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const f = outcome
+                if f.IsNull() return
+                owner.SetFolder(f.Clone())
+                owner.FolderRow().SetSubtitle(cells.OrEmpty(f.GetPath()))
+                break
+            }
+        })
+    }
+
+    fn Imported(self, file platform.File) void {
+        self.SetCaptured(self.Captured() + 1)
+        self.Status().SetLabel(i18n.Fill2(i18n.TrNIn("singularity-photos", "%d photo captured, last %s", "%d photos captured, last %s", self.Captured()), format.I32(self.Captured()), cells.OrEmpty(file.GetBasename())))
+        const file2 = file.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($file2, $owner) {
+            var tex Option<sit.Texture> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = Thumbnail(file2, 900) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                tex = .Some(got)
+                break
+            }
+            if true {
+                if !tex.IsNone() {
+                    owner.LastShot().SetPaintable(values.Must(tex))
+                }
+            }
+            return
+        })
+    }
+
+    fn Capture(self) void {
+        if self.Busy() || self.Cameras().Size() == 0 return
+        self.SetBusy(true)
+        self.CaptureButton().SetSensitive(false)
+        self.Status().SetLabel(i18n.TrIn("singularity-photos", "Taking a photo…"))
+        const s = self.CurrentSession()
+        const dir = self.Folder()
+        const preset = self.PresetId()
+        const s2 = s.Clone()
+        const dir2 = dir.Clone()
+        const preset2 = strings.Copy(preset)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($s2, $dir2, $preset2, $owner) {
+            var shot = platform.NoFile()
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = s2.Capture(dir2) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                shot = got.Clone()
+                const done = TetherImportApplyPreset(shot, preset2) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner.SetBusy(false)
+                owner.CaptureButton().SetSensitive(true)
+                if !error.IsNone() {
+                    owner.Status().SetLabel(cells.OrEmpty(error))
+                } else {
+                    owner.Imported(shot)
+                }
+            }
+            return
+        })
+    }
+
+    fn SetWatch(self, on bool) void {
+        if on == self.Watching() return
+        self.SetWatching(on)
+        if !on || self.Cameras().Size() == 0 return
+        const s = self.CurrentSession()
+        const dir = self.Folder()
+        const preset = self.PresetId()
+        unported("output_tether_dialog:289", "new GLib.Thread<void> (GLib.Thread)")
+    }
+}
+
+fn NoTetherDialog() TetherDialog { TetherDialog { native = .None cell = cells.NullCell<tetherDialogData>() } }
+
+fn tetherDialogFields() tetherDialogData {
+
+    tetherDialogData {
+        folder = platform.NoFile()
+        stack = .None
+        cameraDd = NoIndexChoiceRow()
+        presetDd = NoIndexChoiceRow()
+        folderRow = .None
+        watchRow = .None
+        liveRow = .None
+        liveId = 0
+        liveBusy = false
+        lastShot = .None
+        status = .None
+        captureButton = .None
+        cameras = cells.Handles<TetherCamera>()
+        presets = cells.NullList<model.DevelopPreset>()
+        session = NoTetherSession()
+        busy = false
+        watching = false
+        captured = 0
+    }
+}
+
+fn freshTetherDialog() TetherDialog {
+    const base = sinty.NewApplicationDialog(.None, "", 460, true)
+    TetherDialog { native = .Some(base) cell = cells.NewCell(tetherDialogFields()) }
+}
+
+fn NewTetherDialog(parent sit.Window, folder platform.File) TetherDialog {
+    const made = freshTetherDialog()
+    unported("output_tether_dialog:27", "base constructor")
+    made.SetFolder(folder.Clone())
+    made.base().Window.SetTransientFor(parent)
+    made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Tethered Capture"))
+    made.base().Window.SetDefaultSize(720, 560)
+    made.SetPresets(model.DevelopPresetsAll())
+    made.Build()
+    made.Refresh()
+    const owner = made.Clone()
+    discard made.base().Window.OnCloseRequest(fn() bool capture($owner) {
+        owner.SetWatching(false)
+        owner.SetLive(false)
+        return false
+    })
+    made
+}

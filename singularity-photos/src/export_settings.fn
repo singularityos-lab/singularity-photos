@@ -1,0 +1,631 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import std.text as strings
+
+struct exportFormatData {
+    depths cells.List<i32>
+    id String
+    label String
+    extension String
+    hasQuality bool
+    canLossless bool
+    linear bool
+}
+
+struct ExportFormat implements cells.Handle<ExportFormat> {
+    cell cells.Cell<exportFormatData>
+
+    fn Clone(self) ExportFormat { ExportFormat { cell = self.cell.Clone() } }
+
+    fn Same(self, other ExportFormat) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Depths(self) cells.List<i32> { cells.Read(self.cell, fn(data exportFormatData) cells.List<i32> { data.depths.Clone() }) }
+
+    fn SetDepths(self, value cells.List<i32>) void { self.cell.Edit(fn(&data exportFormatData) void capture(value) { data.depths = value.Clone() }) }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data exportFormatData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data exportFormatData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Label(self) String { cells.Read(self.cell, fn(data exportFormatData) String { strings.Copy(data.label) }) }
+
+    fn SetLabel(self, value String) void { self.cell.Edit(fn(&data exportFormatData) void capture(value) { data.label = strings.Copy(value) }) }
+
+    fn Extension(self) String { cells.Read(self.cell, fn(data exportFormatData) String { strings.Copy(data.extension) }) }
+
+    fn SetExtension(self, value String) void { self.cell.Edit(fn(&data exportFormatData) void capture(value) { data.extension = strings.Copy(value) }) }
+
+    fn HasQuality(self) bool { cells.Read(self.cell, fn(data exportFormatData) bool { data.hasQuality }) }
+
+    fn SetHasQuality(self, value bool) void { self.cell.Edit(fn(&data exportFormatData) void capture(value) { data.hasQuality = value }) }
+
+    fn CanLossless(self) bool { cells.Read(self.cell, fn(data exportFormatData) bool { data.canLossless }) }
+
+    fn SetCanLossless(self, value bool) void { self.cell.Edit(fn(&data exportFormatData) void capture(value) { data.canLossless = value }) }
+
+    fn Linear(self) bool { cells.Read(self.cell, fn(data exportFormatData) bool { data.linear }) }
+
+    fn SetLinear(self, value bool) void { self.cell.Edit(fn(&data exportFormatData) void capture(value) { data.linear = value }) }
+
+    fn Available(self) bool {
+        const subject = self.IdValue()
+        if subject == "heif" return model.HeifCanEncode(false)
+        if subject == "avif" return model.HeifCanEncode(true)
+        if subject == "jxl" return model.JxlAvailable()
+        return true
+    }
+}
+
+fn NoExportFormat() ExportFormat { ExportFormat { cell = cells.NullCell<exportFormatData>() } }
+
+fn exportFormatFields() exportFormatData {
+
+    exportFormatData {
+        depths = cells.NullList<i32>()
+        id = ""
+        label = ""
+        extension = ""
+        hasQuality = false
+        canLossless = false
+        linear = false
+    }
+}
+
+fn freshExportFormat() ExportFormat {
+
+    ExportFormat { cell = cells.NewCell(exportFormatFields()) }
+}
+
+fn NewExportFormat(id String, label String, extension String, depths cells.List<i32>, hasQuality bool, canLossless bool, linear bool) ExportFormat {
+    const made = freshExportFormat()
+    made.SetIdValue(strings.Copy(id))
+    made.SetLabel(strings.Copy(label))
+    made.SetExtension(strings.Copy(extension))
+    made.SetHasQuality(hasQuality)
+    made.SetCanLossless(canLossless)
+    made.SetLinear(linear)
+    made.SetDepths(depths.Copy())
+    made
+}
+
+@threadlocal
+var exportFormatFormatsKept cells.List<ExportFormat> = cells.NullList<ExportFormat>()
+
+fn ExportFormatFormats() cells.List<ExportFormat> { exportFormatFormatsKept.With(fn(value cells.List<ExportFormat>) cells.List<ExportFormat> { value.Clone() }) }
+
+fn SetExportFormatFormats(fresh cells.List<ExportFormat>) void {
+    exportFormatFormatsKept.Edit(fn(&value cells.List<ExportFormat>) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn ExportFormatAll() cells.List<ExportFormat> {
+    if ExportFormatFormats().IsNull() {
+        const items = cells.Handles<ExportFormat>()
+        items.Add(NewExportFormat("jpeg", "JPEG", "jpg", cells.IntsOf([8]), true, false, false))
+        items.Add(NewExportFormat("png", "PNG", "png", cells.IntsOf([8, 16]), false, false, false))
+        items.Add(NewExportFormat("tiff", "TIFF", "tif", cells.IntsOf([8, 16, 32]), false, false, false))
+        items.Add(NewExportFormat("webp", "WebP", "webp", cells.IntsOf([8]), true, true, false))
+        items.Add(NewExportFormat("avif", "AVIF", "avif", cells.IntsOf([8, 10, 12]), true, true, false))
+        items.Add(NewExportFormat("heif", "HEIF", "heic", cells.IntsOf([8, 10]), true, true, false))
+        items.Add(NewExportFormat("jxl", "JPEG XL", "jxl", cells.IntsOf([8, 16, 32]), true, true, false))
+        items.Add(NewExportFormat("exr", "OpenEXR", "exr", cells.IntsOf([16, 32]), false, false, true))
+        items.Add(NewExportFormat("dng", "DNG", "dng", cells.IntsOf([32, 16]), false, false, true))
+        SetExportFormatFormats(items.Clone())
+    }
+    return ExportFormatFormats()
+}
+
+fn ExportFormatFind(id String) ExportFormat {
+    for f in ExportFormatAll().Items() {
+        if f.IdValue() == id return f.Clone()
+    }
+    return NoExportFormat()
+}
+
+struct exportSettingsData {
+    name String
+    format String
+    quality i32
+    bitDepth i32
+    lossless bool
+    compress bool
+    colorSpace String
+    iccPath String
+    intent String
+    resize String
+    resizeWidth i32
+    resizeHeight i32
+    megapixels f64
+    percent f64
+    noEnlarge bool
+    resolution i32
+    sharpen String
+    sharpenAmount String
+    metadata String
+    watermark bool
+    watermarkKind String
+    watermarkText String
+    watermarkImage String
+    watermarkPosition String
+    watermarkOpacity f64
+    watermarkScale f64
+    naming String
+    sequenceStart i32
+    destination String
+    folder String
+    subfolder String
+    conflict String
+    filter String
+    filterAmount f64
+    pluginDestination String
+}
+
+struct ExportSettings implements cells.Handle<ExportSettings> {
+    cell cells.Cell<exportSettingsData>
+
+    fn Clone(self) ExportSettings { ExportSettings { cell = self.cell.Clone() } }
+
+    fn Same(self, other ExportSettings) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Format(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.format) }) }
+
+    fn SetFormat(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.format = strings.Copy(value) }) }
+
+    fn Quality(self) i32 { cells.Read(self.cell, fn(data exportSettingsData) i32 { data.quality }) }
+
+    fn SetQuality(self, value i32) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.quality = value }) }
+
+    fn BitDepth(self) i32 { cells.Read(self.cell, fn(data exportSettingsData) i32 { data.bitDepth }) }
+
+    fn SetBitDepth(self, value i32) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.bitDepth = value }) }
+
+    fn Lossless(self) bool { cells.Read(self.cell, fn(data exportSettingsData) bool { data.lossless }) }
+
+    fn SetLossless(self, value bool) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.lossless = value }) }
+
+    fn Compress(self) bool { cells.Read(self.cell, fn(data exportSettingsData) bool { data.compress }) }
+
+    fn SetCompress(self, value bool) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.compress = value }) }
+
+    fn ColorSpace(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.colorSpace) }) }
+
+    fn SetColorSpace(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.colorSpace = strings.Copy(value) }) }
+
+    fn IccPath(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.iccPath) }) }
+
+    fn SetIccPath(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.iccPath = strings.Copy(value) }) }
+
+    fn Intent(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.intent) }) }
+
+    fn SetIntent(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.intent = strings.Copy(value) }) }
+
+    fn Resize(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.resize) }) }
+
+    fn SetResize(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.resize = strings.Copy(value) }) }
+
+    fn ResizeWidth(self) i32 { cells.Read(self.cell, fn(data exportSettingsData) i32 { data.resizeWidth }) }
+
+    fn SetResizeWidth(self, value i32) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.resizeWidth = value }) }
+
+    fn ResizeHeight(self) i32 { cells.Read(self.cell, fn(data exportSettingsData) i32 { data.resizeHeight }) }
+
+    fn SetResizeHeight(self, value i32) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.resizeHeight = value }) }
+
+    fn Megapixels(self) f64 { cells.Read(self.cell, fn(data exportSettingsData) f64 { data.megapixels }) }
+
+    fn SetMegapixels(self, value f64) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.megapixels = value }) }
+
+    fn Percent(self) f64 { cells.Read(self.cell, fn(data exportSettingsData) f64 { data.percent }) }
+
+    fn SetPercent(self, value f64) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.percent = value }) }
+
+    fn NoEnlarge(self) bool { cells.Read(self.cell, fn(data exportSettingsData) bool { data.noEnlarge }) }
+
+    fn SetNoEnlarge(self, value bool) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.noEnlarge = value }) }
+
+    fn Resolution(self) i32 { cells.Read(self.cell, fn(data exportSettingsData) i32 { data.resolution }) }
+
+    fn SetResolution(self, value i32) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.resolution = value }) }
+
+    fn Sharpen(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.sharpen) }) }
+
+    fn SetSharpen(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.sharpen = strings.Copy(value) }) }
+
+    fn SharpenAmount(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.sharpenAmount) }) }
+
+    fn SetSharpenAmount(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.sharpenAmount = strings.Copy(value) }) }
+
+    fn Metadata(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.metadata) }) }
+
+    fn SetMetadata(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.metadata = strings.Copy(value) }) }
+
+    fn Watermark(self) bool { cells.Read(self.cell, fn(data exportSettingsData) bool { data.watermark }) }
+
+    fn SetWatermark(self, value bool) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.watermark = value }) }
+
+    fn WatermarkKind(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.watermarkKind) }) }
+
+    fn SetWatermarkKind(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.watermarkKind = strings.Copy(value) }) }
+
+    fn WatermarkText(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.watermarkText) }) }
+
+    fn SetWatermarkText(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.watermarkText = strings.Copy(value) }) }
+
+    fn WatermarkImage(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.watermarkImage) }) }
+
+    fn SetWatermarkImage(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.watermarkImage = strings.Copy(value) }) }
+
+    fn WatermarkPosition(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.watermarkPosition) }) }
+
+    fn SetWatermarkPosition(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.watermarkPosition = strings.Copy(value) }) }
+
+    fn WatermarkOpacity(self) f64 { cells.Read(self.cell, fn(data exportSettingsData) f64 { data.watermarkOpacity }) }
+
+    fn SetWatermarkOpacity(self, value f64) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.watermarkOpacity = value }) }
+
+    fn WatermarkScale(self) f64 { cells.Read(self.cell, fn(data exportSettingsData) f64 { data.watermarkScale }) }
+
+    fn SetWatermarkScale(self, value f64) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.watermarkScale = value }) }
+
+    fn Naming(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.naming) }) }
+
+    fn SetNaming(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.naming = strings.Copy(value) }) }
+
+    fn SequenceStart(self) i32 { cells.Read(self.cell, fn(data exportSettingsData) i32 { data.sequenceStart }) }
+
+    fn SetSequenceStart(self, value i32) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.sequenceStart = value }) }
+
+    fn Destination(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.destination) }) }
+
+    fn SetDestination(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.destination = strings.Copy(value) }) }
+
+    fn Folder(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.folder) }) }
+
+    fn SetFolder(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.folder = strings.Copy(value) }) }
+
+    fn Subfolder(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.subfolder) }) }
+
+    fn SetSubfolder(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.subfolder = strings.Copy(value) }) }
+
+    fn Conflict(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.conflict) }) }
+
+    fn SetConflict(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.conflict = strings.Copy(value) }) }
+
+    fn Filter(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.filter) }) }
+
+    fn SetFilter(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.filter = strings.Copy(value) }) }
+
+    fn FilterAmount(self) f64 { cells.Read(self.cell, fn(data exportSettingsData) f64 { data.filterAmount }) }
+
+    fn SetFilterAmount(self, value f64) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.filterAmount = value }) }
+
+    fn PluginDestination(self) String { cells.Read(self.cell, fn(data exportSettingsData) String { strings.Copy(data.pluginDestination) }) }
+
+    fn SetPluginDestination(self, value String) void { self.cell.Edit(fn(&data exportSettingsData) void capture(value) { data.pluginDestination = strings.Copy(value) }) }
+
+    fn FormatInfo(self) ExportFormat {
+        return ExportFormatFind(self.Format())
+    }
+
+    fn EffectiveDepth(self) i32 {
+        const f = self.FormatInfo()
+        if f.IsNull() return 8
+        for d in f.Depths().Items() {
+            if d == self.BitDepth() return d
+        }
+        return f.Depths().At(0)
+    }
+
+    fn Extension(self) String {
+        const f = self.FormatInfo()
+        return f.Extension() if !f.IsNull() else "jpg"
+    }
+
+    fn Copy(self) ExportSettings {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ExportSettingsFromJson(self.ToJson()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return got.Clone()
+        }
+        match failure {
+            Some(e): {
+                return NewExportSettings()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn ToJson(self) String {
+        const node = unported("output_export_settings:113", "function Json.gobject_serialize")
+        const gen = jsondoc.NewGenerator()
+        gen.SetPretty(true)
+        gen.SetRoot(node)
+        return gen.ToData()
+    }
+}
+
+fn NoExportSettings() ExportSettings { ExportSettings { cell = cells.NullCell<exportSettingsData>() } }
+
+fn exportSettingsFields() exportSettingsData {
+
+    exportSettingsData {
+        name = ""
+        format = "jpeg"
+        quality = 90
+        bitDepth = 8
+        lossless = false
+        compress = true
+        colorSpace = "srgb"
+        iccPath = ""
+        intent = "perceptual"
+        resize = "none"
+        resizeWidth = 2048
+        resizeHeight = 2048
+        megapixels = 12.0
+        percent = 50.0
+        noEnlarge = true
+        resolution = 300
+        sharpen = "none"
+        sharpenAmount = "standard"
+        metadata = "all"
+        watermark = false
+        watermarkKind = "text"
+        watermarkText = ""
+        watermarkImage = ""
+        watermarkPosition = "bottom-right"
+        watermarkOpacity = 0.6
+        watermarkScale = 0.25
+        naming = "{name}"
+        sequenceStart = 1
+        destination = "same"
+        folder = ""
+        subfolder = ""
+        conflict = "unique"
+        filter = ""
+        filterAmount = 1.0
+        pluginDestination = ""
+    }
+}
+
+fn freshExportSettings() ExportSettings {
+
+    ExportSettings { cell = cells.NewCell(exportSettingsFields()) }
+}
+
+fn NewExportSettings() ExportSettings {
+    const made = freshExportSettings()
+    made
+}
+
+fn ExportSettingsFromJson(text String) Result<ExportSettings, values.Fault> {
+    const parser = jsondoc.NewParser()
+    const got = parser.LoadFromData(text) else fault { return .Err(fault) }
+    const root = parser.GetRoot()
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
+        return .Err(values.NewFault("GLib.IOError.INVALID_DATA", "Not an export preset"))
+    }
+    const s = unported("output_export_settings:125", "cast from GLib.Object to Singularity.Apps.Photos.ExportSettings")
+    s.SetQuality(numeric.ClampInt(s.Quality(), 1, 100))
+    s.SetWatermarkOpacity(numeric.Clamp(s.WatermarkOpacity(), 0.0, 1.0))
+    s.SetWatermarkScale(numeric.Clamp(s.WatermarkScale(), 0.02, 1.0))
+    s.SetPercent(numeric.Clamp(s.Percent(), 1.0, 1000.0))
+    if s.FormatInfo().IsNull() {
+        s.SetFormat("jpeg")
+    }
+    return .Ok(s)
+}
+
+struct exportPresetData {
+    id String
+    builtin bool
+    settings ExportSettings
+}
+
+struct ExportPreset implements cells.Handle<ExportPreset> {
+    cell cells.Cell<exportPresetData>
+
+    fn Clone(self) ExportPreset { ExportPreset { cell = self.cell.Clone() } }
+
+    fn Same(self, other ExportPreset) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data exportPresetData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data exportPresetData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Builtin(self) bool { cells.Read(self.cell, fn(data exportPresetData) bool { data.builtin }) }
+
+    fn SetBuiltin(self, value bool) void { self.cell.Edit(fn(&data exportPresetData) void capture(value) { data.builtin = value }) }
+
+    fn Settings(self) ExportSettings { cells.Read(self.cell, fn(data exportPresetData) ExportSettings { data.settings.Clone() }) }
+
+    fn SetSettings(self, value ExportSettings) void { self.cell.Edit(fn(&data exportPresetData) void capture(value) { data.settings = value.Clone() }) }
+}
+
+fn NoExportPreset() ExportPreset { ExportPreset { cell = cells.NullCell<exportPresetData>() } }
+
+fn exportPresetFields() exportPresetData {
+
+    exportPresetData {
+        id = ""
+        builtin = false
+        settings = NoExportSettings()
+    }
+}
+
+fn freshExportPreset() ExportPreset {
+
+    ExportPreset { cell = cells.NewCell(exportPresetFields()) }
+}
+
+fn NewExportPreset(id String, builtin bool, settings ExportSettings) ExportPreset {
+    const made = freshExportPreset()
+    made.SetIdValue(strings.Copy(id))
+    made.SetBuiltin(builtin)
+    made.SetSettings(settings.Clone())
+    made
+}
+
+fn UserDir() String {
+    const forced = values.EnvironmentText("SINGULARITY_PHOTOS_PRESET_DIR")
+    if !forced.IsNone() && !cells.IsText(forced, "") return values.JoinPath([cells.OrEmpty(forced), "export"])
+    return values.JoinPath([values.UserConfigDirectory(), "singularity-photos", "export-presets"])
+}
+
+fn ExportPresetsMake(name String, formatValue String, depth i32, space String, resize String, size i32, quality i32) ExportSettings {
+    const s = NewExportSettings()
+    s.SetName(strings.Copy(name))
+    s.SetFormat(strings.Copy(formatValue))
+    s.SetBitDepth(depth)
+    s.SetColorSpace(strings.Copy(space))
+    s.SetResize(strings.Copy(resize))
+    s.SetResizeWidth(size)
+    s.SetResizeHeight(size)
+    s.SetQuality(quality)
+    return s
+}
+
+fn Builtin() cells.List<ExportPreset> {
+    const list = cells.Handles<ExportPreset>()
+    const web = ExportPresetsMake(i18n.TrIn("singularity-photos", "Web"), "jpeg", 8, "srgb", "long", 2048, 85)
+    web.SetSharpen("screen")
+    web.SetMetadata("copyright")
+    list.Add(NewExportPreset("web", true, web))
+    list.Add(NewExportPreset("full-jpeg", true, ExportPresetsMake(i18n.TrIn("singularity-photos", "Full Size JPEG"), "jpeg", 8, "srgb", "none", 0, 92)))
+    const email = ExportPresetsMake(i18n.TrIn("singularity-photos", "Email"), "jpeg", 8, "srgb", "long", 1280, 80)
+    email.SetMetadata("all-but-camera-location")
+    list.Add(NewExportPreset("email", true, email))
+    const archive = ExportPresetsMake(i18n.TrIn("singularity-photos", "Archive TIFF"), "tiff", 16, "prophoto", "none", 0, 100)
+    list.Add(NewExportPreset("archive-tiff", true, archive))
+    list.Add(NewExportPreset("png16", true, ExportPresetsMake(i18n.TrIn("singularity-photos", "PNG 16-bit"), "png", 16, "display-p3", "none", 0, 100)))
+    const avif = ExportPresetsMake(i18n.TrIn("singularity-photos", "AVIF for the Web"), "avif", 10, "display-p3", "long", 2560, 70)
+    avif.SetSharpen("screen")
+    list.Add(NewExportPreset("avif-web", true, avif))
+    const exr = ExportPresetsMake(i18n.TrIn("singularity-photos", "HDR OpenEXR"), "exr", 16, "linear-rec2020", "none", 0, 100)
+    exr.SetMetadata("none")
+    list.Add(NewExportPreset("exr", true, exr))
+    const printValue = ExportPresetsMake(i18n.TrIn("singularity-photos", "Print"), "tiff", 16, "adobe-rgb", "none", 0, 100)
+    printValue.SetSharpen("glossy")
+    list.Add(NewExportPreset("print", true, printValue))
+    return list
+}
+
+fn User() cells.List<ExportPreset> {
+    const list = cells.Handles<ExportPreset>()
+    const dir = platform.FileForPath(UserDir())
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.EnumerateChildren(dir, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const e = got.Clone()
+        var info = platform.NoFileInfo()
+        while true {
+            info = e.NextFile()
+            if !(!info.IsNull()) break
+            const name = info.GetName()
+            if !strings.EndsWith(name, ".json") continue
+            var failure2 Option<values.Fault> = .None
+            while true {
+                var text Option<String> = .None
+                const got2 = values.ReadFile(cells.OrEmpty(dir.GetChild(name).GetPath())) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                text = .Some(got2.Text())
+                const got3 = ExportSettingsFromJson(cells.OrEmpty(text)) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                list.Add(NewExportPreset(cells.Substring(name, 0, cells.Length(name) - 5), false, got3))
+                break
+            }
+            match failure2 {
+                Some(err): {
+                    values.Warn("Photos: cannot read export preset " + name + ": " + err.Message)
+                }
+                None: {}
+            }
+        }
+        break
+    }
+    list.Sort(fn(a ExportPreset, b ExportPreset) i32 {
+        strings.Compare(unported("output_export_settings:210", "call string.collate_key on string"), unported("output_export_settings:210", "call string.collate_key on string"))
+    })
+    return list
+}
+
+fn All() cells.List<ExportPreset> {
+    const list = Builtin()
+    list.AddAll(User())
+    return list
+}
+
+fn Find(id String) ExportPreset {
+    for p in All().Items() {
+        if p.IdValue() == id return p.Clone()
+    }
+    return NoExportPreset()
+}
+
+fn Slug(name String) String {
+    const b = cells.NewWriter()
+    const ascii = unported("output_export_settings:227", "call string.to_ascii on string")
+    for i in range(0, cells.Length(ascii), 1) {
+        const c = cells.ByteAt(ascii, i)
+        if cells.IsAlphanumeric(values.UintOfI8(values.SmallOfU8(c))) {
+            b.Append(values.ByteText(c))
+        } else {
+            if b.Len() > 0 && cells.ByteAt(b.Text(), b.Len() - 1) != 45 {
+                b.AppendChar(45)
+            }
+        }
+    }
+    var s = cells.Strip(b.Text())
+    while strings.EndsWith(s, "-") {
+        s = cells.Substring(s, 0, cells.Length(s) - 1)
+    }
+    return "preset" if s == "" else strings.Copy(s)
+}
+
+fn ExportPresetsSave(settings ExportSettings) Result<ExportPreset, values.Fault> {
+    discard values.MakeDirectories(UserDir())
+    const id = "user-" + Slug(settings.Name())
+    const done = values.WriteFile(values.JoinPath([UserDir(), id + ".json"]), values.OctetsOfText(settings.ToJson())) else fault { return .Err(fault) }
+    discard done
+    return .Ok(NewExportPreset(id, false, settings.Copy()))
+}
+
+fn Remove(id String) void {
+    if !strings.StartsWith(id, "user-") return
+    const path = values.JoinPath([UserDir(), id + ".json"])
+    if values.FileExists(path) {
+        discard values.RemoveFile(path)
+    }
+}

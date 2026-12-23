@@ -1,0 +1,763 @@
+package photos
+
+import photos.model
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct photoMapDropped {
+    files cells.List<platform.File>
+    lat f64
+    lon f64
+}
+
+struct mapTilesData {
+    session appcore.HttpSession
+    memory cells.Map<String, sit.Texture>
+    pending cells.Set<String>
+    cacheDir String
+    tileReadyEvent cells.Signal<bool>
+}
+
+struct MapTiles implements cells.Handle<MapTiles> {
+    cell cells.Cell<mapTilesData>
+
+    fn Clone(self) MapTiles { MapTiles { cell = self.cell.Clone() } }
+
+    fn Same(self, other MapTiles) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Session(self) appcore.HttpSession { cells.Read(self.cell, fn(data mapTilesData) appcore.HttpSession { data.session.Clone() }) }
+
+    fn SetSession(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data mapTilesData) void capture(value) { data.session = value.Clone() }) }
+
+    fn Memory(self) cells.Map<String, sit.Texture> { cells.Read(self.cell, fn(data mapTilesData) cells.Map<String, sit.Texture> { data.memory.Clone() }) }
+
+    fn SetMemory(self, value cells.Map<String, sit.Texture>) void { self.cell.Edit(fn(&data mapTilesData) void capture(value) { data.memory = value.Clone() }) }
+
+    fn Pending(self) cells.Set<String> { cells.Read(self.cell, fn(data mapTilesData) cells.Set<String> { data.pending.Clone() }) }
+
+    fn SetPending(self, value cells.Set<String>) void { self.cell.Edit(fn(&data mapTilesData) void capture(value) { data.pending = value.Clone() }) }
+
+    fn CacheDir(self) String { cells.Read(self.cell, fn(data mapTilesData) String { strings.Copy(data.cacheDir) }) }
+
+    fn SetCacheDir(self, value String) void { self.cell.Edit(fn(&data mapTilesData) void capture(value) { data.cacheDir = strings.Copy(value) }) }
+
+    fn OnTileReady(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data mapTilesData) cells.Signal<bool> { data.tileReadyEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitTileReady(self) void { cells.Read(self.cell, fn(data mapTilesData) cells.Signal<bool> { data.tileReadyEvent.Clone() }).Emit(true) }
+
+    fn ForgetTileReady(self, id u64) void { cells.Read(self.cell, fn(data mapTilesData) cells.Signal<bool> { data.tileReadyEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data mapTilesData) cells.Signal<bool> { data.tileReadyEvent.Clone() }).Disconnect(id)
+    }
+
+    fn GetTile(self, z i32, x i32, y i32) Option<sit.Texture> {
+        var x2 = x
+        const n = values.ShlI32(1, z)
+        x2 = (x2 % n + n) % n
+        if y < 0 || y >= n return .None
+        const key = format.I32(z) + "/" + format.I32(x2) + "/" + format.I32(y)
+        if self.Memory().Has(key) return .Some(self.Memory().At(key))
+        const path = values.JoinPath([self.CacheDir(), format.I32(z), format.I32(x2), format.I32(y) + ".png"])
+        if values.FileExists(path) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = appcore.ReadTexture(path) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const t = got
+                self.Memory().Set(strings.Copy(key), t)
+                return .Some(t)
+            }
+        }
+        if self.Pending().Has(key) || self.Pending().Size() > 24 return .None
+        discard self.Pending().Add(strings.Copy(key))
+        const msg = appcore.NewHttpMessage("GET", unported("library_photo_map:38", "format that is not a literal"))
+        const owner = self.Clone()
+        const msg2 = msg.Clone()
+        const key2 = strings.Copy(key)
+        const path2 = strings.Copy(path)
+        fibers.Start(fn() void capture($owner, $msg2, $key2, $path2) {
+            const outcome = owner.Session().SendAndRead(msg2, streams.NoCancellable())
+            discard owner.Pending().Remove(key2)
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const bytes = got.Clone()
+                if msg2.StatusCode() != 200 return
+                const texture = values.OrFault(sit.NewTextureFromBytes(bytes))
+                const got2 = texture else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const tex = got2
+                owner.Memory().Set(strings.Copy(key2), tex)
+                discard values.MakeDirectories(values.DirectoryName(path2))
+                const done = values.WriteFile(path2, bytes) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                owner.EmitTileReady()
+                break
+            }
+        })
+        return .None
+    }
+}
+
+fn NoMapTiles() MapTiles { MapTiles { cell = cells.NullCell<mapTilesData>() } }
+
+fn mapTilesFields() mapTilesData {
+
+    mapTilesData {
+        session = appcore.NoHttpSession()
+        memory = cells.TextMap<sit.Texture>(fn(value sit.Texture) sit.Texture { value })
+        pending = cells.TextSet()
+        cacheDir = ""
+        tileReadyEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshMapTiles() MapTiles {
+
+    MapTiles { cell = cells.NewCell(mapTilesFields()) }
+}
+
+fn NewMapTiles() MapTiles {
+    const made = freshMapTiles()
+    made.SetSession(unported("library_photo_map:17", "cast from GLib.Object to Soup.Session"))
+    made.SetCacheDir(values.JoinPath([values.UserCacheDirectory(), "singularity-photos", "tiles"]))
+    made
+}
+
+fn MapTilesUrl() String { "https://tile.openstreetmap.org/%d/%d/%d.png" }
+
+fn MapTilesAttribution() String { "© OpenStreetMap contributors" }
+
+struct mapClusterData {
+    x f64
+    y f64
+    lat f64
+    lon f64
+    records cells.List<PhotoRecord>
+}
+
+struct MapCluster implements cells.Handle<MapCluster> {
+    cell cells.Cell<mapClusterData>
+
+    fn Clone(self) MapCluster { MapCluster { cell = self.cell.Clone() } }
+
+    fn Same(self, other MapCluster) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn X(self) f64 { cells.Read(self.cell, fn(data mapClusterData) f64 { data.x }) }
+
+    fn SetX(self, value f64) void { self.cell.Edit(fn(&data mapClusterData) void capture(value) { data.x = value }) }
+
+    fn Y(self) f64 { cells.Read(self.cell, fn(data mapClusterData) f64 { data.y }) }
+
+    fn SetY(self, value f64) void { self.cell.Edit(fn(&data mapClusterData) void capture(value) { data.y = value }) }
+
+    fn Lat(self) f64 { cells.Read(self.cell, fn(data mapClusterData) f64 { data.lat }) }
+
+    fn SetLat(self, value f64) void { self.cell.Edit(fn(&data mapClusterData) void capture(value) { data.lat = value }) }
+
+    fn Lon(self) f64 { cells.Read(self.cell, fn(data mapClusterData) f64 { data.lon }) }
+
+    fn SetLon(self, value f64) void { self.cell.Edit(fn(&data mapClusterData) void capture(value) { data.lon = value }) }
+
+    fn Records(self) cells.List<PhotoRecord> { cells.Read(self.cell, fn(data mapClusterData) cells.List<PhotoRecord> { data.records.Clone() }) }
+
+    fn SetRecords(self, value cells.List<PhotoRecord>) void { self.cell.Edit(fn(&data mapClusterData) void capture(value) { data.records = value.Clone() }) }
+}
+
+fn NoMapCluster() MapCluster { MapCluster { cell = cells.NullCell<mapClusterData>() } }
+
+fn mapClusterFields() mapClusterData {
+
+    mapClusterData {
+        x = 0.0
+        y = 0.0
+        lat = 0.0
+        lon = 0.0
+        records = cells.Handles<PhotoRecord>()
+    }
+}
+
+fn freshMapCluster() MapCluster {
+
+    MapCluster { cell = cells.NewCell(mapClusterFields()) }
+}
+
+fn NewMapCluster() MapCluster {
+    const made = freshMapCluster()
+    made
+}
+
+struct photoMapData {
+    centerX f64
+    centerY f64
+    photos cells.List<PhotoRecord>
+    track GpxTrack
+    tiles MapTiles
+    clusters cells.List<MapCluster>
+    thumbs cells.Map<String, sit.Texture>
+    thumbPending cells.Set<String>
+    dragCx f64
+    dragCy f64
+    lastX f64
+    lastY f64
+    fitPending bool
+    zoom f64
+    clusterActivatedEvent cells.Signal<cells.List<PhotoRecord>>
+    droppedEvent cells.Signal<photoMapDropped>
+    noticeEvent cells.Signal<String>
+}
+
+struct PhotoMap implements cells.Handle<PhotoMap> {
+    base sit.WidgetRef
+    cell cells.Cell<photoMapData>
+
+    fn Clone(self) PhotoMap { PhotoMap { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoMap) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn CenterX(self) f64 { cells.Read(self.cell, fn(data photoMapData) f64 { data.centerX }) }
+
+    fn SetCenterX(self, value f64) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.centerX = value }) }
+
+    fn CenterY(self) f64 { cells.Read(self.cell, fn(data photoMapData) f64 { data.centerY }) }
+
+    fn SetCenterY(self, value f64) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.centerY = value }) }
+
+    fn Photos(self) cells.List<PhotoRecord> { cells.Read(self.cell, fn(data photoMapData) cells.List<PhotoRecord> { data.photos.Clone() }) }
+
+    fn SetPhotos(self, value cells.List<PhotoRecord>) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.photos = value.Clone() }) }
+
+    fn Track(self) GpxTrack { cells.Read(self.cell, fn(data photoMapData) GpxTrack { data.track.Clone() }) }
+
+    fn SetTrack(self, value GpxTrack) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.track = value.Clone() }) }
+
+    fn Tiles(self) MapTiles { cells.Read(self.cell, fn(data photoMapData) MapTiles { data.tiles.Clone() }) }
+
+    fn SetTiles(self, value MapTiles) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.tiles = value.Clone() }) }
+
+    fn Clusters(self) cells.List<MapCluster> { cells.Read(self.cell, fn(data photoMapData) cells.List<MapCluster> { data.clusters.Clone() }) }
+
+    fn SetClusters(self, value cells.List<MapCluster>) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.clusters = value.Clone() }) }
+
+    fn Thumbs(self) cells.Map<String, sit.Texture> { cells.Read(self.cell, fn(data photoMapData) cells.Map<String, sit.Texture> { data.thumbs.Clone() }) }
+
+    fn SetThumbs(self, value cells.Map<String, sit.Texture>) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.thumbs = value.Clone() }) }
+
+    fn ThumbPending(self) cells.Set<String> { cells.Read(self.cell, fn(data photoMapData) cells.Set<String> { data.thumbPending.Clone() }) }
+
+    fn SetThumbPending(self, value cells.Set<String>) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.thumbPending = value.Clone() }) }
+
+    fn DragCx(self) f64 { cells.Read(self.cell, fn(data photoMapData) f64 { data.dragCx }) }
+
+    fn SetDragCx(self, value f64) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.dragCx = value }) }
+
+    fn DragCy(self) f64 { cells.Read(self.cell, fn(data photoMapData) f64 { data.dragCy }) }
+
+    fn SetDragCy(self, value f64) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.dragCy = value }) }
+
+    fn LastX(self) f64 { cells.Read(self.cell, fn(data photoMapData) f64 { data.lastX }) }
+
+    fn SetLastX(self, value f64) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.lastX = value }) }
+
+    fn LastY(self) f64 { cells.Read(self.cell, fn(data photoMapData) f64 { data.lastY }) }
+
+    fn SetLastY(self, value f64) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.lastY = value }) }
+
+    fn FitPending(self) bool { cells.Read(self.cell, fn(data photoMapData) bool { data.fitPending }) }
+
+    fn SetFitPending(self, value bool) void { self.cell.Edit(fn(&data photoMapData) void capture(value) { data.fitPending = value }) }
+
+    fn Zoom(self) f64 { cells.Read(self.cell, fn(data photoMapData) f64 { data.zoom }) }
+
+    fn SetZoom(self, value f64) void {
+        if self.Zoom() == value return
+        self.cell.Edit(fn(&data photoMapData) void capture(value) { data.zoom = value })
+        self.EmitNotice("zoom")
+    }
+
+    fn OnClusterActivated(self, $handler fn(cells.List<PhotoRecord>) void) u64 { cells.Read(self.cell, fn(data photoMapData) cells.Signal<cells.List<PhotoRecord>> { data.clusterActivatedEvent.Clone() }).Connect($handler) }
+
+    fn EmitClusterActivated(self, records cells.List<PhotoRecord>) void { cells.Read(self.cell, fn(data photoMapData) cells.Signal<cells.List<PhotoRecord>> { data.clusterActivatedEvent.Clone() }).Emit(records) }
+
+    fn ForgetClusterActivated(self, id u64) void { cells.Read(self.cell, fn(data photoMapData) cells.Signal<cells.List<PhotoRecord>> { data.clusterActivatedEvent.Clone() }).Disconnect(id) }
+
+    fn OnDropped(self, $handler fn(cells.List<platform.File>, f64, f64) void) u64 { cells.Read(self.cell, fn(data photoMapData) cells.Signal<photoMapDropped> { data.droppedEvent.Clone() }).Connect(fn(value photoMapDropped) void capture($handler) { handler(value.files, value.lat, value.lon) }) }
+
+    fn EmitDropped(self, files cells.List<platform.File>, lat f64, lon f64) void { cells.Read(self.cell, fn(data photoMapData) cells.Signal<photoMapDropped> { data.droppedEvent.Clone() }).Emit(photoMapDropped { files = files.Clone() lat = lat lon = lon }) }
+
+    fn ForgetDropped(self, id u64) void { cells.Read(self.cell, fn(data photoMapData) cells.Signal<photoMapDropped> { data.droppedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data photoMapData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data photoMapData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data photoMapData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data photoMapData) cells.Signal<cells.List<PhotoRecord>> { data.clusterActivatedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data photoMapData) cells.Signal<photoMapDropped> { data.droppedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data photoMapData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn ToGeo(self, sx f64, sy f64, &lat f64, &lon f64) void {
+        const world = f64.From(PhotoMapTile()) * numeric.Pow(2.0, self.Zoom())
+        const wx = self.CenterX() + (sx - f64.From(self.base.GetWidth()) / 2.0) / world
+        const wy = self.CenterY() + (sy - f64.From(self.base.GetHeight()) / 2.0) / world
+        lon = wx * 360.0 - 180.0
+        lat = PhotoMapYToLat(numeric.Clamp(wy, 0.0, 1.0))
+    }
+
+    fn ToScreen(self, lat f64, lon f64, &sx f64, &sy f64) void {
+        const world = f64.From(PhotoMapTile()) * numeric.Pow(2.0, self.Zoom())
+        sx = (PhotoMapLonToX(lon) - self.CenterX()) * world + f64.From(self.base.GetWidth()) / 2.0
+        sy = (PhotoMapLatToY(lat) - self.CenterY()) * world + f64.From(self.base.GetHeight()) / 2.0
+    }
+
+    fn ZoomAt(self, z f64, sx f64, sy f64) void {
+        var z2 = z
+        z2 = numeric.Clamp(z2, 1.0, 18.0)
+        var lat = 0.0
+        var lon = 0.0
+        self.ToGeo(sx, sy, &lat, &lon)
+        self.SetZoom(z2)
+        const world = f64.From(PhotoMapTile()) * numeric.Pow(2.0, self.Zoom())
+        self.SetCenterX(PhotoMapLonToX(lon) - (sx - f64.From(self.base.GetWidth()) / 2.0) / world)
+        self.SetCenterY(numeric.Clamp(PhotoMapLatToY(lat) - (sy - f64.From(self.base.GetHeight()) / 2.0) / world, 0.0, 1.0))
+        self.base.QueueDraw()
+    }
+
+    fn ApplyPhotos(self, list cells.List<PhotoRecord>) void {
+        self.Photos().Clear()
+        for r in list.Items() {
+            if r.HasGps() {
+                self.Photos().Add(r.Clone())
+            }
+        }
+        self.base.QueueDraw()
+    }
+
+    fn Focus(self, lat f64, lon f64, z f64) void {
+        self.SetCenterX(PhotoMapLonToX(lon))
+        self.SetCenterY(PhotoMapLatToY(lat))
+        self.SetZoom(z)
+        self.base.QueueDraw()
+    }
+
+    fn Fit(self) void {
+        if self.base.GetWidth() <= 1 {
+            self.SetFitPending(true)
+            self.base.QueueDraw()
+            return
+        }
+        self.SetFitPending(false)
+        if self.Photos().Size() == 0 {
+            self.SetZoom(2.0)
+            self.SetCenterX(0.5)
+            self.SetCenterY(0.4)
+            self.base.QueueDraw()
+            return
+        }
+        var minx = 1.0
+        var maxx = 0.0
+        var miny = 1.0
+        var maxy = 0.0
+        for r in self.Photos().Items() {
+            const x = PhotoMapLonToX(r.Longitude())
+            const y = PhotoMapLatToY(r.Latitude())
+            minx = numeric.Min(minx, x)
+            maxx = numeric.Max(maxx, x)
+            miny = numeric.Min(miny, y)
+            maxy = numeric.Max(maxy, y)
+        }
+        self.SetCenterX((minx + maxx) / 2.0)
+        self.SetCenterY((miny + maxy) / 2.0)
+        const span = numeric.Max(maxx - minx, maxy - miny)
+        const w = numeric.Min(f64.From(self.base.GetWidth()), f64.From(self.base.GetHeight())) * 0.7
+        self.SetZoom(12.0 if span <= 1e-9 else numeric.Clamp(numeric.Log2(w / (span * f64.From(PhotoMapTile()))), 1.0, 16.0))
+        self.base.QueueDraw()
+    }
+
+    fn BuildClusters(self) void {
+        self.Clusters().Clear()
+        const cell = 56.0
+        const grid = cells.TextMap<MapCluster>(fn(value MapCluster) MapCluster { value.Clone() })
+        for r in self.Photos().Items() {
+            var sx = 0.0
+            var sy = 0.0
+            self.ToScreen(r.Latitude(), r.Longitude(), &sx, &sy)
+            if sx < -40.0 || sy < -40.0 || sx > f64.From(self.base.GetWidth() + 40) || sy > f64.From(self.base.GetHeight() + 40) continue
+            const key = format.I32(values.IntOfF64(numeric.Floor(sx / cell))) + ":" + format.I32(values.IntOfF64(numeric.Floor(sy / cell)))
+            var c = values.ValueOr<MapCluster>(grid.Get(key), NoMapCluster())
+            if c.IsNull() {
+                c = NewMapCluster()
+                c.SetX(sx)
+                c.SetY(sy)
+                c.SetLat(r.Latitude())
+                c.SetLon(r.Longitude())
+                grid.Set(strings.Copy(key), c.Clone())
+                self.Clusters().Add(c.Clone())
+            }
+            c.Records().Add(r.Clone())
+        }
+    }
+
+    fn Thumb(self, r PhotoRecord) Option<sit.Texture> {
+        if self.Thumbs().Has(r.Path()) return .Some(self.Thumbs().At(r.Path()))
+        if self.ThumbPending().Has(r.Path()) || self.ThumbPending().Size() > 8 return .None
+        discard self.ThumbPending().Add(r.Path())
+        const path = r.Path()
+        const path2 = strings.Copy(path)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($path2, $owner) {
+            var tex Option<sit.Texture> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const shown = model.DisplayFile(platform.FileForPath(path2), "")
+                const found = shown.Clone()
+                const got = model.Scaled(cells.OrEmpty((found.Clone() if !found.IsNull() else platform.FileForPath(path2)).GetPath()), 96, 96) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const pb = got.Clone()
+                tex = .Some(rasters.TextureFromPixbuf(pb))
+                break
+            }
+            if true {
+                discard owner.ThumbPending().Remove(path2)
+                if !tex.IsNone() {
+                    owner.Thumbs().Set(strings.Copy(path2), values.Must(tex))
+                }
+                owner.base.QueueDraw()
+            }
+            return
+        })
+        return .None
+    }
+
+    fn Snapshot(self, s sit.Snapshot) void {
+        if self.FitPending() && self.base.GetWidth() > 1 {
+            self.Fit()
+        }
+        const w = self.base.GetWidth()
+        const h = self.base.GetHeight()
+        var bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed = sit.ParseRgba("#dfe6ea")
+        match parsed {
+            Some(color): { bg = color }
+            None: {}
+        }
+        discard parsed.IsSome()
+        var full = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        full = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = f64.From(w) Height = f64.From(h) }
+        s.AppendColor(bg, full.X, full.Y, full.Width, full.Height)
+        const z = values.IntOfF64(numeric.Floor(self.Zoom()))
+        const scale = numeric.Pow(2.0, self.Zoom() - f64.From(z))
+        const tilePx = f64.From(PhotoMapTile()) * scale
+        const world = f64.From(PhotoMapTile()) * numeric.Pow(2.0, self.Zoom())
+        const left = self.CenterX() * world - f64.From(w) / 2.0
+        const top = self.CenterY() * world - f64.From(h) / 2.0
+        const tx0 = values.IntOfF64(numeric.Floor(left / tilePx))
+        const ty0 = values.IntOfF64(numeric.Floor(top / tilePx))
+        const tx1 = values.IntOfF64(numeric.Floor((left + f64.From(w)) / tilePx))
+        const ty1 = values.IntOfF64(numeric.Floor((top + f64.From(h)) / tilePx))
+        for ty in range(ty0, ty1 + 1, 1) {
+            for tx in range(tx0, tx1 + 1, 1) {
+                const tex = self.Tiles().GetTile(z, tx, ty)
+                if tex.IsNone() continue
+                var r = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+                r = sit.WidgetBounds { X = values.Single(f64.From(tx) * tilePx - left) Y = values.Single(f64.From(ty) * tilePx - top) Width = values.Single(values.Single(tilePx) + 0.5) Height = values.Single(values.Single(tilePx) + 0.5) }
+                s.AppendScaledTexture(values.Must(tex), sit.CanvasFilter.Bilinear, r.X, r.Y, r.Width, r.Height)
+            }
+        }
+        if !self.Track().IsNull() && self.Track().Points().Size() > 1 {
+            const builder = sit.NewPathBuilder()
+            var first = true
+            for p in self.Track().Points().Items() {
+                var sx = 0.0
+                var sy = 0.0
+                self.ToScreen(p.Latitude, p.Longitude, &sx, &sy)
+                if first {
+                    builder.MoveTo(values.Single(sx), values.Single(sy))
+                } else {
+                    builder.LineTo(values.Single(sx), values.Single(sy))
+                }
+                first = false
+            }
+            const stroke = sit.NewStroke(3.0)
+            var colValue = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+            const parsed2 = sit.ParseRgba("#3e8ef7")
+            match parsed2 {
+                Some(color2): { colValue = color2 }
+                None: {}
+            }
+            discard parsed2.IsSome()
+            s.AppendStroke(builder.ToPath(), stroke, colValue)
+        }
+        self.BuildClusters()
+        var white = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed2 = sit.ParseRgba("white")
+        match parsed2 {
+            Some(color2): { white = color2 }
+            None: {}
+        }
+        discard parsed2.IsSome()
+        var shadow = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed3 = sit.ParseRgba("rgba(0,0,0,0.35)")
+        match parsed3 {
+            Some(color3): { shadow = color3 }
+            None: {}
+        }
+        discard parsed3.IsSome()
+        var accent = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed4 = sit.ParseRgba("#3e8ef7")
+        match parsed4 {
+            Some(color4): { accent = color4 }
+            None: {}
+        }
+        discard parsed4.IsSome()
+        for c in self.Clusters().Items() {
+            var box = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+            box = sit.WidgetBounds { X = values.Single(values.Single(c.X()) - 22.0) Y = values.Single(values.Single(c.Y()) - 22.0) Width = 44.0 Height = 44.0 }
+            const rr = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+            const outline = box
+            const radius = 10.0
+            s.AppendOutsetShadow(outline.X, outline.Y, outline.Width, outline.Height, radius, shadow, 0.0, 2.0, 0.0, 6.0)
+            s.PushRoundedClip(outline.X, outline.Y, outline.Width, outline.Height, radius)
+            s.AppendColor(white, box.X, box.Y, box.Width, box.Height)
+            var inner = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+            inner = sit.WidgetBounds { X = values.Single(values.Single(c.X()) - 20.0) Y = values.Single(values.Single(c.Y()) - 20.0) Width = 40.0 Height = 40.0 }
+            const tex = self.Thumb(c.Records().At(0))
+            if !tex.IsNone() {
+                const ir = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+                const outline2 = inner
+                const radius2 = 8.0
+                s.PushRoundedClip(outline2.X, outline2.Y, outline2.Width, outline2.Height, radius2)
+                const tw = f64.From(values.Must(tex).GetWidth())
+                const th = f64.From(values.Must(tex).GetHeight())
+                const f = numeric.Max(40.0 / tw, 40.0 / th)
+                var tr = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+                tr = sit.WidgetBounds { X = values.Single(c.X() - tw * f / 2.0) Y = values.Single(c.Y() - th * f / 2.0) Width = values.Single(tw * f) Height = values.Single(th * f) }
+                s.AppendScaledTexture(values.Must(tex), sit.CanvasFilter.Bilinear, tr.X, tr.Y, tr.Width, tr.Height)
+                s.Pop()
+            }
+            s.Pop()
+            if c.Records().Size() > 1 {
+                const layout = self.base.CreatePangoLayout(format.I32(c.Records().Size()))
+                var lw = 0
+                var lh = 0
+                const size = layout.PixelSize()
+                lw = size.Width
+                lh = size.Height
+                const bw = values.Single(numeric.Max(20.0, f64.From(lw + 10)))
+                var badge = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+                badge = sit.WidgetBounds { X = values.Single(values.Single(values.Single(values.Single(c.X()) + 22.0) - values.Single(bw / 2.0)) - 2.0) Y = values.Single(values.Single(c.Y()) - 30.0) Width = bw Height = f64.From(lh + 2) }
+                const br = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+                const outline2 = badge
+                const radius2 = values.Single(f64.From(lh + 2) / 2.0)
+                s.PushRoundedClip(outline2.X, outline2.Y, outline2.Width, outline2.Height, radius2)
+                s.AppendColor(accent, badge.X, badge.Y, badge.Width, badge.Height)
+                s.Pop()
+                s.Save()
+                const p = unported("library_photo_map:352", "initializer list for Graphene.Point")
+                s.Translate(p.X, p.Y)
+                s.AppendLayout(layout, white)
+                s.Restore()
+            }
+        }
+        const attr = self.base.CreatePangoLayout(MapTilesAttribution())
+        var aw = 0
+        var ah = 0
+        const size = attr.PixelSize()
+        aw = size.Width
+        ah = size.Height
+        var ab = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        ab = sit.WidgetBounds { X = f64.From(w - aw - 12) Y = f64.From(h - ah - 6) Width = f64.From(aw + 8) Height = f64.From(ah + 2) }
+        var abg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed5 = sit.ParseRgba("rgba(255,255,255,0.8)")
+        match parsed5 {
+            Some(color5): { abg = color5 }
+            None: {}
+        }
+        discard parsed5.IsSome()
+        s.AppendColor(abg, ab.X, ab.Y, ab.Width, ab.Height)
+        s.Save()
+        const ap = unported("library_photo_map:367", "initializer list for Graphene.Point")
+        s.Translate(ap.X, ap.Y)
+        var dark = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed6 = sit.ParseRgba("#333333")
+        match parsed6 {
+            Some(color6): { dark = color6 }
+            None: {}
+        }
+        discard parsed6.IsSome()
+        s.AppendLayout(attr, dark)
+        s.Restore()
+    }
+}
+
+fn NoPhotoMap() PhotoMap { PhotoMap { base = sit.NoWidget() cell = cells.NullCell<photoMapData>() } }
+
+fn photoMapFields() photoMapData {
+
+    photoMapData {
+        centerX = 0.5
+        centerY = 0.5
+        photos = cells.Handles<PhotoRecord>()
+        track = NoGpxTrack()
+        tiles = NoMapTiles()
+        clusters = cells.Handles<MapCluster>()
+        thumbs = cells.TextMap<sit.Texture>(fn(value sit.Texture) sit.Texture { value })
+        thumbPending = cells.TextSet()
+        dragCx = 0.0
+        dragCy = 0.0
+        lastX = 0.0
+        lastY = 0.0
+        fitPending = false
+        zoom = 2.0
+        clusterActivatedEvent = cells.NewSignal<cells.List<PhotoRecord>>()
+        droppedEvent = cells.NewSignal<photoMapDropped>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshPhotoMap() PhotoMap {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    PhotoMap { base = base cell = cells.NewCell(photoMapFields()) }
+}
+
+fn NewPhotoMap() PhotoMap {
+    const made = freshPhotoMap()
+    wirePhotoMap(made)
+    made.base.SetHexpand(true)
+    made.base.SetVexpand(true)
+    made.base.SetOverflow(sit.Overflow.Hidden)
+    made.base.SetFocusable(true)
+    made.SetTiles(NewMapTiles())
+    const owner = made.Clone()
+    discard made.Tiles().OnTileReady(fn() void capture($owner) {
+        owner.base.QueueDraw()
+    })
+    const drag = sit.NewGestureDrag()
+    const owner2 = made.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($owner2) {
+        owner2.SetDragCx(owner2.CenterX())
+        owner2.SetDragCy(owner2.CenterY())
+    })
+    const owner3 = made.Clone()
+    discard drag.OnDragUpdate(fn(dx f64, dy f64) void capture($owner3) {
+        const world = f64.From(PhotoMapTile()) * numeric.Pow(2.0, owner3.Zoom())
+        owner3.SetCenterX(owner3.DragCx() - dx / world)
+        owner3.SetCenterY(numeric.Clamp(owner3.DragCy() - dy / world, 0.0, 1.0))
+        owner3.base.QueueDraw()
+    })
+    made.base.AddController(drag)
+    const scroll = sit.NewEventControllerScroll(sit.EventControllerScrollFlagsVertical())
+    const owner4 = made.Clone()
+    discard scroll.OnScroll(fn(dx f64, dy f64) bool capture($owner4) {
+        owner4.ZoomAt(owner4.Zoom() - dy * 0.5, owner4.LastX(), owner4.LastY())
+        return true
+    })
+    made.base.AddController(scroll)
+    const motion = sit.NewEventControllerMotion()
+    const owner5 = made.Clone()
+    discard motion.OnMotion(fn(x f64, y f64) void capture($owner5) {
+        owner5.SetLastX(x)
+        owner5.SetLastY(y)
+    })
+    made.base.AddController(motion)
+    const click = sit.NewGestureClick()
+    const owner6 = made.Clone()
+    discard click.OnReleased(fn(n i32, x f64, y f64) void capture($owner6) {
+        for c in owner6.Clusters().Items() {
+            if numeric.Abs(c.X() - x) < 26.0 && numeric.Abs(c.Y() - y) < 26.0 {
+                if n == 2 {
+                    owner6.ZoomAt(owner6.Zoom() + 2.0, x, y)
+                } else {
+                    owner6.EmitClusterActivated(c.Records())
+                }
+                return
+            }
+        }
+        if n == 2 {
+            owner6.ZoomAt(owner6.Zoom() + 1.0, x, y)
+        }
+    })
+    made.base.AddController(click)
+    const drop = sit.NewDropTarget(sit.ContentTypeFileList(), sit.DragActionCopy() | sit.DragActionMove())
+    const owner7 = made.Clone()
+    discard drop.OnDrop(fn(valueValue sit.ContentValue, x f64, y f64) bool capture($owner7) {
+        const list = valueValue
+        if list.IsNull() return false
+        var files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        for f in appcore.FilesOf(list).Items() {
+            files.Add(f.Clone())
+        }
+        var lat = 0.0
+        var lon = 0.0
+        owner7.ToGeo(x, y, &lat, &lon)
+        owner7.EmitDropped(files, lat, lon)
+        return true
+    })
+    made.base.AddController(drop)
+    made
+}
+
+fn PhotoMapTile() i32 { 256 }
+
+fn PhotoMapLonToX(lon f64) f64 {
+    return (lon + 180.0) / 360.0
+}
+
+fn PhotoMapLatToY(lat f64) f64 {
+    const r = numeric.Clamp(lat, -85.0511, 85.0511) * numeric.Pi() / 180.0
+    return (1.0 - numeric.Log(numeric.Tan(r) + 1.0 / numeric.Cos(r)) / numeric.Pi()) / 2.0
+}
+
+fn PhotoMapYToLat(y f64) f64 {
+    const n = numeric.Pi() - 2.0 * numeric.Pi() * y
+    return 180.0 / numeric.Pi() * numeric.Atan(0.5 * (numeric.Exp(n) - numeric.Exp(-n)))
+}
+
+fn wirePhotoMap(made PhotoMap) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+}

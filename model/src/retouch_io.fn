@@ -1,0 +1,129 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+
+fn plainLayer(layer RetouchLayer) engine.RetouchLayer {
+    var made = engine.NewRetouchLayer(layer.Name(), engine.RetouchLayerKindFromKey(layer.Kind().Key()))
+    made.Id = layer.IdValue()
+    made.Opacity = layer.Opacity()
+    made.Mode = layer.Mode().Mode()
+    made.Visible = layer.Visible()
+    made.Locked = layer.Locked()
+    made.MaskEnabled = layer.MaskEnabled()
+    made.Expanded = layer.Expanded()
+    if !layer.Pixels().IsNull() { made.Pixels = .Some(layer.Pixels().Image()) }
+    made.X = layer.X()
+    made.Y = layer.Y()
+    made.Mask = floatsOr(layer.Mask())
+    for child in layer.Children().Items() { made.Children.Push(plainLayer(child)) }
+    if !layer.Adjustment().IsNull() {
+        match engine.ParseRetouchAdjustment(layer.Adjustment().ToJson()) {
+            Ok(found): { made.Adjustment = .Some(found) }
+            Err(error): { discard error }
+        }
+    }
+    if !layer.Text().IsNull() {
+        match engine.ParseRetouchText(layer.Text().ToJson()) {
+            Ok(found): { made.Text = .Some(found) }
+            Err(error): { discard error }
+        }
+    }
+    made.SourceUri = layer.SourceUri()
+    made.SourceEdit = layer.SourceEdit()
+    made.EmbedScale = layer.EmbedScale()
+    made
+}
+
+/// Returns a document for the engine, sharing the pixels. Text and embedded layers carry the pixels they show.
+fn plainDocument(doc RetouchDocument) engine.RetouchDocument {
+    var made = engine.NewRetouchDocument(doc.Width(), doc.Height())
+    for layer in doc.Layers().Items() { made.Layers.Push(plainLayer(layer)) }
+    made.Selection = floatsOr(doc.Selection())
+    made.Composite = doc.Composite().Image()
+    made.SourcePath = pathOf(doc.SourceFile())
+    made.SourceEdit = doc.SourceEdit()
+    made
+}
+
+fn sharedLayer(layer engine.RetouchLayer) RetouchLayer {
+    const made = NewRetouchLayer(layer.Name, RetouchLayerKindFromKey(layer.Kind.Key()))
+    made.SetIdValue(layer.Id)
+    made.SetOpacity(layer.Opacity)
+    made.SetMode(rasters.BlendModeOf(imaging.BlendModeIndex(layer.Mode)))
+    made.SetVisible(layer.Visible)
+    made.SetLocked(layer.Locked)
+    made.SetMaskEnabled(layer.MaskEnabled)
+    made.SetExpanded(layer.Expanded)
+    made.SetPixels(imageOr(layer.Pixels))
+    made.SetX(layer.X)
+    made.SetY(layer.Y)
+    made.SetMask(singlesOr(layer.Mask))
+    layer.Children.Each(fn(_index i32, child engine.RetouchLayer) void capture(made) { made.Children().Add(sharedLayer(child)) })
+    made.SetAdjustment(sharedAdjustment(layer.Adjustment))
+    made.SetText(sharedText(layer.Text))
+    made.SetSourceUri(layer.SourceUri)
+    made.SetSourceEdit(layer.SourceEdit)
+    made.SetEmbedScale(layer.EmbedScale)
+    made
+}
+
+fn sharedAdjustment(held Option<engine.RetouchAdjustment>) RetouchAdjustment {
+    match held {
+        Some(found): {
+            const made = RetouchAdjustmentFromJson(found.ToJson()) else { return NoRetouchAdjustment() }
+            made
+        }
+        None: NoRetouchAdjustment()
+    }
+}
+
+fn sharedText(held Option<engine.RetouchText>) RetouchText {
+    match held {
+        Some(found): {
+            const made = RetouchTextFromJson(found.ToJson()) else { return NoRetouchText() }
+            made
+        }
+        None: NoRetouchText()
+    }
+}
+
+fn sharedDocument(found engine.RetouchDocument) RetouchDocument {
+    const made = NewRetouchDocument(found.Width, found.Height)
+    found.Layers.Each(fn(_index i32, layer engine.RetouchLayer) void capture(made) { made.Layers().Add(sharedLayer(layer)) })
+    made.SetSourceEdit(found.SourceEdit)
+    made.Recomposite()
+    made
+}
+
+fn documentResult(made Result<engine.RetouchDocument, engine.PhotoError>) Result<RetouchDocument, values.Fault> {
+    match made {
+        Ok(found): .Ok(sharedDocument(found))
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+fn RetouchOraLoad(data values.Octets) Result<RetouchDocument, values.Fault> { documentResult(engine.LoadOra(octetsOf(data))) }
+
+/// Writes a document as OpenRaster.
+fn RetouchOraSave(doc RetouchDocument) Result<values.Octets, values.Fault> {
+    match engine.SaveOra(plainDocument(doc)) {
+        Ok(data): .Ok(bytesOf(data))
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+/// Returns the merged picture of an OpenRaster file.
+fn Merged(data values.Octets) Result<rasters.FloatImage, values.Fault> { imageResult(engine.MergedOra(octetsOf(data))) }
+
+fn RetouchPsdRead(data values.Octets) Result<RetouchDocument, values.Fault> { documentResult(engine.ReadPsd(octetsOf(data))) }
+
+/// Writes a document as PSD with 8 or 16 bits for each number.
+fn RetouchPsdWrite(doc RetouchDocument, depth i32) values.Octets { bytesOf(engine.WritePsd(plainDocument(doc), depth)) }

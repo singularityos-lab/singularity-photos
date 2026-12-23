@@ -1,0 +1,234 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.collections as col
+import sinty.fibers
+import sinty.imaging
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit.gio
+import std.bytes
+import std.text as strings
+import texts
+
+/// Runs work that computes for long: on another thread when the caller can pause, else at once.
+fn heavy<T transferable>($work transferable fn() T) T {
+    if fibers.CanPause() return fibers.InWorker<T>($work)
+    work()
+}
+
+/// Returns an error of the engine as a fault with the code GLib gives it.
+fn FaultOf(error engine.PhotoError) values.Fault {
+    const code = match error {
+        Invalid(_): "INVALID_DATA"
+        Unsupported(_): "NOT_SUPPORTED"
+        Failed(_): "FAILED"
+        NotFound(_): "NOT_FOUND"
+        Exists(_): "EXISTS"
+        Cancelled: "CANCELLED"
+    }
+    values.NewFault("GLib.IOError." + code, error.Message())
+}
+
+fn pathOf(file platform.File) String { "" if file.IsNull() else cells.OrEmpty(file.GetPath()) }
+
+fn listOf(lines texts.List) cells.List<String> {
+    const made = cells.Texts()
+    for at in range(0, lines.Len(), 1) { made.Add(strings.Copy(lines.At(at))) }
+    made
+}
+
+fn textsOf(list cells.List<String>) texts.List {
+    var made = texts.NewList()
+    if list.IsNull() return made
+    for item in list.Items() { made.Append(strings.Copy(item)) }
+    made
+}
+
+fn numbersOf(data samples.Doubles) numeric.Numbers { rasters.NumbersOf(data) }
+
+fn floatsOf(data samples.Singles) numeric.Floats {
+    if data.IsNull() return numeric.NewFloats(0)
+    rasters.FloatsOf(data)
+}
+
+fn floatsOr(data samples.Singles) Option<numeric.Floats> {
+    if data.IsNull() return .None
+    .Some(rasters.FloatsOf(data))
+}
+
+fn singlesOr(data Option<numeric.Floats>) samples.Singles {
+    match data {
+        Some(found): rasters.SinglesOf(found)
+        None: samples.NoSingles()
+    }
+}
+
+fn imageOr(data Option<imaging.FloatImage>) rasters.FloatImage {
+    match data {
+        Some(found): rasters.FloatImageOf(found)
+        None: rasters.NoFloatImage()
+    }
+}
+
+fn octetsOf(data values.Octets) numeric.Octets {
+    if data.IsNull() return numeric.NewOctets(0)
+    const made = numeric.OctetsOf(data.ToBytes()) else { return numeric.NewOctets(0) }
+    made
+}
+
+fn bytesOf(data numeric.Octets) values.Octets {
+    const made = data.ToBytes() else { return values.NewOctets(0) }
+    values.OctetsOfBytes(made)
+}
+
+/// Changes an image in place through the engine; the pixels stay shared, also when the engine puts new ones.
+fn changeImage(img rasters.FloatImage, change fn(&imaging.FloatImage) void) void {
+    var image = img.Image()
+    change(&image)
+    img.SetData(rasters.SinglesOf(image.Data))
+}
+
+/// Returns edit settings for the engine.
+fn plainParams(p EditParams) engine.EditParams {
+    if p.IsNull() return engine.NewEditParams()
+    const made = engine.ParseEditParams(p.ToJson(true)) else { return engine.NewEditParams() }
+    made
+}
+
+fn optionalParams(p EditParams) Option<engine.EditParams> {
+    if p.IsNull() return .None
+    .Some(plainParams(p))
+}
+
+/// Returns edit settings of the engine as shared settings.
+fn paramsOf(p engine.EditParams) EditParams {
+    const made = EditParamsFromJson(p.ToJson(true)) else { return NewEditParams() }
+    made
+}
+
+fn plainSettings(d DevelopSettings) engine.DevelopSettings {
+    const holder = NewEditParams()
+    holder.SetDevelop(d)
+    const made = plainParams(holder)
+    made.Develop.Copy()
+}
+
+/// Returns metadata for the engine.
+fn plainMetadata(m PhotoMetadata) engine.PhotoMetadata {
+    var made = engine.NewPhotoMetadata()
+    if m.IsNull() return made
+    made.Make = m.Make()
+    made.Model = m.Model()
+    made.Lens = m.Lens()
+    made.Software = m.Software()
+    made.Serial = m.Serial()
+    made.FocalLength = m.FocalLength()
+    made.FocalLength35 = m.FocalLength35()
+    made.Aperture = m.Aperture()
+    made.ExposureTime = m.ExposureTime()
+    made.Iso = m.Iso()
+    made.ExposureBias = m.ExposureBias()
+    made.FlashFired = m.FlashFired()
+    made.DateTaken = plainDate(m.DateTaken())
+    made.Width = m.Width()
+    made.Height = m.Height()
+    made.Orientation = m.Orientation()
+    made.HasGps = m.HasGps()
+    made.Latitude = m.Latitude()
+    made.Longitude = m.Longitude()
+    made.Altitude = m.Altitude()
+    made.Title = m.Title()
+    made.Caption = m.Caption()
+    made.Headline = m.Headline()
+    made.Creator = m.Creator()
+    made.Copyright = m.Copyright()
+    made.Credit = m.Credit()
+    made.Location = m.Location()
+    made.City = m.City()
+    made.State = m.State()
+    made.Country = m.Country()
+    made.CountryCode = m.CountryCode()
+    made.Keywords = textsOf(m.Keywords())
+    made.HierarchicalKeywords = textsOf(m.HierarchicalKeywords())
+    made.Rating = m.Rating()
+    made.Label = m.Label()
+    made
+}
+
+fn plainDate(date platform.DateTime) Option<gio.DateTime> {
+    if date.IsNull() return .None
+    .Some(date.Plain())
+}
+
+/// Returns metadata of the engine as shared metadata.
+fn metadataOf(m engine.PhotoMetadata) PhotoMetadata {
+    const made = NewPhotoMetadata()
+    made.SetMake(m.Make)
+    made.SetModel(m.Model)
+    made.SetLens(m.Lens)
+    made.SetSoftware(m.Software)
+    made.SetSerial(m.Serial)
+    made.SetFocalLength(m.FocalLength)
+    made.SetFocalLength35(m.FocalLength35)
+    made.SetAperture(m.Aperture)
+    made.SetExposureTime(m.ExposureTime)
+    made.SetIso(m.Iso)
+    made.SetExposureBias(m.ExposureBias)
+    made.SetFlashFired(m.FlashFired)
+    made.SetDateTaken(sharedDate(m.DateTaken))
+    made.SetWidth(m.Width)
+    made.SetHeight(m.Height)
+    made.SetOrientation(m.Orientation)
+    made.SetHasGps(m.HasGps)
+    made.SetLatitude(m.Latitude)
+    made.SetLongitude(m.Longitude)
+    made.SetAltitude(m.Altitude)
+    made.SetTitle(m.Title)
+    made.SetCaption(m.Caption)
+    made.SetHeadline(m.Headline)
+    made.SetCreator(m.Creator)
+    made.SetCopyright(m.Copyright)
+    made.SetCredit(m.Credit)
+    made.SetLocation(m.Location)
+    made.SetCity(m.City)
+    made.SetState(m.State)
+    made.SetCountry(m.Country)
+    made.SetCountryCode(m.CountryCode)
+    made.SetKeywords(listOf(m.Keywords))
+    made.SetHierarchicalKeywords(listOf(m.HierarchicalKeywords))
+    made.SetRating(m.Rating)
+    made.SetLabel(m.Label)
+    made
+}
+
+fn sharedDate(date Option<gio.DateTime>) platform.DateTime {
+    match date {
+        Some(found): platform.DateTimeOf(found)
+        None: platform.NoDateTime()
+    }
+}
+
+fn imagesOf(images cells.List<rasters.FloatImage>) engine.ImageList {
+    var made = engine.NewImageList()
+    for image in images.Items() { made.Add(image.Image()) }
+    made
+}
+
+fn fileResult(done Result<void, engine.PhotoError>) Result<bool, values.Fault> {
+    match done {
+        Ok: .Ok(true)
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+fn imageResult(made Result<imaging.FloatImage, engine.PhotoError>) Result<rasters.FloatImage, values.Fault> {
+    match made {
+        Ok(image): .Ok(rasters.FloatImageOf(image))
+        Err(error): .Err(FaultOf(error))
+    }
+}

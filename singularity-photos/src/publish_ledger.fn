@@ -1,0 +1,201 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.jsondoc
+import sinty.platform
+import sinty.values
+import std.format
+import std.text as strings
+
+enum PublishState {
+    New
+    Changed
+    Published
+}
+
+methods PublishState {
+    fn Value(self) i32 {
+        match self {
+            New: 0
+            Changed: 1
+            Published: 2
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn PublishStateOf(value i32) PublishState {
+    if value == 1 return PublishState.Changed
+    if value == 2 return PublishState.Published
+    PublishState.New
+}
+
+struct publishLedgerData {
+    entries jsondoc.Object
+    serviceId String
+}
+
+struct PublishLedger implements cells.Handle<PublishLedger> {
+    cell cells.Cell<publishLedgerData>
+
+    fn Clone(self) PublishLedger { PublishLedger { cell = self.cell.Clone() } }
+
+    fn Same(self, other PublishLedger) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Entries(self) jsondoc.Object { cells.Read(self.cell, fn(data publishLedgerData) jsondoc.Object { data.entries.Clone() }) }
+
+    fn SetEntries(self, value jsondoc.Object) void { self.cell.Edit(fn(&data publishLedgerData) void capture(value) { data.entries = value.Clone() }) }
+
+    fn ServiceId(self) String { cells.Read(self.cell, fn(data publishLedgerData) String { strings.Copy(data.serviceId) }) }
+
+    fn SetServiceId(self, value String) void { self.cell.Edit(fn(&data publishLedgerData) void capture(value) { data.serviceId = strings.Copy(value) }) }
+
+    fn Path(self) String {
+        return values.JoinPath([PublishLedgerDir(), cells.Substring(platform.ComputeForText(platform.ChecksumType.Sha1, self.ServiceId()), 0, 16) + ".json"])
+    }
+
+    fn Load(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            var text Option<String> = .None
+            const got = values.ReadFile(self.Path()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot()
+            if !root.IsNull() && root.GetNodeType() == jsondoc.NodeType.Object {
+                self.SetEntries(root.GetObject())
+            }
+            break
+        }
+    }
+
+    fn Save(self) Result<bool, values.Fault> {
+        discard values.MakeDirectories(PublishLedgerDir())
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(self.Entries())
+        const gen = jsondoc.NewGenerator()
+        gen.SetPretty(true)
+        gen.SetRoot(node)
+        const target = self.Path()
+        const done = values.WriteFile(target + ".part", values.OctetsOfText(gen.ToData())) else fault { return .Err(fault) }
+        discard done
+        discard values.RenameFile(target + ".part", target)
+        .Ok(true)
+    }
+
+    fn State(self, file platform.File, settings ExportSettings) PublishState {
+        const key = cells.Or(file.GetPath(), file.GetUri())
+        if !self.Entries().HasMember(key) return PublishState.New
+        const o = self.Entries().GetObjectMember(key)
+        return PublishState.Published if o.GetStringMemberWithDefault("fingerprint", "") == PublishLedgerFingerprint(file, settings) else PublishState.Changed
+    }
+
+    fn RemoteName(self, file platform.File) Option<String> {
+        const key = cells.Or(file.GetPath(), file.GetUri())
+        if !self.Entries().HasMember(key) return .None
+        return .Some(self.Entries().GetObjectMember(key).GetStringMemberWithDefault("remote", ""))
+    }
+
+    fn Record(self, file platform.File, settings ExportSettings, remote String) void {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("fingerprint", PublishLedgerFingerprint(file, settings))
+        o.SetStringMember("remote", remote)
+        o.SetIntMember("time", values.RealMicros() / 1000000)
+        self.Entries().SetObjectMember(cells.Or(file.GetPath(), file.GetUri()), o)
+    }
+
+    fn Forget(self, file platform.File) void {
+        const key = cells.Or(file.GetPath(), file.GetUri())
+        if self.Entries().HasMember(key) {
+            self.Entries().RemoveMember(key)
+        }
+    }
+
+    fn Files(self) cells.List<String> {
+        var outList = cells.Texts()
+        for m in self.Entries().GetMembers().Items() {
+            outList.Add(strings.Copy(m))
+        }
+        return outList.Copy()
+    }
+
+    fn Count(self) i32 {
+        return values.IntOfU32(self.Entries().GetSize())
+    }
+}
+
+fn NoPublishLedger() PublishLedger { PublishLedger { cell = cells.NullCell<publishLedgerData>() } }
+
+fn publishLedgerFields() publishLedgerData {
+
+    publishLedgerData {
+        entries = jsondoc.NewObject()
+        serviceId = ""
+    }
+}
+
+fn freshPublishLedger() PublishLedger {
+
+    PublishLedger { cell = cells.NewCell(publishLedgerFields()) }
+}
+
+fn NewPublishLedger(serviceId String) PublishLedger {
+    const made = freshPublishLedger()
+    made.SetServiceId(strings.Copy(serviceId))
+    made.Load()
+    made
+}
+
+fn PublishLedgerDir() String {
+    const forced = values.EnvironmentText("SINGULARITY_PHOTOS_PUBLISH_DIR")
+    if !forced.IsNone() && !cells.IsText(forced, "") return cells.OrEmpty(forced)
+    return values.JoinPath([values.UserDataDirectory(), "singularity-photos", "publish"])
+}
+
+fn PublishLedgerFingerprint(file platform.File, settings ExportSettings) String {
+    const b = cells.NewWriter()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.QueryInfo(file, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const info = got.Clone()
+        b.Append(format.I64(info.GetSize()) + ":" + info.GetModificationDateTime().FormatIso8601() + ";")
+        break
+    }
+    match failure {
+        Some(e): {
+            b.Append("missing;")
+        }
+        None: {}
+    }
+    const sidecar = model.EditStoreFindSidecar(file, "")
+    if !sidecar.IsNull() {
+        var failure2 Option<values.Fault> = .None
+        while true {
+            var text Option<String> = .None
+            const got = values.ReadFile(cells.OrEmpty(sidecar.GetPath())) else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            b.Append(cells.OrEmpty(text))
+            break
+        }
+    }
+    b.Append(settings.ToJson())
+    return platform.ComputeForText(platform.ChecksumType.Sha256, b.Text())
+}

@@ -1,0 +1,741 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.collections
+import sinty.collections as col
+import sinty.i18n
+import sinty.numeric
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct developControlsBeginChange {
+    label String
+    coalesce bool
+}
+
+struct valueGetterData {
+    run fn() f64
+}
+
+struct ValueGetter implements cells.Handle<ValueGetter> {
+    cell cells.Cell<valueGetterData>
+
+    fn Clone(self) ValueGetter { ValueGetter { cell = self.cell.Clone() } }
+
+    fn Same(self, other ValueGetter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) f64 { cells.Read(self.cell, fn(data valueGetterData) f64 { runValueGetter(data.run) }) }
+}
+
+fn NoValueGetter() ValueGetter { ValueGetter { cell = cells.NullCell<valueGetterData>() } }
+
+fn NewValueGetter($run fn() f64) ValueGetter { ValueGetter { cell = cells.NewCell<valueGetterData>(valueGetterData { run = run }) } }
+
+fn runValueGetter(call fn() f64) f64 { call() }
+
+struct valueSetterData {
+    run fn(f64) void
+}
+
+struct ValueSetter implements cells.Handle<ValueSetter> {
+    cell cells.Cell<valueSetterData>
+
+    fn Clone(self) ValueSetter { ValueSetter { cell = self.cell.Clone() } }
+
+    fn Same(self, other ValueSetter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, v f64) void { self.cell.With(fn(data valueSetterData) void capture(v) { runValueSetter(data.run, v) }) }
+}
+
+fn NoValueSetter() ValueSetter { ValueSetter { cell = cells.NullCell<valueSetterData>() } }
+
+fn NewValueSetter($run fn(f64) void) ValueSetter { ValueSetter { cell = cells.NewCell<valueSetterData>(valueSetterData { run = run }) } }
+
+fn runValueSetter(call fn(f64) void, v f64) void { call(v) }
+
+struct valueFormatData {
+    run fn(f64) String
+}
+
+struct ValueFormat implements cells.Handle<ValueFormat> {
+    cell cells.Cell<valueFormatData>
+
+    fn Clone(self) ValueFormat { ValueFormat { cell = self.cell.Clone() } }
+
+    fn Same(self, other ValueFormat) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, v f64) String { cells.Read(self.cell, fn(data valueFormatData) String capture(v) { runValueFormat(data.run, v) }) }
+}
+
+fn NoValueFormat() ValueFormat { ValueFormat { cell = cells.NullCell<valueFormatData>() } }
+
+fn NewValueFormat($run fn(f64) String) ValueFormat { ValueFormat { cell = cells.NewCell<valueFormatData>(valueFormatData { run = run }) } }
+
+fn runValueFormat(call fn(f64) String, v f64) String { call(v) }
+
+struct editActionData {
+    run fn() void
+}
+
+struct EditAction implements cells.Handle<EditAction> {
+    cell cells.Cell<editActionData>
+
+    fn Clone(self) EditAction { EditAction { cell = self.cell.Clone() } }
+
+    fn Same(self, other EditAction) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) void { self.cell.With(fn(data editActionData) void { runEditAction(data.run) }) }
+}
+
+fn NoEditAction() EditAction { EditAction { cell = cells.NullCell<editActionData>() } }
+
+fn NewEditAction($run fn() void) EditAction { EditAction { cell = cells.NewCell<editActionData>(editActionData { run = run }) } }
+
+fn runEditAction(call fn() void) void { call() }
+
+struct sliderBindingData {
+    scale Option<sit.Scale>
+    valueLabel Option<sit.Label>
+    getter ValueGetter
+    format ValueFormat
+    displayScale f64
+}
+
+struct SliderBinding implements cells.Handle<SliderBinding> {
+    cell cells.Cell<sliderBindingData>
+
+    fn Clone(self) SliderBinding { SliderBinding { cell = self.cell.Clone() } }
+
+    fn Same(self, other SliderBinding) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Scale(self) sit.Scale { cells.Read(self.cell, fn(data sliderBindingData) sit.Scale { values.Must(data.scale) }) }
+
+    fn SetScale(self, value sit.Scale) void { self.cell.Edit(fn(&data sliderBindingData) void capture(value) { data.scale = .Some(value) }) }
+
+    fn ValueLabel(self) sit.Label { cells.Read(self.cell, fn(data sliderBindingData) sit.Label { values.Must(data.valueLabel) }) }
+
+    fn SetValueLabel(self, value sit.Label) void { self.cell.Edit(fn(&data sliderBindingData) void capture(value) { data.valueLabel = .Some(value) }) }
+
+    fn Getter(self) ValueGetter { cells.Read(self.cell, fn(data sliderBindingData) ValueGetter { data.getter.Clone() }) }
+
+    fn SetGetter(self, value ValueGetter) void { self.cell.Edit(fn(&data sliderBindingData) void capture(value) { data.getter = value.Clone() }) }
+
+    fn Format(self) ValueFormat { cells.Read(self.cell, fn(data sliderBindingData) ValueFormat { data.format.Clone() }) }
+
+    fn SetFormat(self, value ValueFormat) void { self.cell.Edit(fn(&data sliderBindingData) void capture(value) { data.format = value.Clone() }) }
+
+    fn DisplayScale(self) f64 { cells.Read(self.cell, fn(data sliderBindingData) f64 { data.displayScale }) }
+
+    fn SetDisplayScale(self, value f64) void { self.cell.Edit(fn(&data sliderBindingData) void capture(value) { data.displayScale = value }) }
+}
+
+fn NoSliderBinding() SliderBinding { SliderBinding { cell = cells.NullCell<sliderBindingData>() } }
+
+fn sliderBindingFields() sliderBindingData {
+
+    sliderBindingData {
+        scale = .None
+        valueLabel = .None
+        getter = NoValueGetter()
+        format = NoValueFormat()
+        displayScale = 0.0
+    }
+}
+
+fn freshSliderBinding() SliderBinding {
+
+    SliderBinding { cell = cells.NewCell(sliderBindingFields()) }
+}
+
+fn NewSliderBinding() SliderBinding {
+    const made = freshSliderBinding()
+    made
+}
+
+struct developControlsData {
+    sliders cells.List<SliderBinding>
+    syncers cells.List<Unported_GLib_Object>
+    syncing bool
+    beginChangeEvent cells.Signal<developControlsBeginChange>
+    changedEvent cells.Signal<bool>
+}
+
+struct DevelopControls implements cells.Handle<DevelopControls> {
+    cell cells.Cell<developControlsData>
+
+    fn Clone(self) DevelopControls { DevelopControls { cell = self.cell.Clone() } }
+
+    fn Same(self, other DevelopControls) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Sliders(self) cells.List<SliderBinding> { cells.Read(self.cell, fn(data developControlsData) cells.List<SliderBinding> { data.sliders.Clone() }) }
+
+    fn SetSliders(self, value cells.List<SliderBinding>) void { self.cell.Edit(fn(&data developControlsData) void capture(value) { data.sliders = value.Clone() }) }
+
+    fn Syncers(self) cells.List<Unported_GLib_Object> { cells.Read(self.cell, fn(data developControlsData) cells.List<Unported_GLib_Object> { data.syncers.Clone() }) }
+
+    fn SetSyncers(self, value cells.List<Unported_GLib_Object>) void { self.cell.Edit(fn(&data developControlsData) void capture(value) { data.syncers = value.Clone() }) }
+
+    fn Syncing(self) bool { cells.Read(self.cell, fn(data developControlsData) bool { data.syncing }) }
+
+    fn SetSyncing(self, value bool) void { self.cell.Edit(fn(&data developControlsData) void capture(value) { data.syncing = value }) }
+
+    fn OnBeginChange(self, $handler fn(String, bool) void) u64 { cells.Read(self.cell, fn(data developControlsData) cells.Signal<developControlsBeginChange> { data.beginChangeEvent.Clone() }).Connect(fn(value developControlsBeginChange) void capture($handler) { handler(value.label, value.coalesce) }) }
+
+    fn EmitBeginChange(self, label String, coalesce bool) void { cells.Read(self.cell, fn(data developControlsData) cells.Signal<developControlsBeginChange> { data.beginChangeEvent.Clone() }).Emit(developControlsBeginChange { label = strings.Copy(label) coalesce = coalesce }) }
+
+    fn ForgetBeginChange(self, id u64) void { cells.Read(self.cell, fn(data developControlsData) cells.Signal<developControlsBeginChange> { data.beginChangeEvent.Clone() }).Disconnect(id) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data developControlsData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data developControlsData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data developControlsData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data developControlsData) cells.Signal<developControlsBeginChange> { data.beginChangeEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data developControlsData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Slider(self, title String, min f64, max f64, resetValue f64, displayScale f64, getter ValueGetter, setter ValueSetter, formatValue ValueFormat, step f64) sinty.PreferencesRow {
+        const row = sinty.NewPreferencesRow()
+        row.Row.SetActivatable(false)
+        row.Row.AddCssClass("photo-edit-slider-row")
+        const content = sit.NewBox(sit.Orientation.Vertical, 2)
+        content.SetMarginStart(12)
+        content.SetMarginEnd(12)
+        content.SetMarginTop(6)
+        content.SetMarginBottom(4)
+        const head = sit.NewBox(sit.Orientation.Horizontal, 6)
+        const name = sit.NewLabel(title)
+        name.SetHalign(sit.Align.Start)
+        name.SetHexpand(true)
+        name.SetXalign(0)
+        const valueValue = sit.NewLabel("0")
+        valueValue.AddCssClass("dim-label")
+        valueValue.AddCssClass("numeric")
+        head.Append(name)
+        head.Append(valueValue)
+        content.Append(head)
+        const st = step if step > 0.0 else (max - min) / 200.0
+        const scale = sit.NewScaleWithRange(sit.Orientation.Horizontal, min * displayScale, max * displayScale, st * displayScale)
+        scale.SetDrawValue(false)
+        scale.SetHexpand(true)
+        if min < 0.0 && max > 0.0 {
+            scale.SetHasOrigin(false)
+            scale.AddMark(0.0, sit.PositionType.Bottom, .None)
+        }
+        const binding = NewSliderBinding()
+        binding.SetScale(scale)
+        binding.SetValueLabel(valueValue)
+        binding.SetGetter(getter.Clone())
+        binding.SetDisplayScale(displayScale)
+        if !formatValue.IsNull() {
+            binding.SetFormat(formatValue.Clone())
+        } else {
+            binding.SetFormat(NewValueFormat(fn(v f64) String {
+                format.I32(values.IntOfF64(numeric.Round(v)))
+            }))
+        }
+        const b = binding.Clone()
+        const b2 = b.Clone()
+        const owner = self.Clone()
+        const title2 = strings.Copy(title)
+        const setter2 = setter.Clone()
+        discard scale.OnValueChanged(fn() void capture(scale, displayScale, valueValue, $b2, $owner, $title2, $setter2) {
+            const v = scale.GetValue() / displayScale
+            valueValue.SetLabel(b2.Format().Call(scale.GetValue()))
+            if owner.Syncing() return
+            owner.EmitBeginChange(title2, true)
+            setter2.Call(v)
+            owner.EmitChanged()
+        })
+        const resetClick = sit.NewGestureClick()
+        discard resetClick.OnPressed(fn(n i32, valueValue2 f64, valueValue3 f64) void capture(scale, resetValue, displayScale) {
+            if n == 2 {
+                scale.SetValue(resetValue * displayScale)
+            }
+        })
+        head.AddController(resetClick)
+        content.Append(scale)
+        row.Row.SetChild(content)
+        row.Row.SetTooltipText(i18n.TrIn("singularity-photos", "Double-click the name to reset"))
+        self.Sliders().Add(binding.Clone())
+        return row
+    }
+
+    fn Sync(self) void {
+        self.SetSyncing(true)
+        for b in self.Sliders().Items() {
+            const v = b.Getter().Call() * b.DisplayScale()
+            b.Scale().SetValue(v)
+            b.ValueLabel().SetLabel(b.Format().Call(b.Scale().GetValue()))
+        }
+        self.SetSyncing(false)
+    }
+}
+
+fn NoDevelopControls() DevelopControls { DevelopControls { cell = cells.NullCell<developControlsData>() } }
+
+fn developControlsFields() developControlsData {
+
+    developControlsData {
+        sliders = cells.Handles<SliderBinding>()
+        syncers = cells.NewList<Unported_GLib_Object>(fn(value Unported_GLib_Object) Unported_GLib_Object { value }, fn(left Unported_GLib_Object, right Unported_GLib_Object) bool { false })
+        syncing = false
+        beginChangeEvent = cells.NewSignal<developControlsBeginChange>()
+        changedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshDevelopControls() DevelopControls {
+
+    DevelopControls { cell = cells.NewCell(developControlsFields()) }
+}
+
+fn NewDevelopControls() DevelopControls {
+    const made = freshDevelopControls()
+    made
+}
+
+fn DevelopControlsPercent(v f64) String {
+    return format.I32(values.IntOfF64(numeric.Round(v * 100.0)))
+}
+
+fn DevelopControlsSigned(v f64) String {
+    const n = values.IntOfF64(numeric.Round(v))
+    return "+" + format.I32(n) if n > 0 else format.I32(n)
+}
+
+fn DevelopControlsSignedPercent(v f64) String {
+    const n = values.IntOfF64(numeric.Round(v * 100.0))
+    return "+" + format.I32(n) if n > 0 else format.I32(n)
+}
+
+fn DevelopControlsStaticRow(child sit.WidgetRef) sinty.PreferencesRow {
+    const row = sinty.NewPreferencesRow()
+    row.Row.SetActivatable(false)
+    row.Row.AddCssClass("photo-edit-static-row")
+    child.SetMarginStart(10)
+    child.SetMarginEnd(10)
+    child.SetMarginTop(8)
+    child.SetMarginBottom(8)
+    row.Row.SetChild(child)
+    return row
+}
+
+fn DevelopControlsPill(label String, actionValue EditAction) sit.Button {
+    const b = sit.NewButtonWithLabel(label)
+    b.AddCssClass("pill")
+    b.SetHalign(sit.Align.Center)
+    const actionValue2 = actionValue.Clone()
+    discard b.OnClicked(fn() void capture($actionValue2) {
+        actionValue2.Call()
+    })
+    return b
+}
+
+fn DevelopControlsActionRow(title String, icon String, actionValue EditAction) sinty.ActionRow {
+    const row = sinty.NewActionRow(title, "")
+    row.SetIconName(icon)
+    const row2 = row
+    const actionValue2 = actionValue.Clone()
+    discard row2.OnActivated(fn() void capture($actionValue2) {
+        actionValue2.Call()
+    })
+    return row2
+}
+
+fn DevelopControlsHeaderButton(icon String, tooltip String, actionValue EditAction) sit.Button {
+    const b = sit.NewButtonFromIconName(icon)
+    b.SetTooltipText(tooltip)
+    b.AddCssClass("circular")
+    b.SetValign(sit.Align.Center)
+    const actionValue2 = actionValue.Clone()
+    discard b.OnClicked(fn() void capture($actionValue2) {
+        actionValue2.Call()
+    })
+    return b
+}
+
+struct choiceRowData {
+    keys cells.List<String>
+    labels cells.List<String>
+    activeKey String
+    chosenEvent cells.Signal<String>
+}
+
+struct ChoiceRow implements cells.Handle<ChoiceRow> {
+    native Option<sinty.SelectionRow>
+    cell cells.Cell<choiceRowData>
+
+    fn Clone(self) ChoiceRow { ChoiceRow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other ChoiceRow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.SelectionRow { values.Must(self.native) }
+
+    fn Keys(self) cells.List<String> { cells.Read(self.cell, fn(data choiceRowData) cells.List<String> { data.keys.Clone() }) }
+
+    fn SetKeys(self, value cells.List<String>) void { self.cell.Edit(fn(&data choiceRowData) void capture(value) { data.keys = value.Clone() }) }
+
+    fn Labels(self) cells.List<String> { cells.Read(self.cell, fn(data choiceRowData) cells.List<String> { data.labels.Clone() }) }
+
+    fn SetLabels(self, value cells.List<String>) void { self.cell.Edit(fn(&data choiceRowData) void capture(value) { data.labels = value.Clone() }) }
+
+    fn ActiveKey(self) String { cells.Read(self.cell, fn(data choiceRowData) String { strings.Copy(data.activeKey) }) }
+
+    fn SetActiveKey(self, value String) void { self.cell.Edit(fn(&data choiceRowData) void capture(value) { data.activeKey = strings.Copy(value) }) }
+
+    fn OnChosen(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data choiceRowData) cells.Signal<String> { data.chosenEvent.Clone() }).Connect($handler) }
+
+    fn EmitChosen(self, name String) void { cells.Read(self.cell, fn(data choiceRowData) cells.Signal<String> { data.chosenEvent.Clone() }).Emit(name) }
+
+    fn ForgetChosen(self, id u64) void { cells.Read(self.cell, fn(data choiceRowData) cells.Signal<String> { data.chosenEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data choiceRowData) cells.Signal<String> { data.chosenEvent.Clone() }).Disconnect(id)
+    }
+
+    fn AddOption(self, name String, label String) void {
+        self.Keys().Add(strings.Copy(name))
+        self.Labels().Add(strings.Copy(label))
+        self.base().SetItems(values.PlainTexts(self.Labels().Copy()))
+        if self.Keys().Size() == 1 {
+            self.base().SetCurrentValue(label)
+            self.SetActiveKey(strings.Copy(name))
+        }
+    }
+
+    fn SetActive(self, name String) void {
+        const i = self.Keys().IndexOf(name)
+        if i >= 0 {
+            self.base().SetCurrentValue(self.Labels().At(i))
+            self.SetActiveKey(strings.Copy(name))
+        }
+    }
+}
+
+fn NoChoiceRow() ChoiceRow { ChoiceRow { native = .None cell = cells.NullCell<choiceRowData>() } }
+
+fn choiceRowFields() choiceRowData {
+
+    choiceRowData {
+        keys = cells.Texts()
+        labels = cells.Texts()
+        activeKey = ""
+        chosenEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshChoiceRow() ChoiceRow {
+    const base = unported("src_edit_develop_controls.vala", "base widget Singularity.Widgets.SelectionRow")
+    ChoiceRow { native = .Some(base) cell = cells.NewCell(choiceRowFields()) }
+}
+
+fn NewChoiceRow(title String) ChoiceRow {
+    const made = freshChoiceRow()
+    unported("edit_develop_controls:153", "base constructor")
+    const owner = made.Clone()
+    discard made.base().OnSelected(fn(item String) void capture($owner) {
+        const i = owner.Labels().IndexOf(item)
+        if i >= 0 {
+            owner.SetActiveKey(owner.Keys().At(i))
+            owner.EmitChosen(owner.Keys().At(i))
+        }
+    })
+    made
+}
+
+struct hintRowData {
+    made bool
+}
+
+struct HintRow implements cells.Handle<HintRow> {
+    native Option<sinty.EntryRow>
+    cell cells.Cell<hintRowData>
+
+    fn Clone(self) HintRow { HintRow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other HintRow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.EntryRow { values.Must(self.native) }
+}
+
+fn NoHintRow() HintRow { HintRow { native = .None cell = cells.NullCell<hintRowData>() } }
+
+fn hintRowFields() hintRowData {
+
+    hintRowData {
+        made = true
+    }
+}
+
+fn freshHintRow() HintRow {
+    const base = unported("src_edit_develop_controls.vala", "base widget Singularity.Widgets.EntryRow")
+    HintRow { native = .Some(base) cell = cells.NewCell(hintRowFields()) }
+}
+
+fn NewHintRow(title String, hint String) HintRow {
+    const made = freshHintRow()
+    unported("edit_develop_controls:184", "base constructor")
+    if hint != "" {
+        made.base().Entry.SetPlaceholderText(hint)
+    }
+    made
+}
+
+struct indexChoiceRowData {
+    labels cells.List<String>
+    selectedIndex u32
+    noticeEvent cells.Signal<String>
+}
+
+struct IndexChoiceRow implements cells.Handle<IndexChoiceRow> {
+    native Option<sinty.SelectionRow>
+    cell cells.Cell<indexChoiceRowData>
+
+    fn Clone(self) IndexChoiceRow { IndexChoiceRow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other IndexChoiceRow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.SelectionRow { values.Must(self.native) }
+
+    fn Labels(self) cells.List<String> { cells.Read(self.cell, fn(data indexChoiceRowData) cells.List<String> { data.labels.Clone() }) }
+
+    fn SetLabels(self, value cells.List<String>) void { self.cell.Edit(fn(&data indexChoiceRowData) void capture(value) { data.labels = value.Clone() }) }
+
+    fn SelectedIndexKept(self) u32 { cells.Read(self.cell, fn(data indexChoiceRowData) u32 { data.selectedIndex }) }
+
+    fn SetSelectedIndexKept(self, value u32) void { self.cell.Edit(fn(&data indexChoiceRowData) void capture(value) { data.selectedIndex = value }) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data indexChoiceRowData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data indexChoiceRowData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data indexChoiceRowData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data indexChoiceRowData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn SelectedIndex(self) u32 {
+        return self.SelectedIndexKept()
+    }
+
+    fn putSelectedIndex(self, valueValue u32) void {
+        self.SetSelectedIndexKept(valueValue)
+        if valueValue < values.UintOfI32(self.Labels().Size()) {
+            self.base().SetCurrentValue(self.Labels().At(values.IntOfU32(valueValue)))
+        }
+    }
+
+    fn SetSelectedIndex(self, value u32) void {
+        self.putSelectedIndex(value)
+        self.EmitNotice("selected-index")
+    }
+
+    fn ApplyLabels(self, newLabels cells.List<String>) void {
+        self.SetLabels(newLabels.Copy())
+        self.base().SetItems(values.PlainTexts(newLabels))
+        if self.SelectedIndexKept() >= values.UintOfI32(newLabels.Size()) {
+            self.SetSelectedIndexKept(0)
+        }
+        self.base().SetCurrentValue(newLabels.At(values.IntOfU32(self.SelectedIndexKept())) if newLabels.Size() > 0 else "")
+    }
+}
+
+fn NoIndexChoiceRow() IndexChoiceRow { IndexChoiceRow { native = .None cell = cells.NullCell<indexChoiceRowData>() } }
+
+fn indexChoiceRowFields() indexChoiceRowData {
+
+    indexChoiceRowData {
+        labels = cells.Texts()
+        selectedIndex = 0
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshIndexChoiceRow() IndexChoiceRow {
+    const base = unported("src_edit_develop_controls.vala", "base widget Singularity.Widgets.SelectionRow")
+    IndexChoiceRow { native = .Some(base) cell = cells.NewCell(indexChoiceRowFields()) }
+}
+
+fn NewIndexChoiceRow(title String, labels cells.List<String>, active u32) IndexChoiceRow {
+    const made = freshIndexChoiceRow()
+    unported("edit_develop_controls:202", "base constructor")
+    made.SetLabels(labels.Copy())
+    made.SetSelectedIndexKept(active)
+    const owner = made.Clone()
+    discard made.base().OnSelected(fn(item String) void capture($owner) {
+        var i u32 = 0
+        while i < values.UintOfI32(owner.Labels().Size()) {
+            if strings.Equal(owner.Labels().At(values.IntOfU32(i)), item) {
+                owner.SetSelectedIndex(i)
+                return
+            }
+            i = values.AddU32(i, 1)
+        }
+    })
+    made
+}
+
+struct developSectionData {
+    group Option<sinty.PreferencesGroup>
+    id String
+    toggle Option<sit.Button>
+    expanded bool
+    expandedChangedEvent cells.Signal<bool>
+}
+
+struct DevelopSection implements cells.Handle<DevelopSection> {
+    cell cells.Cell<developSectionData>
+
+    fn Clone(self) DevelopSection { DevelopSection { cell = self.cell.Clone() } }
+
+    fn Same(self, other DevelopSection) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Group(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data developSectionData) sinty.PreferencesGroup { values.Must(data.group) }) }
+
+    fn SetGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data developSectionData) void capture(value) { data.group = .Some(value) }) }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data developSectionData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data developSectionData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Toggle(self) sit.Button { cells.Read(self.cell, fn(data developSectionData) sit.Button { values.Must(data.toggle) }) }
+
+    fn SetToggle(self, value sit.Button) void { self.cell.Edit(fn(&data developSectionData) void capture(value) { data.toggle = .Some(value) }) }
+
+    fn ExpandedKept(self) bool { cells.Read(self.cell, fn(data developSectionData) bool { data.expanded }) }
+
+    fn SetExpandedKept(self, value bool) void { self.cell.Edit(fn(&data developSectionData) void capture(value) { data.expanded = value }) }
+
+    fn OnExpandedChanged(self, $handler fn(bool) void) u64 { cells.Read(self.cell, fn(data developSectionData) cells.Signal<bool> { data.expandedChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitExpandedChanged(self, expanded bool) void { cells.Read(self.cell, fn(data developSectionData) cells.Signal<bool> { data.expandedChangedEvent.Clone() }).Emit(expanded) }
+
+    fn ForgetExpandedChanged(self, id u64) void { cells.Read(self.cell, fn(data developSectionData) cells.Signal<bool> { data.expandedChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data developSectionData) cells.Signal<bool> { data.expandedChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Expanded(self) bool {
+        return self.ExpandedKept()
+    }
+
+    fn SetExpanded(self, valueValue bool) void {
+        self.SetExpandedKept(valueValue)
+        const found = self.Group().Rows()
+        const each = cells.NewList<sit.WidgetRef>(fn(value sit.WidgetRef) sit.WidgetRef { value })
+        for at in range(0, found.Len(), 1) {
+            each.Add(col.At(found, at))
+        }
+        for r in each.Items() {
+            r.SetVisible(valueValue)
+        }
+        var child = self.Group().Root.GetFirstChild()
+        while !child.IsNone() {
+            if !values.Must(child).AsListBox().IsNone() {
+                values.Must(child).SetVisible(valueValue)
+            }
+            child = values.Must(child).GetNextSibling()
+        }
+        self.Toggle().SetIconName("go-up-symbolic" if valueValue else "go-down-symbolic")
+        self.Toggle().SetTooltipText(i18n.TrIn("singularity-photos", "Collapse") if valueValue else i18n.TrIn("singularity-photos", "Expand"))
+    }
+
+    fn Add(self, row sit.WidgetRef) void {
+        self.Group().AddRow(row)
+        row.SetVisible(self.ExpandedKept())
+    }
+}
+
+fn NoDevelopSection() DevelopSection { DevelopSection { cell = cells.NullCell<developSectionData>() } }
+
+fn developSectionFields() developSectionData {
+
+    developSectionData {
+        group = .None
+        id = ""
+        toggle = .None
+        expanded = true
+        expandedChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshDevelopSection() DevelopSection {
+
+    DevelopSection { cell = cells.NewCell(developSectionFields()) }
+}
+
+fn NewDevelopSection(id String, title String, collapsible bool, expanded bool) DevelopSection {
+    const made = freshDevelopSection()
+    made.SetIdValue(strings.Copy(id))
+    made.SetGroup(sinty.NewPreferencesGroup(title))
+    made.SetToggle(sit.NewButtonFromIconName("go-down-symbolic"))
+    made.Toggle().AddCssClass("circular")
+    made.Toggle().SetValign(sit.Align.Center)
+    made.Toggle().SetVisible(collapsible)
+    const owner = made.Clone()
+    discard made.Toggle().OnClicked(fn() void capture($owner) {
+        owner.SetExpanded(!owner.ExpandedKept())
+        owner.EmitExpandedChanged(owner.ExpandedKept())
+    })
+    made.Group().AddHeaderSuffix(made.Toggle())
+    const owner2 = made.Clone()
+    discard made.Group().OnRowAdded(fn(r sit.WidgetRef) void capture($owner2) {
+        r.SetVisible(owner2.ExpandedKept())
+    })
+    made.SetExpanded(expanded)
+    made
+}

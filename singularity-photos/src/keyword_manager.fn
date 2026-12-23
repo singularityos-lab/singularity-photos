@@ -1,0 +1,234 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.values
+import sit
+import std.format
+
+struct keywordChosenData {
+    run fn(KeywordRecord) void
+}
+
+struct KeywordChosen implements cells.Handle<KeywordChosen> {
+    cell cells.Cell<keywordChosenData>
+
+    fn Clone(self) KeywordChosen { KeywordChosen { cell = self.cell.Clone() } }
+
+    fn Same(self, other KeywordChosen) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, keyword KeywordRecord) void { self.cell.With(fn(data keywordChosenData) void capture(keyword) { runKeywordChosen(data.run, keyword) }) }
+}
+
+fn NoKeywordChosen() KeywordChosen { KeywordChosen { cell = cells.NullCell<keywordChosenData>() } }
+
+fn NewKeywordChosen($run fn(KeywordRecord) void) KeywordChosen { KeywordChosen { cell = cells.NewCell<keywordChosenData>(keywordChosenData { run = run }) } }
+
+fn runKeywordChosen(call fn(KeywordRecord) void, keyword KeywordRecord) void { call(keyword) }
+
+struct keywordManagerData {
+    parent Option<sit.Window>
+    catalog Catalog
+    dlg Option<sinty.AppDialog>
+    list Option<sit.Box>
+    onShow KeywordChosen
+}
+
+struct KeywordManager implements cells.Handle<KeywordManager> {
+    cell cells.Cell<keywordManagerData>
+
+    fn Clone(self) KeywordManager { KeywordManager { cell = self.cell.Clone() } }
+
+    fn Same(self, other KeywordManager) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Parent(self) sit.Window { cells.Read(self.cell, fn(data keywordManagerData) sit.Window { values.Must(data.parent) }) }
+
+    fn SetParent(self, value sit.Window) void { self.cell.Edit(fn(&data keywordManagerData) void capture(value) { data.parent = .Some(value) }) }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data keywordManagerData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data keywordManagerData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn Dlg(self) sinty.AppDialog { cells.Read(self.cell, fn(data keywordManagerData) sinty.AppDialog { values.Must(data.dlg) }) }
+
+    fn SetDlg(self, value sinty.AppDialog) void { self.cell.Edit(fn(&data keywordManagerData) void capture(value) { data.dlg = .Some(value) }) }
+
+    fn List(self) sit.Box { cells.Read(self.cell, fn(data keywordManagerData) sit.Box { values.Must(data.list) }) }
+
+    fn SetList(self, value sit.Box) void { self.cell.Edit(fn(&data keywordManagerData) void capture(value) { data.list = .Some(value) }) }
+
+    fn OnShow(self) KeywordChosen { cells.Read(self.cell, fn(data keywordManagerData) KeywordChosen { data.onShow.Clone() }) }
+
+    fn SetOnShow(self, value KeywordChosen) void { self.cell.Edit(fn(&data keywordManagerData) void capture(value) { data.onShow = value.Clone() }) }
+
+    fn Present(self) void {
+        self.SetDlg(LibraryDialogsMake(self.Parent(), i18n.TrIn("singularity-photos", "Keywords"), 480))
+        self.Dlg().Window.SetDefaultSize(480, 560)
+        const box = Body(self.Dlg())
+        const addGroup = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "New Keyword"))
+        const entry = sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Keyword"), "")
+        entry.Row.SetTooltipText(i18n.TrIn("singularity-photos", "Use | for a hierarchy, for example Places|Italy|Rome"))
+        const owner = self.Clone()
+        discard entry.Entry.OnActivate(fn() void capture(entry, $owner) {
+            const t = cells.Strip(entry.Entry.GetText())
+            if t == "" return
+            discard owner.Catalog().EnsureKeywordPath(t)
+            entry.Entry.SetText("")
+            owner.Rebuild()
+        })
+        addGroup.AddRow(entry.AsWidget())
+        box.Append(addGroup.AsWidget())
+        const scroll = sit.NewScrolledWindow()
+        const policy = scroll.GetPolicy()
+        scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+        scroll.SetVexpand(true)
+        self.SetList(sit.NewBox(sit.Orientation.Vertical, 0))
+        scroll.SetChild(self.List())
+        box.Append(scroll)
+        const closeBar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        closeBar.SetHalign(sit.Align.End)
+        closeBar.SetMarginEnd(18)
+        closeBar.SetMarginStart(closeBar.GetMarginEnd())
+        closeBar.SetMarginBottom(16)
+        const close = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Close"))
+        const owner2 = self.Clone()
+        discard close.OnClicked(fn() void capture($owner2) {
+            owner2.Dlg().CloseDialog()
+        })
+        self.Dlg().SetCancelButton(close)
+        closeBar.Append(close)
+        self.Dlg().Content.Append(closeBar)
+        self.Rebuild()
+        self.Dlg().OpenDialog()
+    }
+
+    fn CountFor(self, id i64) i32 {
+        var n = 0
+        for r in self.Catalog().Photos().Values().Items() {
+            for k in r.Keywords().Keys().Items() {
+                if self.Catalog().KeywordUnder(k, id) {
+                    n += 1
+                    break
+                }
+            }
+        }
+        return n
+    }
+
+    fn Rebuild(self) void {
+        var c Option<sit.WidgetRef> = .None
+        while true {
+            c = self.List().GetFirstChild()
+            if !(!c.IsNone()) break
+            self.List().Remove(values.Must(c))
+        }
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Keyword List"))
+        self.AddRows(group, 0, 0)
+        if self.Catalog().Keywords().Size() == 0 {
+            group.SetDescription(i18n.TrIn("singularity-photos", "No keywords yet"))
+        }
+        self.List().Append(group.AsWidget())
+    }
+
+    fn AddRows(self, group sinty.PreferencesGroup, parentId i64, depth i32) void {
+        for k in self.Catalog().ChildKeywords(parentId).Items() {
+            const n = self.CountFor(k.IdValue())
+            const row = sinty.NewActionRow(k.Name(), i18n.Fill1(i18n.TrNIn("singularity-photos", "%d photo", "%d photos", n), format.I32(n)) + (", " + k.Synonyms() if k.Synonyms() != "" else ""))
+            row.Row.SetMarginStart(16 * depth)
+            const kw = k.Clone()
+            const show = sit.NewButtonFromIconName("image-x-generic-symbolic")
+            show.AddCssClass("flat")
+            show.SetValign(sit.Align.Center)
+            show.SetTooltipText(i18n.TrIn("singularity-photos", "Show Photos"))
+            const owner = self.Clone()
+            const kw2 = kw.Clone()
+            discard show.OnClicked(fn() void capture($owner, $kw2) {
+                owner.Dlg().CloseDialog()
+                owner.OnShow().Call(kw2)
+            })
+            row.AddSuffix(show)
+            const editValue = sit.NewButtonFromIconName("document-edit-symbolic")
+            editValue.AddCssClass("flat")
+            editValue.SetValign(sit.Align.Center)
+            editValue.SetTooltipText(i18n.TrIn("singularity-photos", "Rename"))
+            const owner3 = self.Clone()
+            const kw4 = kw.Clone()
+            discard editValue.OnClicked(fn() void capture($owner3, $kw4) {
+                const owner2 = owner3.Clone()
+                const kw3 = kw4.Clone()
+                AskText(owner3.Dlg(), i18n.TrIn("singularity-photos", "Rename Keyword"), i18n.TrIn("singularity-photos", "Name"), kw4.Name(), i18n.TrIn("singularity-photos", "Rename"), NewTextAction(fn(name String) void capture($owner2, $kw3) {
+                    owner2.Catalog().RenameKeyword(kw3, name)
+                    owner2.Rebuild()
+                }))
+            })
+            row.AddSuffix(editValue)
+            const syn = sit.NewButtonFromIconName("edit-find-symbolic")
+            syn.AddCssClass("flat")
+            syn.SetValign(sit.Align.Center)
+            syn.SetTooltipText(i18n.TrIn("singularity-photos", "Synonyms"))
+            const owner5 = self.Clone()
+            const kw6 = kw.Clone()
+            discard syn.OnClicked(fn() void capture($owner5, $kw6) {
+                const owner4 = owner5.Clone()
+                const kw5 = kw6.Clone()
+                AskText(owner5.Dlg(), i18n.TrIn("singularity-photos", "Synonyms"), i18n.TrIn("singularity-photos", "Separate with commas"), kw6.Synonyms(), i18n.TrIn("singularity-photos", "Save"), NewTextAction(fn(text String) void capture($owner4, $kw5) {
+                    owner4.Catalog().SetSynonyms(kw5, text)
+                    owner4.Rebuild()
+                }))
+            })
+            row.AddSuffix(syn)
+            const del = sit.NewButtonFromIconName("user-trash-symbolic")
+            del.AddCssClass("flat")
+            del.SetValign(sit.Align.Center)
+            del.SetTooltipText(i18n.TrIn("singularity-photos", "Delete"))
+            const owner7 = self.Clone()
+            const kw8 = kw.Clone()
+            discard del.OnClicked(fn() void capture($owner7, $kw8) {
+                const owner6 = owner7.Clone()
+                const kw7 = kw8.Clone()
+                Confirm(owner7.Dlg(), i18n.TrIn("singularity-photos", "Delete Keyword?"), i18n.Fill1(i18n.TrIn("singularity-photos", "\"%s\" and the keywords inside it are removed from every photo."), kw8.Name()), i18n.TrIn("singularity-photos", "Delete"), NewAction(fn() void capture($owner6, $kw7) {
+                    owner6.Catalog().DeleteKeyword(kw7)
+                    owner6.Rebuild()
+                }))
+            })
+            row.AddSuffix(del)
+            group.AddRow(row.AsWidget())
+            self.AddRows(group, k.IdValue(), depth + 1)
+        }
+    }
+}
+
+fn NoKeywordManager() KeywordManager { KeywordManager { cell = cells.NullCell<keywordManagerData>() } }
+
+fn keywordManagerFields() keywordManagerData {
+
+    keywordManagerData {
+        parent = .None
+        catalog = NoCatalog()
+        dlg = .None
+        list = .None
+        onShow = NoKeywordChosen()
+    }
+}
+
+fn freshKeywordManager() KeywordManager {
+
+    KeywordManager { cell = cells.NewCell(keywordManagerFields()) }
+}
+
+fn NewKeywordManager(parent sit.Window, catalog Catalog, onShow KeywordChosen) KeywordManager {
+    const made = freshKeywordManager()
+    made.SetParent(parent)
+    made.SetCatalog(catalog.Clone())
+    made.SetOnShow(onShow.Clone())
+    made
+}

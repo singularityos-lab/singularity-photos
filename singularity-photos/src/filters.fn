@@ -1,0 +1,612 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import std.text as strings
+
+struct libraryFilterData {
+    text String
+    rating i32
+    ratingOp String
+    flag String
+    labels cells.List<String>
+    edited String
+    kind String
+    camera String
+    lens String
+    year i32
+    month i32
+    keywordId i64
+    place String
+    folderId i64
+    includeSubfolders bool
+    collapseStacks bool
+    expandedStacks cells.Set<i64>
+    hideMissing bool
+    sortKey String
+    ascending bool
+}
+
+struct LibraryFilter implements cells.Handle<LibraryFilter> {
+    cell cells.Cell<libraryFilterData>
+
+    fn Clone(self) LibraryFilter { LibraryFilter { cell = self.cell.Clone() } }
+
+    fn Same(self, other LibraryFilter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Text(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.text) }) }
+
+    fn SetText(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.text = strings.Copy(value) }) }
+
+    fn Rating(self) i32 { cells.Read(self.cell, fn(data libraryFilterData) i32 { data.rating }) }
+
+    fn SetRating(self, value i32) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.rating = value }) }
+
+    fn RatingOp(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.ratingOp) }) }
+
+    fn SetRatingOp(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.ratingOp = strings.Copy(value) }) }
+
+    fn Flag(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.flag) }) }
+
+    fn SetFlag(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.flag = strings.Copy(value) }) }
+
+    fn Labels(self) cells.List<String> { cells.Read(self.cell, fn(data libraryFilterData) cells.List<String> { data.labels.Clone() }) }
+
+    fn SetLabels(self, value cells.List<String>) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.labels = value.Clone() }) }
+
+    fn Edited(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.edited) }) }
+
+    fn SetEdited(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.edited = strings.Copy(value) }) }
+
+    fn Kind(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.kind) }) }
+
+    fn SetKind(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.kind = strings.Copy(value) }) }
+
+    fn Camera(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.camera) }) }
+
+    fn SetCamera(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.camera = strings.Copy(value) }) }
+
+    fn Lens(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.lens) }) }
+
+    fn SetLens(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.lens = strings.Copy(value) }) }
+
+    fn Year(self) i32 { cells.Read(self.cell, fn(data libraryFilterData) i32 { data.year }) }
+
+    fn SetYear(self, value i32) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.year = value }) }
+
+    fn Month(self) i32 { cells.Read(self.cell, fn(data libraryFilterData) i32 { data.month }) }
+
+    fn SetMonth(self, value i32) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.month = value }) }
+
+    fn KeywordId(self) i64 { cells.Read(self.cell, fn(data libraryFilterData) i64 { data.keywordId }) }
+
+    fn SetKeywordId(self, value i64) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.keywordId = value }) }
+
+    fn Place(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.place) }) }
+
+    fn SetPlace(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.place = strings.Copy(value) }) }
+
+    fn FolderId(self) i64 { cells.Read(self.cell, fn(data libraryFilterData) i64 { data.folderId }) }
+
+    fn SetFolderId(self, value i64) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.folderId = value }) }
+
+    fn IncludeSubfolders(self) bool { cells.Read(self.cell, fn(data libraryFilterData) bool { data.includeSubfolders }) }
+
+    fn SetIncludeSubfolders(self, value bool) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.includeSubfolders = value }) }
+
+    fn CollapseStacks(self) bool { cells.Read(self.cell, fn(data libraryFilterData) bool { data.collapseStacks }) }
+
+    fn SetCollapseStacks(self, value bool) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.collapseStacks = value }) }
+
+    fn ExpandedStacks(self) cells.Set<i64> { cells.Read(self.cell, fn(data libraryFilterData) cells.Set<i64> { data.expandedStacks.Clone() }) }
+
+    fn SetExpandedStacks(self, value cells.Set<i64>) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.expandedStacks = value.Clone() }) }
+
+    fn HideMissing(self) bool { cells.Read(self.cell, fn(data libraryFilterData) bool { data.hideMissing }) }
+
+    fn SetHideMissing(self, value bool) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.hideMissing = value }) }
+
+    fn SortKey(self) String { cells.Read(self.cell, fn(data libraryFilterData) String { strings.Copy(data.sortKey) }) }
+
+    fn SetSortKey(self, value String) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.sortKey = strings.Copy(value) }) }
+
+    fn Ascending(self) bool { cells.Read(self.cell, fn(data libraryFilterData) bool { data.ascending }) }
+
+    fn SetAscending(self, value bool) void { self.cell.Edit(fn(&data libraryFilterData) void capture(value) { data.ascending = value }) }
+
+    fn IsActive(self) bool {
+        return self.Text() != "" || self.Rating() > 0 || self.Flag() != "any" || self.Labels().Size() > 0 || self.Edited() != "any" || self.Kind() != "any" || self.Camera() != "" || self.Lens() != "" || self.Year() != 0 || self.KeywordId() != 0 || self.Place() != ""
+    }
+
+    fn ResetAttributes(self) void {
+        self.SetText("")
+        self.SetRating(0)
+        self.SetRatingOp(">=")
+        self.SetFlag("any")
+        self.SetLabels(cells.Texts())
+        self.SetEdited("any")
+        self.SetKind("any")
+        self.SetCamera("")
+        self.SetLens("")
+        self.SetYear(0)
+        self.SetMonth(0)
+        self.SetKeywordId(0)
+        self.SetPlace("")
+    }
+
+    fn InFolder(self, r PhotoRecord, catalog Catalog) bool {
+        if r.FolderId() == self.FolderId() return true
+        if !self.IncludeSubfolders() return false
+        const f = values.ValueOr<FolderRecord>(catalog.Folders().Get(self.FolderId()), NoFolderRecord())
+        if f.IsNull() return false
+        return strings.StartsWith(r.Path(), f.Path() + "/")
+    }
+
+    fn Matches(self, r PhotoRecord, catalog Catalog) bool {
+        if self.HideMissing() && r.Missing() return false
+        if self.FolderId() != 0 && !self.InFolder(r, catalog) return false
+        if self.CollapseStacks() && r.StackId() != 0 && r.StackPos() != 0 && !self.ExpandedStacks().Has(r.StackId()) return false
+        if self.Text() != "" {
+            for word in cells.Split(self.Text(), " ", 0).Items() {
+                if cells.Strip(word) == "" continue
+                if !LibraryFilterTextMatches(r, catalog, cells.Strip(word)) return false
+            }
+        }
+        if self.Rating() > 0 || self.RatingOp() == "==" {
+            if self.RatingOp() == ">=" && r.Rating() < self.Rating() return false
+            if self.RatingOp() == "<=" && r.Rating() > self.Rating() return false
+            if self.RatingOp() == "==" && r.Rating() != self.Rating() return false
+        }
+        const subject = self.Flag()
+        if subject == "pick" {
+            if r.Flag() != PickFlag.Pick.Value() return false
+        }
+        if subject == "reject" {
+            if r.Flag() != PickFlag.Reject.Value() return false
+        }
+        if subject == "unflagged" {
+            if r.Flag() != PickFlag.None.Value() return false
+        }
+        if subject == "not-rejected" {
+            if r.Flag() == PickFlag.Reject.Value() return false
+        }
+        if self.Labels().Size() > 0 {
+            var ok = false
+            for l in self.Labels().Items() {
+                if l == r.Label() || l == "none" && r.Label() == "" {
+                    ok = true
+                }
+            }
+            if !ok return false
+        }
+        if self.Edited() == "edited" && !r.Edited() return false
+        if self.Edited() == "unedited" && r.Edited() return false
+        if self.Kind() == "virtual" {
+            if !r.IsVirtualCopy() return false
+        } else {
+            if self.Kind() != "any" && r.Kind() != self.Kind() return false
+        }
+        if self.Camera() != "" && r.Camera() != self.Camera() return false
+        if self.Lens() != "" && r.Lens() != self.Lens() return false
+        if self.Year() != 0 || self.Month() != 0 {
+            const t = r.CapturedTime()
+            if t.IsNull() return false
+            if self.Year() != 0 && t.GetYear() != self.Year() return false
+            if self.Month() != 0 && t.GetMonth() != self.Month() return false
+        }
+        if self.KeywordId() != 0 {
+            var found = false
+            for id in r.Keywords().Keys().Items() {
+                if catalog.KeywordUnder(id, self.KeywordId()) {
+                    found = true
+                }
+            }
+            if !found return false
+        }
+        if self.Place() != "" {
+            const p = values.Down(self.Place())
+            if !strings.Contains(values.Down(r.City()), p) && !strings.Contains(values.Down(r.Country()), p) && !strings.Contains(values.Down(r.Location()), p) return false
+        }
+        return true
+    }
+
+    fn Sort(self, list cells.List<PhotoRecord>) void {
+        const key = self.SortKey()
+        const asc = self.Ascending()
+        list.Sort(fn(a PhotoRecord, b PhotoRecord) i32 capture(key, asc) {
+            var c = 0
+            if key == "name" {
+                c = values.Collate(a.Name(), b.Name())
+            }
+            if key == "added" {
+                c = -1 if a.Added() < b.Added() else (1 if a.Added() > b.Added() else 0)
+            }
+            if key == "rating" {
+                c = a.Rating() - b.Rating()
+            }
+            if key != "name" && key != "added" && key != "rating" {
+                c = -1 if a.Captured() < b.Captured() else (1 if a.Captured() > b.Captured() else 0)
+            }
+            if c == 0 {
+                c = values.Collate(a.Path(), b.Path())
+            }
+            if c == 0 {
+                c = -1 if a.IdValue() < b.IdValue() else (1 if a.IdValue() > b.IdValue() else 0)
+            }
+            return c if asc else -c
+        })
+    }
+}
+
+fn NoLibraryFilter() LibraryFilter { LibraryFilter { cell = cells.NullCell<libraryFilterData>() } }
+
+fn libraryFilterFields() libraryFilterData {
+
+    libraryFilterData {
+        text = ""
+        rating = 0
+        ratingOp = ">="
+        flag = "any"
+        labels = cells.Texts()
+        edited = "any"
+        kind = "any"
+        camera = ""
+        lens = ""
+        year = 0
+        month = 0
+        keywordId = 0
+        place = ""
+        folderId = 0
+        includeSubfolders = true
+        collapseStacks = true
+        expandedStacks = cells.LongSet()
+        hideMissing = false
+        sortKey = "captured"
+        ascending = false
+    }
+}
+
+fn freshLibraryFilter() LibraryFilter {
+
+    LibraryFilter { cell = cells.NewCell(libraryFilterFields()) }
+}
+
+fn NewLibraryFilter() LibraryFilter {
+    const made = freshLibraryFilter()
+    made
+}
+
+fn LibraryFilterTextMatches(r PhotoRecord, catalog Catalog, needle String) bool {
+    const n = values.Down(needle)
+    if strings.Contains(values.Down(r.Name()), n) return true
+    for s in cells.TextsOf([r.Title(), r.Caption(), r.Camera(), r.Lens(), r.Location(), r.City(), r.Country(), r.Creator(), r.CopyName()]).Items() {
+        if s != "" && strings.Contains(values.Down(s), n) return true
+    }
+    for id in r.Keywords().Keys().Items() {
+        const k = values.ValueOr<KeywordRecord>(catalog.Keywords().Get(id), NoKeywordRecord())
+        if k.IsNull() continue
+        if strings.Contains(values.Down(k.Name()), n) return true
+        if k.Synonyms() != "" && strings.Contains(values.Down(k.Synonyms()), n) return true
+    }
+    return false
+}
+
+struct smartRuleData {
+    field String
+    op String
+    value String
+}
+
+struct SmartRule implements cells.Handle<SmartRule> {
+    cell cells.Cell<smartRuleData>
+
+    fn Clone(self) SmartRule { SmartRule { cell = self.cell.Clone() } }
+
+    fn Same(self, other SmartRule) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Field(self) String { cells.Read(self.cell, fn(data smartRuleData) String { strings.Copy(data.field) }) }
+
+    fn SetField(self, value String) void { self.cell.Edit(fn(&data smartRuleData) void capture(value) { data.field = strings.Copy(value) }) }
+
+    fn Op(self) String { cells.Read(self.cell, fn(data smartRuleData) String { strings.Copy(data.op) }) }
+
+    fn SetOp(self, value String) void { self.cell.Edit(fn(&data smartRuleData) void capture(value) { data.op = strings.Copy(value) }) }
+
+    fn Value(self) String { cells.Read(self.cell, fn(data smartRuleData) String { strings.Copy(data.value) }) }
+
+    fn SetValue(self, value String) void { self.cell.Edit(fn(&data smartRuleData) void capture(value) { data.value = strings.Copy(value) }) }
+}
+
+fn NoSmartRule() SmartRule { SmartRule { cell = cells.NullCell<smartRuleData>() } }
+
+fn smartRuleFields() smartRuleData {
+
+    smartRuleData {
+        field = "rating"
+        op = ">="
+        value = ""
+    }
+}
+
+fn freshSmartRule() SmartRule {
+
+    SmartRule { cell = cells.NewCell(smartRuleFields()) }
+}
+
+fn NewSmartRule(field String, op String, valueValue String) SmartRule {
+    const made = freshSmartRule()
+    made.SetField(strings.Copy(field))
+    made.SetOp(strings.Copy(op))
+    made.SetValue(strings.Copy(valueValue))
+    made
+}
+
+struct smartRulesData {
+    matchAll bool
+    rules cells.List<SmartRule>
+}
+
+struct SmartRules implements cells.Handle<SmartRules> {
+    cell cells.Cell<smartRulesData>
+
+    fn Clone(self) SmartRules { SmartRules { cell = self.cell.Clone() } }
+
+    fn Same(self, other SmartRules) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn MatchAll(self) bool { cells.Read(self.cell, fn(data smartRulesData) bool { data.matchAll }) }
+
+    fn SetMatchAll(self, value bool) void { self.cell.Edit(fn(&data smartRulesData) void capture(value) { data.matchAll = value }) }
+
+    fn Rules(self) cells.List<SmartRule> { cells.Read(self.cell, fn(data smartRulesData) cells.List<SmartRule> { data.rules.Clone() }) }
+
+    fn SetRules(self, value cells.List<SmartRule>) void { self.cell.Edit(fn(&data smartRulesData) void capture(value) { data.rules = value.Clone() }) }
+
+    fn ToJson(self) String {
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        b.SetMemberName("match")
+        b.AddStringValue("all" if self.MatchAll() else "any")
+        b.SetMemberName("rules")
+        b.BeginArray()
+        for r in self.Rules().Items() {
+            b.BeginObject()
+            b.SetMemberName("field")
+            b.AddStringValue(r.Field())
+            b.SetMemberName("op")
+            b.AddStringValue(r.Op())
+            b.SetMemberName("value")
+            b.AddStringValue(r.Value())
+            b.EndObject()
+        }
+        b.EndArray()
+        b.EndObject()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(b.GetRoot())
+        return gen.ToData()
+    }
+
+    fn Matches(self, r PhotoRecord, catalog Catalog) bool {
+        if self.Rules().Size() == 0 return false
+        for rule in self.Rules().Items() {
+            const ok = SmartRulesRuleMatches(rule, r, catalog)
+            if self.MatchAll() && !ok return false
+            if !self.MatchAll() && ok return true
+        }
+        return self.MatchAll()
+    }
+}
+
+fn NoSmartRules() SmartRules { SmartRules { cell = cells.NullCell<smartRulesData>() } }
+
+fn smartRulesFields() smartRulesData {
+
+    smartRulesData {
+        matchAll = true
+        rules = cells.Handles<SmartRule>()
+    }
+}
+
+fn freshSmartRules() SmartRules {
+
+    SmartRules { cell = cells.NewCell(smartRulesFields()) }
+}
+
+fn NewSmartRules() SmartRules {
+    const made = freshSmartRules()
+    made
+}
+
+@threadlocal
+var smartRulesFieldsKept cells.List<String> = cells.TextsOf(["rating", "flag", "label", "keyword", "camera", "lens", "date", "text", "kind", "edited", "folder", "gps", "person"])
+
+fn SmartRulesFields() cells.List<String> { smartRulesFieldsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn SmartRulesFieldTitle(field String) String {
+    if field == "rating" return i18n.TrIn("singularity-photos", "Rating")
+    if field == "flag" return i18n.TrIn("singularity-photos", "Flag")
+    if field == "label" return i18n.TrIn("singularity-photos", "Color Label")
+    if field == "keyword" return i18n.TrIn("singularity-photos", "Keyword")
+    if field == "camera" return i18n.TrIn("singularity-photos", "Camera")
+    if field == "lens" return i18n.TrIn("singularity-photos", "Lens")
+    if field == "date" return i18n.TrIn("singularity-photos", "Capture Date")
+    if field == "text" return i18n.TrIn("singularity-photos", "Any Text")
+    if field == "kind" return i18n.TrIn("singularity-photos", "File Type")
+    if field == "edited" return i18n.TrIn("singularity-photos", "Edited")
+    if field == "folder" return i18n.TrIn("singularity-photos", "Folder")
+    if field == "person" return i18n.TrIn("singularity-photos", "Person")
+    return i18n.TrIn("singularity-photos", "Has Location")
+}
+
+fn SmartRulesOpsFor(field String) cells.List<String> {
+    if field == "rating" return cells.TextsOf([">=", "<=", "==", "!="])
+    if field == "date" return cells.TextsOf(["within-days", "after", "before"])
+    if field == "camera" || field == "lens" || field == "text" || field == "folder" || field == "person" || field == "keyword" {
+        return cells.TextsOf(["contains", "is", "not"])
+    }
+    return cells.TextsOf(["is", "not"])
+}
+
+fn SmartRulesOpTitle(op String) String {
+    if op == ">=" return i18n.TrIn("singularity-photos", "is at least")
+    if op == "<=" return i18n.TrIn("singularity-photos", "is at most")
+    if op == "==" return i18n.TrIn("singularity-photos", "is")
+    if op == "!=" return i18n.TrIn("singularity-photos", "is not")
+    if op == "within-days" return i18n.TrIn("singularity-photos", "is in the last (days)")
+    if op == "after" return i18n.TrIn("singularity-photos", "is after")
+    if op == "before" return i18n.TrIn("singularity-photos", "is before")
+    if op == "contains" return i18n.TrIn("singularity-photos", "contains")
+    if op == "not" return i18n.TrIn("singularity-photos", "is not")
+    return i18n.TrIn("singularity-photos", "is")
+}
+
+fn SmartRulesParse(jsonValue String) SmartRules {
+    const rules = NewSmartRules()
+    if cells.Strip(jsonValue) == "" return rules
+    var failure Option<values.Fault> = .None
+    while true {
+        const parser = jsondoc.NewParser()
+        const got = parser.LoadFromData(jsonValue) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const root = parser.GetRoot()
+        if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return rules
+        const o = root.GetObject()
+        if o.HasMember("match") {
+            rules.SetMatchAll(o.GetStringMember("match") != "any")
+        }
+        if o.HasMember("rules") {
+            const rules2 = rules.Clone()
+            o.GetArrayMember("rules").ForeachElement(fn(a jsondoc.Array, i u32, e jsondoc.Node) void capture($rules2) {
+                if e.GetNodeType() != jsondoc.NodeType.Object return
+                const ro = e.GetObject()
+                var v Option<String> = .Some("")
+                if ro.HasMember("value") {
+                    const vn = ro.GetMember("value")
+                    v = vn.GetString() if vn.GetValueKind() == jsondoc.ValueKind.Text else .Some(values.General(model.JsonDouble(vn), 6))
+                }
+                rules2.Rules().Add(NewSmartRule(ro.GetStringMember("field") if ro.HasMember("field") else "rating", ro.GetStringMember("op") if ro.HasMember("op") else "is", cells.OrEmpty(v)))
+            })
+        }
+        break
+    }
+    return rules
+}
+
+fn SmartRulesTextOp(op String, subject String, valueValue String) bool {
+    const s = values.Down(subject)
+    const v = values.Down(valueValue)
+    if op == "is" return s == v
+    if op == "not" return s != v && !strings.Contains(s, v)
+    return strings.Contains(s, v)
+}
+
+fn SmartRulesParseDate(v String) platform.DateTime {
+    const parts = cells.Split(v, "-", 0)
+    if parts.Size() < 1 return platform.NoDateTime()
+    const y = numeric.ParseInt(parts.At(0))
+    const m = numeric.ParseInt(parts.At(1)) if parts.Size() > 1 else 1
+    const d = numeric.ParseInt(parts.At(2)) if parts.Size() > 2 else 1
+    if y <= 0 return platform.NoDateTime()
+    return platform.DateTimeLocal(y, numeric.ClampInt(m, 1, 12), numeric.ClampInt(d, 1, 31), 0, 0, 0.0)
+}
+
+fn SmartRulesRuleMatches(rule SmartRule, r PhotoRecord, catalog Catalog) bool {
+    const subject = rule.Field()
+    if subject == "rating" {
+        const v = numeric.ParseInt(rule.Value())
+        const subject2 = rule.Op()
+        if subject2 == "<=" return r.Rating() <= v
+        if subject2 == "==" return r.Rating() == v
+        if subject2 == "!=" return r.Rating() != v
+        return r.Rating() >= v
+    }
+    if subject == "flag" {
+        const f = 1 if rule.Value() == "pick" else (-1 if rule.Value() == "reject" else 0)
+        return r.Flag() != f if rule.Op() == "not" else r.Flag() == f
+    }
+    if subject == "label" {
+        const want = "" if rule.Value() == "none" else rule.Value()
+        return r.Label() != want if rule.Op() == "not" else r.Label() == want
+    }
+    if subject == "keyword" {
+        var any = false
+        for id in r.Keywords().Keys().Items() {
+            const k = values.ValueOr<KeywordRecord>(catalog.Keywords().Get(id), NoKeywordRecord())
+            if k.IsNull() continue
+            const path = catalog.KeywordPath(id)
+            if rule.Op() == "is" && (values.Down(k.Name()) == values.Down(rule.Value()) || values.Down(path) == values.Down(rule.Value())) {
+                any = true
+            } else {
+                if rule.Op() != "is" && (strings.Contains(values.Down(path), values.Down(rule.Value())) || strings.Contains(values.Down(k.Synonyms()), values.Down(rule.Value()))) {
+                    any = true
+                }
+            }
+        }
+        return !any if rule.Op() == "not" else any
+    }
+    if subject == "camera" return SmartRulesTextOp(rule.Op(), r.Camera(), rule.Value())
+    if subject == "lens" return SmartRulesTextOp(rule.Op(), r.Lens(), rule.Value())
+    if subject == "folder" return SmartRulesTextOp(rule.Op(), values.DirectoryName(r.Path()), rule.Value())
+    if subject == "text" {
+        const hit = LibraryFilterTextMatches(r, catalog, rule.Value())
+        return !hit if rule.Op() == "not" else hit
+    }
+    if subject == "kind" {
+        const same = r.IsVirtualCopy() if rule.Value() == "virtual" else r.Kind() == rule.Value()
+        return !same if rule.Op() == "not" else same
+    }
+    if subject == "edited" {
+        const wantEdited = rule.Value() != "false"
+        return r.Edited() != wantEdited if rule.Op() == "not" else r.Edited() == wantEdited
+    }
+    if subject == "person" {
+        var seen = false
+        for f in catalog.Faces().Values().Items() {
+            if f.PhotoId() != r.IdValue() || f.PersonId() == 0 continue
+            const p = values.ValueOr<PersonRecord>(catalog.People().Get(f.PersonId()), NoPersonRecord())
+            if p.IsNull() continue
+            const pn = values.Down(p.Name())
+            const v = values.Down(rule.Value())
+            if pn == v if rule.Op() == "is" else (strings.Contains(pn, v) if rule.Op() == "contains" else pn == v) {
+                seen = true
+            }
+        }
+        return !seen if rule.Op() == "not" else seen
+    }
+    if subject == "gps" {
+        const wantGps = rule.Value() != "false"
+        return r.HasGps() != wantGps if rule.Op() == "not" else r.HasGps() == wantGps
+    }
+    if subject == "date" {
+        if r.Captured() <= 0 return false
+        if rule.Op() == "within-days" {
+            const days = numeric.ParseInt64(rule.Value())
+            const now = values.RealMicros() / 1000000
+            return now - r.Captured() <= days * 86400
+        }
+        const d = SmartRulesParseDate(rule.Value())
+        if d.IsNull() return false
+        return r.Captured() < d.ToUnix() if rule.Op() == "before" else r.Captured() >= d.ToUnix()
+    }
+    if subject != "rating" && subject != "flag" && subject != "label" && subject != "keyword" && subject != "camera" && subject != "lens" && subject != "folder" && subject != "text" && subject != "kind" && subject != "edited" && subject != "person" && subject != "gps" && subject != "date" {
+        return false
+    }
+}

@@ -1,0 +1,857 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.sqlite
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+struct folderRemoteData {
+    root String
+}
+
+struct FolderRemote implements cells.Handle<FolderRemote> {
+    base SyncRemote
+    cell cells.Cell<folderRemoteData>
+
+    fn Clone(self) FolderRemote { FolderRemote { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other FolderRemote) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Root(self) String { cells.Read(self.cell, fn(data folderRemoteData) String { strings.Copy(data.root) }) }
+
+    fn SetRoot(self, value String) void { self.cell.Edit(fn(&data folderRemoteData) void capture(value) { data.root = strings.Copy(value) }) }
+
+    fn IdValue(self) String {
+        return "folder:" + self.Root()
+    }
+
+    fn Walk(self, dir platform.File, prefix String, outMap cells.Map<String, String>) Result<bool, values.Fault> {
+        const got = platform.EnumerateChildren(dir, false) else fault { return .Err(fault) }
+        const e = got.Clone()
+        var info = platform.NoFileInfo()
+        while true {
+            info = e.NextFile()
+            if !(!info.IsNull()) break
+            const name = info.GetName()
+            const child = dir.GetChild(name)
+            const rel = strings.Copy(name) if prefix == "" else prefix + "/" + name
+            if info.GetFileType() == platform.FileKind.Directory {
+                const done = self.Walk(child, rel, outMap) else fault { return .Err(fault) }
+                discard done
+            } else {
+                if !strings.EndsWith(name, ".part") {
+                    outMap.Set(strings.Copy(rel), SyncEngineHashFile(child))
+                }
+            }
+        }
+        .Ok(true)
+    }
+
+    fn List(self, cancellable streams.Cancellable) Result<cells.Map<String, String>, values.Fault> {
+        const map = cells.TextTable()
+        const dir = platform.FileForPath(self.Root())
+        if dir.QueryExists() {
+            const done = self.Walk(dir, "", map) else fault { return .Err(fault) }
+            discard done
+        }
+        return .Ok(map)
+    }
+
+    fn Download(self, name String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        var data = values.NoOctets()
+        const got = values.ReadFile(values.JoinPath([self.Root(), strings.Copy(name)])) else fault { return .Err(fault) }
+        data = got.Clone()
+        return .Ok(data.Copy())
+    }
+
+    fn Upload(self, name String, data values.Octets, cancellable streams.Cancellable) Result<String, values.Fault> {
+        const path = values.JoinPath([self.Root(), strings.Copy(name)])
+        discard values.MakeDirectories(values.DirectoryName(path))
+        const done = values.WriteFile(path + ".part", data) else fault { return .Err(fault) }
+        discard done
+        discard values.RenameFile(path + ".part", path)
+        return .Ok(SyncEngineHashBytes(data))
+    }
+}
+
+fn NoFolderRemote() FolderRemote { FolderRemote { base = NoSyncRemote() cell = cells.NullCell<folderRemoteData>() } }
+
+fn folderRemoteFields() folderRemoteData {
+
+    folderRemoteData {
+        root = ""
+    }
+}
+
+fn freshFolderRemote() FolderRemote {
+    const cell0 = cells.NewCell(folderRemoteFields())
+    FolderRemote { base = SyncRemote { cell = cells.NewCell(syncRemoteFields()) sort = .FolderRemote(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewFolderRemote(root String) FolderRemote {
+    const made = freshFolderRemote()
+    made.SetRoot(strings.Copy(root))
+    made
+}
+
+struct davRemoteData {
+    dav WebDav
+    ident String
+}
+
+struct DavRemote implements cells.Handle<DavRemote> {
+    base SyncRemote
+    cell cells.Cell<davRemoteData>
+
+    fn Clone(self) DavRemote { DavRemote { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other DavRemote) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Dav(self) WebDav { cells.Read(self.cell, fn(data davRemoteData) WebDav { data.dav.Clone() }) }
+
+    fn SetDav(self, value WebDav) void { self.cell.Edit(fn(&data davRemoteData) void capture(value) { data.dav = value.Clone() }) }
+
+    fn Ident(self) String { cells.Read(self.cell, fn(data davRemoteData) String { strings.Copy(data.ident) }) }
+
+    fn SetIdent(self, value String) void { self.cell.Edit(fn(&data davRemoteData) void capture(value) { data.ident = strings.Copy(value) }) }
+
+    fn IdValue(self) String {
+        return self.Ident()
+    }
+
+    fn List(self, cancellable streams.Cancellable) Result<cells.Map<String, String>, values.Fault> {
+        const got = self.Dav().List(cancellable) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn Download(self, name String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.Dav().Get(name, cancellable) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn Upload(self, name String, data values.Octets, cancellable streams.Cancellable) Result<String, values.Fault> {
+        const got = self.Dav().Put(name, data, true, cancellable) else fault { return .Err(fault) }
+        return .Ok(strings.Copy(got))
+    }
+}
+
+fn NoDavRemote() DavRemote { DavRemote { base = NoSyncRemote() cell = cells.NullCell<davRemoteData>() } }
+
+fn davRemoteFields() davRemoteData {
+
+    davRemoteData {
+        dav = NoWebDav()
+        ident = ""
+    }
+}
+
+fn freshDavRemote() DavRemote {
+    const cell0 = cells.NewCell(davRemoteFields())
+    DavRemote { base = SyncRemote { cell = cells.NewCell(syncRemoteFields()) sort = .DavRemote(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewDavRemote(dav WebDav, ident String) DavRemote {
+    const made = freshDavRemote()
+    made.SetDav(dav.Clone())
+    made.SetIdent(strings.Copy(ident))
+    made
+}
+
+fn DavRemoteForAccount(account sinty.Account) DavRemote {
+    return NewDavRemote(WebDavForAccount(account, "Singularity Photos/Sync"), "dav:" + account.Id())
+}
+
+struct syncReportData {
+    pushed i32
+    pulled i32
+    conflicts i32
+    unchanged i32
+    errors cells.List<String>
+}
+
+struct SyncReport implements cells.Handle<SyncReport> {
+    cell cells.Cell<syncReportData>
+
+    fn Clone(self) SyncReport { SyncReport { cell = self.cell.Clone() } }
+
+    fn Same(self, other SyncReport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Pushed(self) i32 { cells.Read(self.cell, fn(data syncReportData) i32 { data.pushed }) }
+
+    fn SetPushed(self, value i32) void { self.cell.Edit(fn(&data syncReportData) void capture(value) { data.pushed = value }) }
+
+    fn Pulled(self) i32 { cells.Read(self.cell, fn(data syncReportData) i32 { data.pulled }) }
+
+    fn SetPulled(self, value i32) void { self.cell.Edit(fn(&data syncReportData) void capture(value) { data.pulled = value }) }
+
+    fn Conflicts(self) i32 { cells.Read(self.cell, fn(data syncReportData) i32 { data.conflicts }) }
+
+    fn SetConflicts(self, value i32) void { self.cell.Edit(fn(&data syncReportData) void capture(value) { data.conflicts = value }) }
+
+    fn Unchanged(self) i32 { cells.Read(self.cell, fn(data syncReportData) i32 { data.unchanged }) }
+
+    fn SetUnchanged(self, value i32) void { self.cell.Edit(fn(&data syncReportData) void capture(value) { data.unchanged = value }) }
+
+    fn Errors(self) cells.List<String> { cells.Read(self.cell, fn(data syncReportData) cells.List<String> { data.errors.Clone() }) }
+
+    fn SetErrors(self, value cells.List<String>) void { self.cell.Edit(fn(&data syncReportData) void capture(value) { data.errors = value.Clone() }) }
+}
+
+fn NoSyncReport() SyncReport { SyncReport { cell = cells.NullCell<syncReportData>() } }
+
+fn syncReportFields() syncReportData {
+
+    syncReportData {
+        pushed = 0
+        pulled = 0
+        conflicts = 0
+        unchanged = 0
+        errors = cells.Texts()
+    }
+}
+
+fn freshSyncReport() SyncReport {
+
+    SyncReport { cell = cells.NewCell(syncReportFields()) }
+}
+
+fn NewSyncReport() SyncReport {
+    const made = freshSyncReport()
+    made
+}
+
+struct syncEngineData {
+    stateValue jsondoc.Object
+    root String
+    remote SyncRemote
+    originals bool
+    catalogSnapshot bool
+    deviceName String
+    catalogPath String
+}
+
+struct SyncEngine implements cells.Handle<SyncEngine> {
+    cell cells.Cell<syncEngineData>
+
+    fn Clone(self) SyncEngine { SyncEngine { cell = self.cell.Clone() } }
+
+    fn Same(self, other SyncEngine) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn State(self) jsondoc.Object { cells.Read(self.cell, fn(data syncEngineData) jsondoc.Object { data.stateValue.Clone() }) }
+
+    fn SetState(self, value jsondoc.Object) void { self.cell.Edit(fn(&data syncEngineData) void capture(value) { data.stateValue = value.Clone() }) }
+
+    fn Root(self) String { cells.Read(self.cell, fn(data syncEngineData) String { strings.Copy(data.root) }) }
+
+    fn SetRoot(self, value String) void { self.cell.Edit(fn(&data syncEngineData) void capture(value) { data.root = strings.Copy(value) }) }
+
+    fn Remote(self) SyncRemote { cells.Read(self.cell, fn(data syncEngineData) SyncRemote { data.remote.Clone() }) }
+
+    fn SetRemote(self, value SyncRemote) void { self.cell.Edit(fn(&data syncEngineData) void capture(value) { data.remote = value.Clone() }) }
+
+    fn Originals(self) bool { cells.Read(self.cell, fn(data syncEngineData) bool { data.originals }) }
+
+    fn SetOriginals(self, value bool) void { self.cell.Edit(fn(&data syncEngineData) void capture(value) { data.originals = value }) }
+
+    fn CatalogSnapshot(self) bool { cells.Read(self.cell, fn(data syncEngineData) bool { data.catalogSnapshot }) }
+
+    fn SetCatalogSnapshot(self, value bool) void { self.cell.Edit(fn(&data syncEngineData) void capture(value) { data.catalogSnapshot = value }) }
+
+    fn DeviceName(self) String { cells.Read(self.cell, fn(data syncEngineData) String { strings.Copy(data.deviceName) }) }
+
+    fn SetDeviceName(self, value String) void { self.cell.Edit(fn(&data syncEngineData) void capture(value) { data.deviceName = strings.Copy(value) }) }
+
+    fn CatalogPath(self) String { cells.Read(self.cell, fn(data syncEngineData) String { strings.Copy(data.catalogPath) }) }
+
+    fn SetCatalogPath(self, value String) void { self.cell.Edit(fn(&data syncEngineData) void capture(value) { data.catalogPath = strings.Copy(value) }) }
+
+    fn StatePath(self) String {
+        const forced = values.EnvironmentText("SINGULARITY_PHOTOS_SYNC_DIR")
+        const dir = cells.CopyOption(forced) if !forced.IsNone() && !cells.IsText(forced, "") else .Some(values.JoinPath([values.UserDataDirectory(), "singularity-photos", "sync"]))
+        return values.JoinPath([cells.OrEmpty(dir), cells.Substring(platform.ComputeForText(platform.ChecksumType.Sha1, self.Remote().IdValue() + "\n" + self.Root()), 0, 16) + ".json"])
+    }
+
+    fn LoadState(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            var text Option<String> = .None
+            const got = values.ReadFile(self.StatePath()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            if parser.GetRoot().GetNodeType() == jsondoc.NodeType.Object {
+                self.SetState(parser.GetRoot().GetObject())
+            }
+            break
+        }
+    }
+
+    fn SaveState(self) Result<bool, values.Fault> {
+        const p = self.StatePath()
+        discard values.MakeDirectories(values.DirectoryName(p))
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(self.State())
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(node)
+        const done = values.WriteFile(p + ".part", values.OctetsOfText(gen.ToData())) else fault { return .Err(fault) }
+        discard done
+        discard values.RenameFile(p + ".part", p)
+        .Ok(true)
+    }
+
+    fn BaseOf(self, key String, &local String, &remoteTag String) void {
+        local = ""
+        remoteTag = ""
+        if !self.State().HasMember(key) return
+        const o = self.State().GetObjectMember(key)
+        local = o.GetStringMemberWithDefault("local", "")
+        remoteTag = o.GetStringMemberWithDefault("remote", "")
+    }
+
+    fn SetBase(self, key String, local String, remoteTag String) void {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("local", local)
+        o.SetStringMember("remote", remoteTag)
+        self.State().SetObjectMember(key, o)
+    }
+
+    fn Collect(self, dir platform.File, prefix String, outList cells.List<String>) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.EnumerateChildren(dir, false) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const e = got.Clone()
+            var info = platform.NoFileInfo()
+            while true {
+                info = e.NextFile()
+                if !(!info.IsNull()) break
+                const name = info.GetName()
+                if strings.StartsWith(name, ".") continue
+                const rel = strings.Copy(name) if prefix == "" else prefix + "/" + name
+                if info.GetFileType() == platform.FileKind.Directory {
+                    self.Collect(dir.GetChild(name), rel, outList)
+                } else {
+                    if model.IsSupportedName(name) {
+                        outList.Add(strings.Copy(rel))
+                    }
+                }
+            }
+            break
+        }
+    }
+
+    fn Photo(self, rel String) platform.File {
+        return platform.FileForPath(values.JoinPath([self.Root(), strings.Copy(rel)]))
+    }
+
+    fn LocalFile(self, meta bool, rel String) platform.File {
+        return model.XmpSidecarFind(self.Photo(rel)) if meta else model.EditStoreFindSidecar(self.Photo(rel), "")
+    }
+
+    fn LocalBytes(self, meta bool, rel String) values.Octets {
+        const f = self.LocalFile(meta, rel)
+        if f.IsNull() return values.NoOctets()
+        var failure Option<values.Fault> = .None
+        while true {
+            var data = values.NoOctets()
+            const got = values.ReadFile(cells.OrEmpty(f.GetPath())) else fault {
+                failure = .Some(fault)
+                break
+            }
+            data = got.Clone()
+            return data.Copy()
+        }
+        match failure {
+            Some(e): {
+                return values.NoOctets()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn WriteLocal(self, meta bool, rel String, data values.Octets) Result<bool, values.Fault> {
+        if meta {
+            const found = self.LocalFile(true, rel)
+            const target = found.Clone() if !found.IsNull() else model.Beside(self.Photo(rel))
+            discard values.MakeDirectories(cells.OrEmpty(target.GetParent().GetPath()))
+            const done = values.WriteFile(cells.OrEmpty(target.GetPath()) + ".part", data) else fault { return .Err(fault) }
+            discard done
+            discard values.RenameFile(cells.OrEmpty(target.GetPath()) + ".part", cells.OrEmpty(target.GetPath()))
+            return .Ok(true)
+        }
+        const sb = cells.NewWriter()
+        sb.Append(cells.Substring(data.Text(), 0, values.IntOfI64(i64.From(data.Size()))))
+        const got = model.EditParamsFromJson(sb.Text()) else fault { return .Err(fault) }
+        const got2 = model.EditStoreSave(self.Photo(rel), got, "") else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn KeepConflict(self, meta bool, rel String, local values.Octets) void {
+        const f = self.Photo(rel)
+        const suffix = ".xmp" if meta else ".edit.json"
+        const target = values.JoinPath([values.DirectoryName(cells.OrEmpty(f.GetPath())), "." + cells.OrEmpty(f.GetBasename()) + ".conflict-" + platform.DateTimeNowLocal().Format("%Y%m%d%H%M%S") + suffix])
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = values.WriteFile(target, local) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+    }
+
+    fn CatalogBackups(self, cancellable streams.Cancellable) Result<cells.List<String>, values.Fault> {
+        const list = cells.Texts()
+        const got = self.Remote().List(cancellable) else fault { return .Err(fault) }
+        const map = got.Clone()
+        for k in map.Keys().Items() {
+            if strings.StartsWith(k, "catalog/") && strings.EndsWith(k, ".db") {
+                list.Add(cells.Substring(k, 8, cells.Length(k) - 11))
+            }
+        }
+        list.Sort(strings.Compare)
+        return .Ok(list)
+    }
+
+    fn RestoreCatalog(self, device String, targetPath String, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const got = self.Remote().Download("catalog/" + values.Replaced(device, "/", "_") + ".db", cancellable) else fault { return .Err(fault) }
+        const data = got.Clone()
+        discard values.MakeDirectories(values.DirectoryName(targetPath))
+        if values.FileExists(targetPath) {
+            discard values.RenameFile(targetPath, targetPath + ".before-restore")
+        }
+        const done = values.WriteFile(targetPath + ".part", data) else fault { return .Err(fault) }
+        discard done
+        discard values.RenameFile(targetPath + ".part", targetPath)
+        .Ok(true)
+    }
+
+    fn Sync(self, cancellable streams.Cancellable) Result<SyncReport, values.Fault> {
+        const report = NewSyncReport()
+        const got = self.Remote().List(cancellable) else fault { return .Err(fault) }
+        const remoteMap = got.Clone()
+        const photos = cells.Texts()
+        self.Collect(platform.FileForPath(self.Root()), "", photos)
+        if self.Originals() {
+            for rel in photos.Items() {
+                if !cancellable.IsNull() && cancellable.IsCancelled() break
+                const key = "originals/" + rel
+                if remoteMap.Has(key) continue
+                var failure Option<values.Fault> = .None
+                while true {
+                    var data = values.NoOctets()
+                    const got2 = values.ReadFile(cells.OrEmpty(self.Photo(rel).GetPath())) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    data = got2.Clone()
+                    const got3 = self.Remote().Upload(key, data.Copy(), cancellable) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    report.SetPushed(report.Pushed() + 1)
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        report.Errors().Add(rel + ": " + e.Message)
+                    }
+                    None: {}
+                }
+            }
+            for key in remoteMap.Keys().Items() {
+                if !strings.StartsWith(key, "originals/") continue
+                const rel2 = cells.Substring(key, 10, -1)
+                const target = self.Photo(rel2)
+                if target.QueryExists() continue
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got2 = self.Remote().Download(key, cancellable) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    var data = got2.Clone()
+                    discard values.MakeDirectories(values.DirectoryName(cells.OrEmpty(target.GetPath())))
+                    const done = values.WriteFile(cells.OrEmpty(target.GetPath()), data) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    discard done
+                    report.SetPulled(report.Pulled() + 1)
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        report.Errors().Add(rel2 + ": " + e.Message)
+                    }
+                    None: {}
+                }
+            }
+        }
+        photos.Clear()
+        self.Collect(platform.FileForPath(self.Root()), "", photos)
+        const keys = cells.TextSet().Ordered(cells.CompareTexts)
+        for rel in photos.Items() {
+            discard keys.Add("edits/" + rel + ".edit.json")
+            discard keys.Add("meta/" + rel + ".xmp")
+        }
+        for k in remoteMap.Keys().Items() {
+            if strings.StartsWith(k, "edits/") || strings.StartsWith(k, "meta/") {
+                discard keys.Add(strings.Copy(k))
+            }
+        }
+        const untagged = cells.Texts()
+        for key in keys.Keys().Items() {
+            if !cancellable.IsNull() && cancellable.IsCancelled() break
+            const meta = strings.StartsWith(key, "meta/")
+            const rel2 = cells.Substring(key, 5, cells.Length(key) - 5 - 4) if meta else cells.Substring(key, 6, cells.Length(key) - 6 - 10)
+            if !self.Photo(rel2).QueryExists() continue
+            const local = self.LocalBytes(meta, rel2)
+            const lh = SyncEngineHashBytes(local) if !local.IsNull() else ""
+            const rt = remoteMap.Get(key) if remoteMap.Has(key) else .Some("")
+            var bl Option<String> = .None
+            var br Option<String> = .None
+            var result String = ""
+            var result2 String = ""
+            self.BaseOf(key, &result, &result2)
+            bl = .Some(strings.Copy(result))
+            br = .Some(strings.Copy(result2))
+            const localChanged = !cells.IsText(bl, lh)
+            const remoteChanged = !cells.SameOption(rt, br)
+            var failure Option<values.Fault> = .None
+            var failureContinue = false
+            while true {
+                if !localChanged && !remoteChanged {
+                    report.SetUnchanged(report.Unchanged() + 1)
+                } else {
+                    if localChanged && !remoteChanged {
+                        if local.IsNull() {
+                            report.SetUnchanged(report.Unchanged() + 1)
+                            failureContinue = true
+                            break
+                        }
+                        const got2 = self.Remote().Upload(key, local, cancellable) else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                        const tag = strings.Copy(got2)
+                        if tag == "" {
+                            untagged.Add(strings.Copy(key))
+                        }
+                        self.SetBase(key, lh, tag)
+                        report.SetPushed(report.Pushed() + 1)
+                    } else {
+                        if !localChanged && remoteChanged {
+                            if cells.IsText(rt, "") {
+                                self.SetBase(key, lh, cells.OrEmpty(rt))
+                                failureContinue = true
+                                break
+                            }
+                            const got2 = self.Remote().Download(key, cancellable) else fault {
+                                failure = .Some(fault)
+                                break
+                            }
+                            var data = got2.Clone()
+                            const done = self.WriteLocal(meta, rel2, data) else fault {
+                                failure = .Some(fault)
+                                break
+                            }
+                            discard done
+                            const now = self.LocalBytes(meta, rel2)
+                            self.SetBase(key, SyncEngineHashBytes(now) if !now.IsNull() else "", cells.OrEmpty(rt))
+                            report.SetPulled(report.Pulled() + 1)
+                        } else {
+                            if !cells.IsText(rt, "") {
+                                const got2 = self.Remote().Download(key, cancellable) else fault {
+                                    failure = .Some(fault)
+                                    break
+                                }
+                                var data = got2.Clone()
+                                if !local.IsNull() && SyncEngineHashBytes(data) == lh {
+                                    self.SetBase(key, lh, cells.OrEmpty(rt))
+                                    report.SetUnchanged(report.Unchanged() + 1)
+                                    failureContinue = true
+                                    break
+                                }
+                                if !local.IsNull() {
+                                    self.KeepConflict(meta, rel2, local)
+                                }
+                                const done = self.WriteLocal(meta, rel2, data) else fault {
+                                    failure = .Some(fault)
+                                    break
+                                }
+                                discard done
+                                const now = self.LocalBytes(meta, rel2)
+                                self.SetBase(key, SyncEngineHashBytes(now) if !now.IsNull() else "", cells.OrEmpty(rt))
+                                report.SetConflicts(report.Conflicts() + 1)
+                            } else {
+                                if !local.IsNull() {
+                                    const got2 = self.Remote().Upload(key, local, cancellable) else fault {
+                                        failure = .Some(fault)
+                                        break
+                                    }
+                                    const tag = strings.Copy(got2)
+                                    if tag == "" {
+                                        untagged.Add(strings.Copy(key))
+                                    }
+                                    self.SetBase(key, lh, tag)
+                                    report.SetPushed(report.Pushed() + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+                break
+            }
+            if failureContinue {
+                continue
+            }
+            match failure {
+                Some(e): {
+                    report.Errors().Add(rel2 + ": " + e.Message)
+                }
+                None: {}
+            }
+        }
+        if untagged.Size() > 0 {
+            const got2 = self.Remote().List(cancellable) else fault { return .Err(fault) }
+            const fresh = got2.Clone()
+            for key2 in untagged.Items() {
+                var bl Option<String> = .None
+                var br Option<String> = .None
+                var result String = ""
+                var result2 String = ""
+                self.BaseOf(key2, &result, &result2)
+                bl = .Some(strings.Copy(result))
+                br = .Some(strings.Copy(result2))
+                if fresh.Has(key2) {
+                    self.SetBase(key2, cells.OrEmpty(bl), cells.OrEmpty(fresh.Get(key2)))
+                }
+            }
+        }
+        if self.CatalogSnapshot() && values.IsRegularFile(self.CatalogPath()) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const snap = values.JoinPath([values.DirectoryName(self.CatalogPath()), ".sync-snapshot.db"])
+                discard values.RemoveFile(snap)
+                var db = sqlite.NilDatabase()
+                var made = sqlite.NilDatabase()
+                const code = sqlite.OpenV2(self.CatalogPath(), &made, sqlite.OpenReadOnly(), "")
+                db = made.Clone()
+                if code == sqlite.Ok() {
+                    const escaped = values.Replaced(snap, "'", "''")
+                    if db.Exec("VACUUM INTO '" + escaped + "'") == sqlite.Ok() {
+                        var data = values.NoOctets()
+                        const got2 = values.ReadFile(snap) else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                        data = got2.Clone()
+                        const safe = values.Replaced(self.DeviceName(), "/", "_")
+                        const got3 = self.Remote().Upload("catalog/" + safe + ".db", data.Copy(), cancellable) else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                    }
+                }
+                discard values.RemoveFile(snap)
+                break
+            }
+            match failure {
+                Some(e): {
+                    report.Errors().Add(i18n.Fill1(i18n.TrIn("singularity-photos", "Catalog: %s"), e.Message))
+                }
+                None: {}
+            }
+        }
+        const done = self.SaveState() else fault { return .Err(fault) }
+        discard done
+        return .Ok(report)
+    }
+}
+
+fn NoSyncEngine() SyncEngine { SyncEngine { cell = cells.NullCell<syncEngineData>() } }
+
+fn syncEngineFields() syncEngineData {
+
+    syncEngineData {
+        stateValue = jsondoc.NewObject()
+        root = ""
+        remote = NoSyncRemote()
+        originals = false
+        catalogSnapshot = true
+        deviceName = unported("output_sync_engine:98", "function GLib.Environment.get_host_name")
+        catalogPath = CatalogDefaultPath()
+    }
+}
+
+fn freshSyncEngine() SyncEngine {
+
+    SyncEngine { cell = cells.NewCell(syncEngineFields()) }
+}
+
+fn NewSyncEngine(root String, remote SyncRemote) SyncEngine {
+    const made = freshSyncEngine()
+    made.SetRoot(strings.Copy(root))
+    made.SetRemote(remote.Clone())
+    made.LoadState()
+    made
+}
+
+fn SyncEngineHashBytes(b values.Octets) String {
+    return platform.ComputeForOctets(platform.ChecksumType.Sha256, b)
+}
+
+fn SyncEngineHashFile(f platform.File) String {
+    var failure Option<values.Fault> = .None
+    while true {
+        var data = values.NoOctets()
+        const got = values.ReadFile(cells.OrEmpty(f.GetPath())) else fault {
+            failure = .Some(fault)
+            break
+        }
+        data = got.Clone()
+        return platform.ComputeForOctets(platform.ChecksumType.Sha256, data)
+    }
+    match failure {
+        Some(e): {
+            return ""
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+struct syncRemoteData {
+    made bool
+}
+
+enum syncRemoteSort {
+    Plain
+    FolderRemote(cells.Cell<folderRemoteData>)
+    DavRemote(cells.Cell<davRemoteData>)
+}
+
+methods syncRemoteSort {
+    fn Clone(self) syncRemoteSort {
+        match self {
+            Plain: .Plain
+            FolderRemote(held): .FolderRemote(held.Clone())
+            DavRemote(held): .DavRemote(held.Clone())
+        }
+    }
+
+    fn asFolderRemote(self, node SyncRemote) FolderRemote {
+        match self {
+            FolderRemote(held): FolderRemote { base = node.Clone() cell = held.Clone() }
+            _: NoFolderRemote()
+        }
+    }
+
+    fn isFolderRemote(self) bool {
+        match self {
+            FolderRemote(_held): true
+            _: false
+        }
+    }
+
+    fn asDavRemote(self, node SyncRemote) DavRemote {
+        match self {
+            DavRemote(held): DavRemote { base = node.Clone() cell = held.Clone() }
+            _: NoDavRemote()
+        }
+    }
+
+    fn isDavRemote(self) bool {
+        match self {
+            DavRemote(_held): true
+            _: false
+        }
+    }
+}
+
+struct SyncRemote implements cells.Handle<SyncRemote> {
+    cell cells.Cell<syncRemoteData>
+    sort syncRemoteSort
+
+    fn Clone(self) SyncRemote { SyncRemote { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other SyncRemote) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        if self.IsDavRemote() return self.AsDavRemote().IdValue()
+        if self.IsFolderRemote() return self.AsFolderRemote().IdValue()
+        panic("abstract")
+    }
+
+    fn List(self, cancellable streams.Cancellable) Result<cells.Map<String, String>, values.Fault> {
+        if self.IsDavRemote() return self.AsDavRemote().List(cancellable)
+        if self.IsFolderRemote() return self.AsFolderRemote().List(cancellable)
+        panic("abstract")
+    }
+
+    fn Download(self, name String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        if self.IsDavRemote() return self.AsDavRemote().Download(name, cancellable)
+        if self.IsFolderRemote() return self.AsFolderRemote().Download(name, cancellable)
+        panic("abstract")
+    }
+
+    fn Upload(self, name String, data values.Octets, cancellable streams.Cancellable) Result<String, values.Fault> {
+        if self.IsDavRemote() return self.AsDavRemote().Upload(name, data, cancellable)
+        if self.IsFolderRemote() return self.AsFolderRemote().Upload(name, data, cancellable)
+        panic("abstract")
+    }
+
+    fn AsFolderRemote(self) FolderRemote { self.sort.asFolderRemote(self) }
+
+    fn IsFolderRemote(self) bool { self.sort.isFolderRemote() }
+
+    fn AsDavRemote(self) DavRemote { self.sort.asDavRemote(self) }
+
+    fn IsDavRemote(self) bool { self.sort.isDavRemote() }
+}
+
+fn NoSyncRemote() SyncRemote { SyncRemote { cell = cells.NullCell<syncRemoteData>() sort = .Plain } }
+
+fn syncRemoteFields() syncRemoteData {
+
+    syncRemoteData {
+        made = true
+    }
+}

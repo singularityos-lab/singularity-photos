@@ -1,0 +1,320 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.imaging
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import std.text as strings
+
+struct renderOptionsData {
+    options engine.RenderOptions
+}
+
+/// What a render does and how large it is, for several owners.
+struct RenderOptions implements cells.Handle<RenderOptions> {
+    cell cells.Cell<renderOptionsData>
+
+    fn Clone(self) RenderOptions { RenderOptions { cell = self.cell.Clone() } }
+
+    fn Same(self, other RenderOptions) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn plain(self) engine.RenderOptions { cells.Read(self.cell, fn(data renderOptionsData) engine.RenderOptions { data.options.Copy() }) }
+
+    fn MaxSide(self) i32 { self.plain().MaxSide }
+
+    fn SetMaxSide(self, value i32) void { self.cell.Edit(fn(&data renderOptionsData) void capture(value) { data.options.MaxSide = value }) }
+
+    fn Crop(self) bool { self.plain().Crop }
+
+    fn SetCrop(self, value bool) void { self.cell.Edit(fn(&data renderOptionsData) void capture(value) { data.options.Crop = value }) }
+
+    fn Color(self) bool { self.plain().Color }
+
+    fn SetColor(self, value bool) void { self.cell.Edit(fn(&data renderOptionsData) void capture(value) { data.options.Color = value }) }
+
+    fn Locals(self) bool { self.plain().Locals }
+
+    fn SetLocals(self, value bool) void { self.cell.Edit(fn(&data renderOptionsData) void capture(value) { data.options.Locals = value }) }
+
+    fn Spots(self) bool { self.plain().Spots }
+
+    fn SetSpots(self, value bool) void { self.cell.Edit(fn(&data renderOptionsData) void capture(value) { data.options.Spots = value }) }
+
+    fn Detail(self) bool { self.plain().Detail }
+
+    fn SetDetail(self, value bool) void { self.cell.Edit(fn(&data renderOptionsData) void capture(value) { data.options.Detail = value }) }
+
+    fn HighlightMode(self) String { cells.Read(self.cell, fn(data renderOptionsData) String { strings.Copy(data.options.HighlightMode) }) }
+
+    fn SetHighlightMode(self, value String) void { self.cell.Edit(fn(&data renderOptionsData) void capture(value) { data.options.HighlightMode = strings.Copy(value) }) }
+}
+
+fn NoRenderOptions() RenderOptions { RenderOptions { cell = cells.NullCell<renderOptionsData>() } }
+
+fn NewRenderOptions() RenderOptions { RenderOptions { cell = cells.NewCell<renderOptionsData>(renderOptionsData { options = engine.NewRenderOptions() }) } }
+
+/// Makes the options of a preview not larger than a side.
+fn NewRenderOptionsPreview(maxSide i32) RenderOptions {
+    RenderOptions { cell = cells.NewCell<renderOptionsData>(renderOptionsData { options = engine.PreviewOptions(maxSide) }) }
+}
+
+struct geometryMapData {
+    map engine.GeometryMap
+}
+
+/// Takes points between the photo of the file and the picture on screen, for several owners.
+struct GeometryMap implements cells.Handle<GeometryMap> {
+    cell cells.Cell<geometryMapData>
+
+    fn Clone(self) GeometryMap { GeometryMap { cell = self.cell.Clone() } }
+
+    fn Same(self, other GeometryMap) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn plain(self) engine.GeometryMap { cells.Read(self.cell, fn(data geometryMapData) engine.GeometryMap { data.map }) }
+
+    fn SourceWidth(self) i32 { self.plain().SourceWidth }
+
+    fn SourceHeight(self) i32 { self.plain().SourceHeight }
+
+    fn OrientedWidth(self) i32 { self.plain().OrientedWidth }
+
+    fn OrientedHeight(self) i32 { self.plain().OrientedHeight }
+
+    fn OutWidth(self) i32 { self.plain().OutWidth }
+
+    fn OutHeight(self) i32 { self.plain().OutHeight }
+
+    fn Scale(self) f64 { self.plain().Scale }
+
+    fn CropX(self) f64 { self.plain().CropX }
+
+    fn CropY(self) f64 { self.plain().CropY }
+
+    fn CropW(self) f64 { self.plain().CropW }
+
+    fn CropH(self) f64 { self.plain().CropH }
+
+    fn QuarterTurns(self) i32 { self.plain().QuarterTurns }
+
+    fn Flip(self) bool { self.plain().Flip }
+
+    fn Straighten(self) f64 { self.plain().Straighten }
+
+    fn StraightenScale(self) f64 { self.plain().StraightenScale }
+
+    fn HasHomography(self) bool { self.plain().HasHomography }
+
+    fn IsIdentity(self) bool { self.plain().IsIdentity() }
+
+    fn ToOriented(self, ox f64, oy f64, &px f64, &py f64) void {
+        const place = self.plain().ToOriented(ox, oy)
+        px = place.X
+        py = place.Y
+    }
+
+    fn OrientedToSource(self, px f64, py f64, &sx f64, &sy f64) void {
+        const place = self.plain().OrientedToSource(engine.Place { X = px Y = py })
+        sx = place.X
+        sy = place.Y
+    }
+
+    fn Map(self, ox f64, oy f64, &sx f64, &sy f64) void {
+        const place = self.plain().Map(ox, oy)
+        sx = place.X
+        sy = place.Y
+    }
+
+    fn SourceToOriented(self, sx f64, sy f64, &px f64, &py f64) void {
+        const place = self.plain().SourceToOriented(sx, sy)
+        px = place.X
+        py = place.Y
+    }
+
+    fn SourceToOutput(self, sx f64, sy f64, &ox f64, &oy f64) void {
+        const place = self.plain().SourceToOutput(sx, sy)
+        ox = place.X
+        oy = place.Y
+    }
+
+    fn Signature(self) String { self.plain().Signature() }
+}
+
+fn NoGeometryMap() GeometryMap { GeometryMap { cell = cells.NullCell<geometryMapData>() } }
+
+/// Shares a map of the engine.
+fn GeometryMapOf(map engine.GeometryMap) GeometryMap { GeometryMap { cell = cells.NewCell<geometryMapData>(geometryMapData { map = map }) } }
+
+fn NewGeometryMap(p EditParams, sw i32, sh i32, maxSide i32, crop bool) GeometryMap {
+    GeometryMapOf(engine.NewGeometryMap(plainParams(p), sw, sh, maxSide, crop))
+}
+
+struct developCacheData {
+    kept engine.DevelopCache
+}
+
+/// The steps of the last render, kept so that the next one starts where the settings differ.
+struct DevelopCache implements cells.Handle<DevelopCache> {
+    cell cells.Cell<developCacheData>
+
+    fn Clone(self) DevelopCache { DevelopCache { cell = self.cell.Clone() } }
+
+    fn Same(self, other DevelopCache) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Clear(self) void { self.cell.Edit(fn(&data developCacheData) void { data.kept = engine.NewDevelopCache() }) }
+
+    fn plain(self) engine.DevelopCache {
+        if self.IsNull() return engine.NewDevelopCache()
+        cells.Read(self.cell, fn(data developCacheData) engine.DevelopCache { data.kept.Share() })
+    }
+
+    fn keep(self, fresh engine.DevelopCache) void {
+        if self.IsNull() return
+        self.cell.Edit(fn(&data developCacheData) void capture(fresh) { data.kept = fresh.Share() })
+    }
+}
+
+fn NoDevelopCache() DevelopCache { DevelopCache { cell = cells.NullCell<developCacheData>() } }
+
+fn NewDevelopCache() DevelopCache { DevelopCache { cell = cells.NewCell<developCacheData>(developCacheData { kept = engine.NewDevelopCache() }) } }
+
+struct renderResultData {
+    image rasters.FloatImage
+    geometry GeometryMap
+    coords samples.Singles
+}
+
+/// A rendered picture, its geometry and where each of its points lies in the photo.
+struct RenderResult implements cells.Handle<RenderResult> {
+    cell cells.Cell<renderResultData>
+
+    fn Clone(self) RenderResult { RenderResult { cell = self.cell.Clone() } }
+
+    fn Same(self, other RenderResult) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Image(self) rasters.FloatImage { cells.Read(self.cell, fn(data renderResultData) rasters.FloatImage { data.image.Clone() }) }
+
+    fn SetImage(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data renderResultData) void capture(value) { data.image = value.Clone() }) }
+
+    fn Geometry(self) GeometryMap { cells.Read(self.cell, fn(data renderResultData) GeometryMap { data.geometry.Clone() }) }
+
+    fn SetGeometry(self, value GeometryMap) void { self.cell.Edit(fn(&data renderResultData) void capture(value) { data.geometry = value.Clone() }) }
+
+    fn Coords(self) samples.Singles { cells.Read(self.cell, fn(data renderResultData) samples.Singles { data.coords.Clone() }) }
+
+    fn SetCoords(self, value samples.Singles) void { self.cell.Edit(fn(&data renderResultData) void capture(value) { data.coords = value.Clone() }) }
+}
+
+fn NoRenderResult() RenderResult { RenderResult { cell = cells.NullCell<renderResultData>() } }
+
+struct renderedStep {
+    result engine.RenderResult
+    cache engine.DevelopCache
+}
+
+/// Renders a photo with its settings and tells the geometry of the picture.
+fn RenderFull(src DecodedPhoto, p EditParams, o RenderOptions, cache DevelopCache) RenderResult {
+    const photo = src.plain()
+    const params = plainParams(p)
+    const options = o.plain()
+    const before = cache.plain()
+    const made = heavy<renderedStep>(fn() renderedStep capture($photo, $params, $options, $before) {
+        var kept = before.Share()
+        const result = engine.RenderPhotoFull(photo, params, options, &kept)
+        renderedStep { result = result cache = kept }
+    })
+    cache.keep(made.cache)
+    RenderResult {
+        cell = cells.NewCell<renderResultData>(renderResultData {
+            image = rasters.FloatImageOf(made.result.Image)
+            geometry = GeometryMapOf(made.result.Geometry)
+            coords = rasters.SinglesOf(made.result.Coords)
+        })
+    }
+}
+
+/// Renders a photo with its settings.
+fn DevelopPipelineRender(src DecodedPhoto, p EditParams, o RenderOptions, cache DevelopCache) rasters.FloatImage { RenderFull(src, p, o, cache).Image() }
+
+fn ParseGuides(value String) samples.Doubles { rasters.DoublesOf(engine.ParseGuides(value)) }
+
+fn FormatGuides(v samples.Doubles) String { engine.FormatGuides(numbersOf(v)) }
+
+/// Finds the tilt that makes the lines drawn over a photo straight.
+fn SolveGuided(orientedSegments samples.Doubles, w i32, h i32, &vertical f64, &horizontal f64, &rotate f64) void {
+    const found = engine.SolveGuided(numbersOf(orientedSegments), w, h)
+    vertical = found.Vertical
+    horizontal = found.Horizontal
+    rotate = found.Rotate
+}
+
+/// Returns the factors that make white neutral.
+fn WhiteBalanceMultipliers(src DecodedPhoto, p EditParams, &r f64, &g f64, &b f64) void {
+    const found = engine.WhiteBalanceMultipliers(src.plain(), plainParams(p))
+    r = found.At(0)
+    g = found.At(1)
+    b = found.At(2)
+}
+
+/// Returns how strongly a local adjustment acts on each point of an image.
+fn Evaluate(l LocalAdjustment, img rasters.FloatImage, coords samples.Singles, g GeometryMap, cache DevelopCache) samples.Singles {
+    const holder = NewEditParams()
+    holder.Locals().Add(l.Clone())
+    var kept = cache.plain()
+    const params = plainParams(holder)
+    var made = numeric.NewFloats(0)
+    params.Locals.Each(fn(_index i32, local engine.LocalAdjustment) void capture(&made, &kept, img, coords, g) {
+        made = engine.EvaluateMask(local, img.Image(), floatsOf(coords), g.plain(), &kept)
+    })
+    cache.keep(kept)
+    rasters.SinglesOf(made)
+}
+
+/// Returns the curve of the four tone regions of the settings.
+fn ParametricLut(d DevelopSettings) samples.Singles { rasters.SinglesOf(engine.ParametricLut(plainSettings(d))) }
+
+/// Reads a curve between its points.
+fn Lookup(lut samples.Singles, v f64) f64 { engine.LookupCurve(floatsOf(lut), v) }
+
+fn ToneHslToRgb(h f64, s f64, l f64, &r f64, &g f64, &b f64) void {
+    const made = engine.HslToRgb(h, s, l)
+    r = made.R
+    g = made.G
+    b = made.B
+}
+
+/// Lists the creative profiles; the empty one is the neutral start.
+fn Ids() cells.List<String> {
+    const names = engine.CreativeProfileIds()
+    cells.TextsOf(names)
+}
+
+fn CreativeProfilesLabel(id String) String { engine.CreativeProfileLabel(id) }
+
+/// A table that maps colours to others, read from a cube file.
+struct Lut3D {
+    lut engine.Lut3D
+}
+
+fn Lut3DLoad(path String) Result<Lut3D, values.Fault> {
+    match engine.LoadLut(path) {
+        Ok(lut): .Ok(Lut3D { lut = lut })
+        Err(error): .Err(FaultOf(error))
+    }
+}

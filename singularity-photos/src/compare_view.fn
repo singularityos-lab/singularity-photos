@@ -1,0 +1,571 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.values
+import sit
+
+struct comparePaneData {
+    scroll Option<sit.ScrolledWindow>
+    picture Option<sit.Picture>
+    nameLabel Option<sit.Label>
+    rating RatingBar
+    flag FlagBar
+    record PhotoRecord
+    chosenEvent cells.Signal<bool>
+    markedEvent cells.Signal<bool>
+    dismissedEvent cells.Signal<bool>
+}
+
+struct ComparePane implements cells.Handle<ComparePane> {
+    native Option<sit.Box>
+    cell cells.Cell<comparePaneData>
+
+    fn Clone(self) ComparePane { ComparePane { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other ComparePane) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Scroll(self) sit.ScrolledWindow { cells.Read(self.cell, fn(data comparePaneData) sit.ScrolledWindow { values.Must(data.scroll) }) }
+
+    fn SetScroll(self, value sit.ScrolledWindow) void { self.cell.Edit(fn(&data comparePaneData) void capture(value) { data.scroll = .Some(value) }) }
+
+    fn Picture(self) sit.Picture { cells.Read(self.cell, fn(data comparePaneData) sit.Picture { values.Must(data.picture) }) }
+
+    fn SetPicture(self, value sit.Picture) void { self.cell.Edit(fn(&data comparePaneData) void capture(value) { data.picture = .Some(value) }) }
+
+    fn NameLabel(self) sit.Label { cells.Read(self.cell, fn(data comparePaneData) sit.Label { values.Must(data.nameLabel) }) }
+
+    fn SetNameLabel(self, value sit.Label) void { self.cell.Edit(fn(&data comparePaneData) void capture(value) { data.nameLabel = .Some(value) }) }
+
+    fn Rating(self) RatingBar { cells.Read(self.cell, fn(data comparePaneData) RatingBar { data.rating.Clone() }) }
+
+    fn SetRating(self, value RatingBar) void { self.cell.Edit(fn(&data comparePaneData) void capture(value) { data.rating = value.Clone() }) }
+
+    fn Flag(self) FlagBar { cells.Read(self.cell, fn(data comparePaneData) FlagBar { data.flag.Clone() }) }
+
+    fn SetFlag(self, value FlagBar) void { self.cell.Edit(fn(&data comparePaneData) void capture(value) { data.flag = value.Clone() }) }
+
+    fn Record(self) PhotoRecord { cells.Read(self.cell, fn(data comparePaneData) PhotoRecord { data.record.Clone() }) }
+
+    fn SetRecord(self, value PhotoRecord) void { self.cell.Edit(fn(&data comparePaneData) void capture(value) { data.record = value.Clone() }) }
+
+    fn OnChosen(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.chosenEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChosen(self) void { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.chosenEvent.Clone() }).Emit(true) }
+
+    fn ForgetChosen(self, id u64) void { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.chosenEvent.Clone() }).Disconnect(id) }
+
+    fn OnMarked(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.markedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitMarked(self) void { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.markedEvent.Clone() }).Emit(true) }
+
+    fn ForgetMarked(self, id u64) void { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.markedEvent.Clone() }).Disconnect(id) }
+
+    fn OnDismissed(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.dismissedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitDismissed(self) void { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.dismissedEvent.Clone() }).Emit(true) }
+
+    fn ForgetDismissed(self, id u64) void { cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.dismissedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.chosenEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.markedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data comparePaneData) cells.Signal<bool> { data.dismissedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn RefreshMarks(self) void {
+        self.Rating().ApplyValue(self.Record().Rating())
+        self.Flag().SetValue(self.Record().Flag())
+    }
+
+    fn SetZoom(self, zoom f64) void {
+        if zoom <= 1.0 {
+            self.Picture().SetSizeRequest(-1, -1)
+            const policy = self.Scroll().GetPolicy()
+            self.Scroll().SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+            const policy2 = self.Scroll().GetPolicy()
+            self.Scroll().SetPolicy(policy2.HscrollbarPolicy, sit.PolicyType.Never)
+            return
+        }
+        const policy = self.Scroll().GetPolicy()
+        self.Scroll().SetPolicy(sit.PolicyType.Automatic, policy.VscrollbarPolicy)
+        const policy2 = self.Scroll().GetPolicy()
+        self.Scroll().SetPolicy(policy2.HscrollbarPolicy, sit.PolicyType.Automatic)
+        self.Picture().SetSizeRequest(values.IntOfF64(f64.From(self.Scroll().GetWidth()) * zoom), values.IntOfF64(f64.From(self.Scroll().GetHeight()) * zoom))
+    }
+}
+
+fn NoComparePane() ComparePane { ComparePane { native = .None cell = cells.NullCell<comparePaneData>() } }
+
+fn comparePaneFields() comparePaneData {
+
+    comparePaneData {
+        scroll = .None
+        picture = .None
+        nameLabel = .None
+        rating = NoRatingBar()
+        flag = NoFlagBar()
+        record = NoPhotoRecord()
+        chosenEvent = cells.NewSignal<bool>()
+        markedEvent = cells.NewSignal<bool>()
+        dismissedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshComparePane() ComparePane {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    ComparePane { native = .Some(base) cell = cells.NewCell(comparePaneFields()) }
+}
+
+fn NewComparePane(record PhotoRecord, catalog Catalog, closable bool) ComparePane {
+    const made = freshComparePane()
+    made.SetRecord(record.Clone())
+    made.base().SetOrientation(sit.Orientation.Vertical)
+    made.base().SetSpacing(6)
+    made.base().AddCssClass("photos-compare-pane")
+    made.base().SetHexpand(true)
+    made.base().SetVexpand(true)
+    made.SetScroll(sit.NewScrolledWindow())
+    made.Scroll().SetHexpand(true)
+    made.Scroll().SetVexpand(true)
+    made.SetPicture(sit.NewPicture())
+    made.Picture().SetContentFit(sit.ContentFit.Contain)
+    made.Picture().SetCanShrink(true)
+    made.Picture().SetHexpand(true)
+    made.Picture().SetVexpand(true)
+    made.Scroll().SetChild(made.Picture())
+    made.base().Append(made.Scroll())
+    const click = sit.NewGestureClick()
+    const owner = made.Clone()
+    discard click.OnPressed(fn(valueValue i32, valueValue2 f64, valueValue3 f64) void capture($owner) {
+        owner.EmitChosen()
+    })
+    made.Scroll().AddController(click)
+    made.SetNameLabel(sit.NewLabel(record.Name() + " (" + record.CopyName() + ")" if record.IsVirtualCopy() else record.Name()))
+    made.NameLabel().SetEllipsize(sit.EllipsizeMode.Middle)
+    made.NameLabel().SetMarginStart(12)
+    made.NameLabel().SetXalign(0)
+    made.base().Append(made.NameLabel())
+    const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+    bar.SetMarginEnd(8)
+    bar.SetMarginStart(bar.GetMarginEnd())
+    bar.SetMarginBottom(8)
+    bar.SetHalign(sit.Align.Center)
+    made.SetRating(NewRatingBar())
+    made.Rating().ApplyValue(record.Rating())
+    const catalog2 = catalog.Clone()
+    const record2 = record.Clone()
+    const owner2 = made.Clone()
+    discard made.Rating().OnRated(fn(n i32) void capture($catalog2, $record2, $owner2) {
+        catalog2.SetRating(record2, n)
+        owner2.Rating().ApplyValue(n)
+        owner2.EmitMarked()
+    })
+    bar.Append(made.Rating().base())
+    made.SetFlag(NewFlagBar())
+    made.Flag().SetValue(record.Flag())
+    const catalog3 = catalog.Clone()
+    const record3 = record.Clone()
+    const owner3 = made.Clone()
+    discard made.Flag().OnFlagged(fn(f i32) void capture($catalog3, $record3, $owner3) {
+        catalog3.SetFlag(record3, f)
+        owner3.EmitMarked()
+    })
+    bar.Append(made.Flag().base())
+    if closable {
+        const close = sit.NewButtonFromIconName("window-close-symbolic")
+        close.AddCssClass("flat")
+        close.AddCssClass("circular")
+        close.SetTooltipText(i18n.TrIn("singularity-photos", "Remove from Survey"))
+        const owner4 = made.Clone()
+        discard close.OnClicked(fn() void capture($owner4) {
+            owner4.EmitDismissed()
+        })
+        bar.Append(close)
+    }
+    made.base().Append(bar)
+    const file = record.File()
+    const file2 = file.Clone()
+    const owner4 = made.Clone()
+    fibers.Start(fn() void capture($file2, $owner4) {
+        var tex Option<sit.Texture> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = model.LoadDisplayTexture(file2) else fault {
+                failure = .Some(fault)
+                break
+            }
+            tex = .Some(got)
+            break
+        }
+        if true {
+            owner4.Picture().SetPaintable(values.Must(tex))
+        }
+        return
+    })
+    made
+}
+
+struct compareViewData {
+    catalog Catalog
+    records cells.List<PhotoRecord>
+    survey bool
+    stage Option<sit.Box>
+    zoom Option<sit.Scale>
+    selectIndex i32
+    candidateIndex i32
+    panes cells.List<ComparePane>
+    hint Option<sit.Label>
+    surveyGrid Option<sit.Grid>
+    surveyCols i32
+    lastWidth i32
+    finishedEvent cells.Signal<bool>
+    recordsChangedEvent cells.Signal<bool>
+}
+
+struct CompareView implements cells.Handle<CompareView> {
+    native Option<sit.Box>
+    cell cells.Cell<compareViewData>
+
+    fn Clone(self) CompareView { CompareView { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other CompareView) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data compareViewData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn Records(self) cells.List<PhotoRecord> { cells.Read(self.cell, fn(data compareViewData) cells.List<PhotoRecord> { data.records.Clone() }) }
+
+    fn SetRecords(self, value cells.List<PhotoRecord>) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.records = value.Clone() }) }
+
+    fn Survey(self) bool { cells.Read(self.cell, fn(data compareViewData) bool { data.survey }) }
+
+    fn SetSurvey(self, value bool) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.survey = value }) }
+
+    fn Stage(self) sit.Box { cells.Read(self.cell, fn(data compareViewData) sit.Box { values.Must(data.stage) }) }
+
+    fn SetStage(self, value sit.Box) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.stage = .Some(value) }) }
+
+    fn Zoom(self) sit.Scale { cells.Read(self.cell, fn(data compareViewData) sit.Scale { values.Must(data.zoom) }) }
+
+    fn SetZoom(self, value sit.Scale) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.zoom = .Some(value) }) }
+
+    fn SelectIndex(self) i32 { cells.Read(self.cell, fn(data compareViewData) i32 { data.selectIndex }) }
+
+    fn SetSelectIndex(self, value i32) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.selectIndex = value }) }
+
+    fn CandidateIndex(self) i32 { cells.Read(self.cell, fn(data compareViewData) i32 { data.candidateIndex }) }
+
+    fn SetCandidateIndex(self, value i32) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.candidateIndex = value }) }
+
+    fn Panes(self) cells.List<ComparePane> { cells.Read(self.cell, fn(data compareViewData) cells.List<ComparePane> { data.panes.Clone() }) }
+
+    fn SetPanes(self, value cells.List<ComparePane>) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.panes = value.Clone() }) }
+
+    fn Hint(self) sit.Label { cells.Read(self.cell, fn(data compareViewData) sit.Label { values.Must(data.hint) }) }
+
+    fn SetHint(self, value sit.Label) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.hint = .Some(value) }) }
+
+    fn SurveyGrid(self) Option<sit.Grid> { cells.Read(self.cell, fn(data compareViewData) Option<sit.Grid> { data.surveyGrid }) }
+
+    fn SetSurveyGrid(self, value Option<sit.Grid>) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.surveyGrid = value }) }
+
+    fn SurveyCols(self) i32 { cells.Read(self.cell, fn(data compareViewData) i32 { data.surveyCols }) }
+
+    fn SetSurveyCols(self, value i32) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.surveyCols = value }) }
+
+    fn LastWidth(self) i32 { cells.Read(self.cell, fn(data compareViewData) i32 { data.lastWidth }) }
+
+    fn SetLastWidth(self, value i32) void { self.cell.Edit(fn(&data compareViewData) void capture(value) { data.lastWidth = value }) }
+
+    fn OnFinished(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitFinished(self) void { cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Emit(true) }
+
+    fn ForgetFinished(self, id u64) void { cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Disconnect(id) }
+
+    fn OnRecordsChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.recordsChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitRecordsChanged(self) void { cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.recordsChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetRecordsChanged(self, id u64) void { cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.recordsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data compareViewData) cells.Signal<bool> { data.recordsChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn IsSurvey(self) bool {
+        return self.Survey()
+    }
+
+    fn OnKey(self, keyval u32, code u32, stateValue u32) bool {
+        if keyval == sit.KeyEscape() {
+            self.EmitFinished()
+            return true
+        }
+        if !self.Survey() && (keyval == sit.KeyRight() || keyval == sit.KeyLeft()) {
+            self.NextCandidate(1 if keyval == sit.KeyRight() else -1)
+            return true
+        }
+        return false
+    }
+
+    fn NextCandidate(self, delta i32) void {
+        if self.Records().Size() < 2 return
+        const n = self.Records().Size()
+        var c = self.CandidateIndex()
+        for i in range(0, n, 1) {
+            c = ((c + delta) % n + n) % n
+            if c != self.SelectIndex() break
+        }
+        self.SetCandidateIndex(c)
+        self.Build()
+    }
+
+    fn Build(self) void {
+        var w Option<sit.WidgetRef> = .None
+        while true {
+            w = self.Stage().GetFirstChild()
+            if !(!w.IsNone()) break
+            self.Stage().Remove(values.Must(w))
+        }
+        self.Panes().Clear()
+        if self.Records().Size() == 0 {
+            self.EmitFinished()
+            return
+        }
+        if self.Survey() {
+            self.Hint().SetLabel(i18n.TrIn("singularity-photos", "Click a photo to focus it, rate or flag it, remove the ones you do not want"))
+            const grid = sit.NewGrid()
+            grid.SetColumnSpacing(12)
+            grid.SetRowSpacing(grid.GetColumnSpacing())
+            grid.SetColumnHomogeneous(true)
+            grid.SetRowHomogeneous(grid.GetColumnHomogeneous())
+            grid.SetVexpand(true)
+            grid.SetHexpand(grid.GetVexpand())
+            self.SetSurveyGrid(.Some(grid))
+            var i = 0
+            while i < self.Records().Size() {
+                const pane = NewComparePane(self.Records().At(i), self.Catalog(), true)
+                const rec = self.Records().At(i)
+                const owner = self.Clone()
+                discard pane.OnMarked(fn() void capture($owner) {
+                    owner.EmitRecordsChanged()
+                })
+                const owner2 = self.Clone()
+                const rec2 = rec.Clone()
+                discard pane.OnDismissed(fn() void capture($owner2, $rec2) {
+                    discard owner2.Records().Remove(rec2)
+                    owner2.Build()
+                })
+                const owner3 = self.Clone()
+                const pane2 = pane.Clone()
+                discard pane.OnChosen(fn() void capture($owner3, $pane2) {
+                    for p in owner3.Panes().Items() {
+                        p.base().RemoveCssClass("selected")
+                    }
+                    pane2.base().AddCssClass("selected")
+                })
+                self.Panes().Add(pane.Clone())
+                i += 1
+            }
+            self.PlaceSurvey(self.FittingColumns(self.Stage().GetWidth()))
+            self.Stage().Append(grid)
+            return
+        }
+        self.SetSurveyGrid(.None)
+        if self.Records().Size() == 1 {
+            self.SetCandidateIndex(0)
+        }
+        self.Hint().SetLabel(i18n.TrIn("singularity-photos", "Select on the left, candidate on the right. Use the arrow keys to change the candidate"))
+        for idx in cells.IntsOf([self.SelectIndex(), self.CandidateIndex()]).Items() {
+            const pane = NewComparePane(self.Records().At(numeric.ClampInt(idx, 0, self.Records().Size() - 1)), self.Catalog(), false)
+            const owner = self.Clone()
+            discard pane.OnMarked(fn() void capture($owner) {
+                owner.EmitRecordsChanged()
+            })
+            self.Panes().Add(pane.Clone())
+            self.Stage().Append(pane.base())
+        }
+        if self.Panes().Size() == 2 {
+            self.Panes().At(0).base().AddCssClass("selected")
+            self.Panes().At(1).Scroll().SetHadjustment(self.Panes().At(0).Scroll().GetHadjustment())
+            self.Panes().At(1).Scroll().SetVadjustment(self.Panes().At(0).Scroll().GetVadjustment())
+            if !self.Zoom().IsNull() && self.Zoom().GetValue() > 1.0 {
+                const owner = self.Clone()
+                discard sit.AddIdle(200, fn() bool capture($owner) {
+                    for p in owner.Panes().Items() {
+                        p.SetZoom(owner.Zoom().GetValue())
+                    }
+                    return false
+                })
+            }
+        }
+    }
+
+    fn FittingColumns(self, width i32) i32 {
+        const wanted = numeric.MaxInt(1, values.IntOfF64(numeric.Ceil(numeric.Sqrt(f64.From(self.Records().Size())))))
+        if width <= 0 || self.Panes().Size() == 0 return wanted
+        var minWidth = 0
+        var natural = 0
+        var minBase = 0
+        var natBase = 0
+        const found = self.Panes().At(0).base().Measure(sit.Orientation.Horizontal, -1)
+        minWidth = found.Minimum
+        natural = found.Natural
+        minBase = found.MinimumBaseline
+        natBase = found.NaturalBaseline
+        const fit = numeric.MaxInt(1, (width + 12) / (minWidth + 12))
+        return numeric.MinInt(wanted, fit)
+    }
+
+    fn PlaceSurvey(self, cols i32) void {
+        if self.SurveyGrid().IsNone() return
+        self.SetSurveyCols(cols)
+        for p in self.Panes().Items() {
+            if p.base().GetParent().Same(self.SurveyGrid()) {
+                values.Must(self.SurveyGrid()).Remove(p.base())
+            }
+        }
+        for i in range(0, self.Panes().Size(), 1) {
+            values.Must(self.SurveyGrid()).Attach(self.Panes().At(i).base(), i % cols, i / cols, 1, 1)
+        }
+    }
+
+    fn FollowWidth(self, widget sit.WidgetRef, clock sit.FrameClock) bool {
+        if self.SurveyGrid().IsNone() return true
+        const host = self.base().GetParent()
+        if host.IsNone() return true
+        const width = values.Must(host).GetWidth() - (self.base().GetWidth() - self.Stage().GetWidth())
+        if width == self.LastWidth() return true
+        self.SetLastWidth(width)
+        const cols = self.FittingColumns(width)
+        if cols != self.SurveyCols() {
+            self.PlaceSurvey(cols)
+        }
+        return true
+    }
+}
+
+fn NoCompareView() CompareView { CompareView { native = .None cell = cells.NullCell<compareViewData>() } }
+
+fn compareViewFields() compareViewData {
+
+    compareViewData {
+        catalog = NoCatalog()
+        records = cells.Handles<PhotoRecord>()
+        survey = false
+        stage = .None
+        zoom = .None
+        selectIndex = 0
+        candidateIndex = 1
+        panes = cells.Handles<ComparePane>()
+        hint = .None
+        surveyGrid = .None
+        surveyCols = 0
+        lastWidth = -1
+        finishedEvent = cells.NewSignal<bool>()
+        recordsChangedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshCompareView() CompareView {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    CompareView { native = .Some(base) cell = cells.NewCell(compareViewFields()) }
+}
+
+fn NewCompareView(catalog Catalog, selection cells.List<PhotoRecord>, survey bool) CompareView {
+    const made = freshCompareView()
+    made.base().SetOrientation(sit.Orientation.Vertical)
+    made.base().SetSpacing(8)
+    made.SetCatalog(catalog.Clone())
+    made.SetSurvey(survey)
+    made.Records().AddAll(selection)
+    made.base().AddCssClass("photos-compare-host")
+    made.base().SetHexpand(true)
+    made.base().SetVexpand(true)
+    made.base().SetFocusable(true)
+    const owner = made.Clone()
+    discard made.base().AddTickCallback(fn(value1 sit.FrameClock) bool capture($owner) { owner.FollowWidth(value1.AsWidget()) })
+    const top = sit.NewBox(sit.Orientation.Horizontal, 12)
+    sinty.ApplyBubbleInset(top, 60, 8)
+    top.SetMarginEnd(12)
+    top.SetMarginStart(top.GetMarginEnd())
+    made.SetHint(sit.NewLabel(""))
+    made.Hint().AddCssClass("dim-label")
+    made.Hint().SetHexpand(true)
+    made.Hint().SetXalign(0)
+    made.Hint().SetWrap(true)
+    top.Append(made.Hint())
+    if !survey {
+        const zl = sit.NewLabel(i18n.TrIn("singularity-photos", "Zoom"))
+        top.Append(zl)
+        made.SetZoom(sit.NewScaleWithRange(sit.Orientation.Horizontal, 1.0, 4.0, 0.1))
+        const place = made.Zoom()
+        place.SetSizeRequest(180, place.GetSizeRequest()[1])
+        made.Zoom().SetDrawValue(false)
+        const owner2 = made.Clone()
+        discard made.Zoom().OnValueChanged(fn() void capture($owner2) {
+            for p in owner2.Panes().Items() {
+                p.SetZoom(owner2.Zoom().GetValue())
+            }
+        })
+        top.Append(made.Zoom())
+        const swap = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Swap"))
+        const owner3 = made.Clone()
+        discard swap.OnClicked(fn() void capture($owner3) {
+            const t = owner3.SelectIndex()
+            owner3.SetSelectIndex(owner3.CandidateIndex())
+            owner3.SetCandidateIndex(t)
+            owner3.Build()
+        })
+        top.Append(swap)
+        const promote = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Make Select"))
+        promote.SetTooltipText(i18n.TrIn("singularity-photos", "The candidate becomes the select"))
+        const owner4 = made.Clone()
+        discard promote.OnClicked(fn() void capture($owner4) {
+            owner4.SetSelectIndex(owner4.CandidateIndex())
+            owner4.NextCandidate(1)
+        })
+        top.Append(promote)
+    }
+    const done = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Done"))
+    done.AddCssClass("suggested-action")
+    const owner2 = made.Clone()
+    discard done.OnClicked(fn() void capture($owner2) {
+        owner2.EmitFinished()
+    })
+    top.Append(done)
+    made.base().Append(top)
+    made.SetStage(sit.NewBox(sit.Orientation.Horizontal, 12))
+    made.Stage().SetVexpand(true)
+    made.Stage().SetHomogeneous(true)
+    made.Stage().SetMarginEnd(12)
+    made.Stage().SetMarginStart(made.Stage().GetMarginEnd())
+    made.Stage().SetMarginBottom(12)
+    made.base().Append(made.Stage())
+    const keys = sit.NewEventControllerKey()
+    const owner3 = made.Clone()
+    discard keys.OnKeyPressed(fn(value1 u32, value2 u32, value3 u32) bool capture($owner3) { owner3.OnKey(value1, value2, value3) })
+    made.base().AddController(keys)
+    made.Build()
+    made
+}

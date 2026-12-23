@@ -1,0 +1,805 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.values
+import sit
+import sit.gio
+import std.format
+import std.text as strings
+
+struct metadataPresetData {
+    name String
+    fields cells.Map<String, String>
+}
+
+struct MetadataPreset implements cells.Handle<MetadataPreset> {
+    cell cells.Cell<metadataPresetData>
+
+    fn Clone(self) MetadataPreset { MetadataPreset { cell = self.cell.Clone() } }
+
+    fn Same(self, other MetadataPreset) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data metadataPresetData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data metadataPresetData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Fields(self) cells.Map<String, String> { cells.Read(self.cell, fn(data metadataPresetData) cells.Map<String, String> { data.fields.Clone() }) }
+
+    fn SetFields(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data metadataPresetData) void capture(value) { data.fields = value.Clone() }) }
+}
+
+fn NoMetadataPreset() MetadataPreset { MetadataPreset { cell = cells.NullCell<metadataPresetData>() } }
+
+fn metadataPresetFields() metadataPresetData {
+
+    metadataPresetData {
+        name = ""
+        fields = cells.TextTable().Ordered(cells.CompareTexts)
+    }
+}
+
+fn freshMetadataPreset() MetadataPreset {
+
+    MetadataPreset { cell = cells.NewCell(metadataPresetFields()) }
+}
+
+fn NewMetadataPreset() MetadataPreset {
+    const made = freshMetadataPreset()
+    made
+}
+
+struct libraryInfoPanelData {
+    records cells.List<PhotoRecord>
+    nameLabel Option<sit.Label>
+    detailLabel Option<sit.Label>
+    ratingBar RatingBar
+    flagBar FlagBar
+    labelBar LabelBar
+    cameraGroup Option<sinty.PreferencesGroup>
+    exifRows cells.Map<String, sinty.ActionRow>
+    textRows cells.Map<String, sinty.EntryRow>
+    presetDd IndexChoiceRow
+    keywordFlow Option<sit.FlowBox>
+    suggestionFlow Option<sit.FlowBox>
+    setFlow Option<sit.FlowBox>
+    setDd IndexChoiceRow
+    keywordEntry Option<sit.Entry>
+    syncing bool
+    mixedFields cells.Set<String>
+    presets cells.List<MetadataPreset>
+    sets cells.List<KeywordSet>
+    catalog Catalog
+    recordsChangedEvent cells.Signal<cells.List<PhotoRecord>>
+}
+
+struct LibraryInfoPanel implements cells.Handle<LibraryInfoPanel> {
+    native Option<sinty.InspectorPanel>
+    cell cells.Cell<libraryInfoPanelData>
+
+    fn Clone(self) LibraryInfoPanel { LibraryInfoPanel { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other LibraryInfoPanel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.InspectorPanel { values.Must(self.native) }
+
+    fn Records(self) cells.List<PhotoRecord> { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.List<PhotoRecord> { data.records.Clone() }) }
+
+    fn SetRecords(self, value cells.List<PhotoRecord>) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.records = value.Clone() }) }
+
+    fn NameLabel(self) sit.Label { cells.Read(self.cell, fn(data libraryInfoPanelData) sit.Label { values.Must(data.nameLabel) }) }
+
+    fn SetNameLabel(self, value sit.Label) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.nameLabel = .Some(value) }) }
+
+    fn DetailLabel(self) sit.Label { cells.Read(self.cell, fn(data libraryInfoPanelData) sit.Label { values.Must(data.detailLabel) }) }
+
+    fn SetDetailLabel(self, value sit.Label) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.detailLabel = .Some(value) }) }
+
+    fn RatingBar(self) RatingBar { cells.Read(self.cell, fn(data libraryInfoPanelData) RatingBar { data.ratingBar.Clone() }) }
+
+    fn SetRatingBar(self, value RatingBar) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.ratingBar = value.Clone() }) }
+
+    fn FlagBar(self) FlagBar { cells.Read(self.cell, fn(data libraryInfoPanelData) FlagBar { data.flagBar.Clone() }) }
+
+    fn SetFlagBar(self, value FlagBar) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.flagBar = value.Clone() }) }
+
+    fn LabelBar(self) LabelBar { cells.Read(self.cell, fn(data libraryInfoPanelData) LabelBar { data.labelBar.Clone() }) }
+
+    fn SetLabelBar(self, value LabelBar) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.labelBar = value.Clone() }) }
+
+    fn CameraGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data libraryInfoPanelData) sinty.PreferencesGroup { values.Must(data.cameraGroup) }) }
+
+    fn SetCameraGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.cameraGroup = .Some(value) }) }
+
+    fn ExifRows(self) cells.Map<String, sinty.ActionRow> { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.Map<String, sinty.ActionRow> { data.exifRows.Clone() }) }
+
+    fn SetExifRows(self, value cells.Map<String, sinty.ActionRow>) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.exifRows = value.Clone() }) }
+
+    fn TextRows(self) cells.Map<String, sinty.EntryRow> { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.Map<String, sinty.EntryRow> { data.textRows.Clone() }) }
+
+    fn SetTextRows(self, value cells.Map<String, sinty.EntryRow>) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.textRows = value.Clone() }) }
+
+    fn PresetDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data libraryInfoPanelData) IndexChoiceRow { data.presetDd.Clone() }) }
+
+    fn SetPresetDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.presetDd = value.Clone() }) }
+
+    fn KeywordFlow(self) sit.FlowBox { cells.Read(self.cell, fn(data libraryInfoPanelData) sit.FlowBox { values.Must(data.keywordFlow) }) }
+
+    fn SetKeywordFlow(self, value sit.FlowBox) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.keywordFlow = .Some(value) }) }
+
+    fn SuggestionFlow(self) sit.FlowBox { cells.Read(self.cell, fn(data libraryInfoPanelData) sit.FlowBox { values.Must(data.suggestionFlow) }) }
+
+    fn SetSuggestionFlow(self, value sit.FlowBox) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.suggestionFlow = .Some(value) }) }
+
+    fn SetFlow(self) sit.FlowBox { cells.Read(self.cell, fn(data libraryInfoPanelData) sit.FlowBox { values.Must(data.setFlow) }) }
+
+    fn SetSetFlow(self, value sit.FlowBox) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.setFlow = .Some(value) }) }
+
+    fn SetDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data libraryInfoPanelData) IndexChoiceRow { data.setDd.Clone() }) }
+
+    fn SetSetDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.setDd = value.Clone() }) }
+
+    fn KeywordEntry(self) sit.Entry { cells.Read(self.cell, fn(data libraryInfoPanelData) sit.Entry { values.Must(data.keywordEntry) }) }
+
+    fn SetKeywordEntry(self, value sit.Entry) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.keywordEntry = .Some(value) }) }
+
+    fn Syncing(self) bool { cells.Read(self.cell, fn(data libraryInfoPanelData) bool { data.syncing }) }
+
+    fn SetSyncing(self, value bool) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.syncing = value }) }
+
+    fn MixedFields(self) cells.Set<String> { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.Set<String> { data.mixedFields.Clone() }) }
+
+    fn SetMixedFields(self, value cells.Set<String>) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.mixedFields = value.Clone() }) }
+
+    fn Presets(self) cells.List<MetadataPreset> { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.List<MetadataPreset> { data.presets.Clone() }) }
+
+    fn SetPresets(self, value cells.List<MetadataPreset>) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.presets = value.Clone() }) }
+
+    fn Sets(self) cells.List<KeywordSet> { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.List<KeywordSet> { data.sets.Clone() }) }
+
+    fn SetSets(self, value cells.List<KeywordSet>) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.sets = value.Clone() }) }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data libraryInfoPanelData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data libraryInfoPanelData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn OnRecordsChanged(self, $handler fn(cells.List<PhotoRecord>) void) u64 { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.Signal<cells.List<PhotoRecord>> { data.recordsChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitRecordsChanged(self, records cells.List<PhotoRecord>) void { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.Signal<cells.List<PhotoRecord>> { data.recordsChangedEvent.Clone() }).Emit(records) }
+
+    fn ForgetRecordsChanged(self, id u64) void { cells.Read(self.cell, fn(data libraryInfoPanelData) cells.Signal<cells.List<PhotoRecord>> { data.recordsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data libraryInfoPanelData) cells.Signal<cells.List<PhotoRecord>> { data.recordsChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn InfoPage(self, name String, title String, icon String) sit.Box {
+        const box = sit.NewBox(sit.Orientation.Vertical, 12)
+        box.SetMarginEnd(14)
+        box.SetMarginStart(box.GetMarginEnd())
+        box.SetMarginTop(2)
+        box.SetMarginBottom(14)
+        const scroll = sit.NewScrolledWindow()
+        const policy = scroll.GetPolicy()
+        scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+        scroll.SetPropagateNaturalWidth(false)
+        scroll.SetVexpand(true)
+        scroll.SetChild(box)
+        self.base().AddPage(name, title, icon, scroll, true)
+        return box
+    }
+
+    fn Build(self) void {
+        self.base().Widget.AddCssClass("photos-info-panel")
+        const owner = self.Clone()
+        discard self.base().OnPageChosen(fn(name String) void capture($owner) {
+            owner.base().SetPage(name)
+        })
+        var box = self.InfoPage("info", i18n.TrIn("singularity-photos", "Info"), "dialog-information-symbolic")
+        self.SetNameLabel(sit.NewLabel(""))
+        self.NameLabel().AddCssClass("title-4")
+        self.NameLabel().SetXalign(0)
+        self.NameLabel().SetEllipsize(sit.EllipsizeMode.Middle)
+        box.Append(self.NameLabel())
+        self.SetDetailLabel(sit.NewLabel(""))
+        self.DetailLabel().AddCssClass("dim-label")
+        self.DetailLabel().SetXalign(0)
+        self.DetailLabel().SetWrap(true)
+        box.Append(self.DetailLabel())
+        const marks = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Rating and Labels"))
+        self.SetRatingBar(NewRatingBar())
+        const owner2 = self.Clone()
+        discard self.RatingBar().OnRated(fn(n i32) void capture($owner2) {
+            for r in owner2.Records().Items() {
+                owner2.Catalog().SetRating(r, n)
+            }
+            owner2.RefreshHeader()
+            owner2.EmitRecordsChanged(owner2.Records())
+        })
+        self.RatingBar().base().SetHalign(sit.Align.Start)
+        self.RatingBar().base().SetMarginStart(6)
+        self.RatingBar().base().SetTooltipText(i18n.TrIn("singularity-photos", "Rating"))
+        const ratingRow = sinty.NewPreferencesRow()
+        ratingRow.Row.SetActivatable(false)
+        ratingRow.Row.SetChild(self.RatingBar().base())
+        marks.AddRow(ratingRow.AsWidget())
+        self.SetFlagBar(NewFlagBar())
+        const owner3 = self.Clone()
+        discard self.FlagBar().OnFlagged(fn(f i32) void capture($owner3) {
+            for r in owner3.Records().Items() {
+                owner3.Catalog().SetFlag(r, f)
+            }
+            owner3.RefreshHeader()
+            owner3.EmitRecordsChanged(owner3.Records())
+        })
+        self.SetLabelBar(NewLabelBar())
+        self.LabelBar().base().SetValign(sit.Align.Center)
+        const owner4 = self.Clone()
+        discard self.LabelBar().OnLabeled(fn(l String) void capture($owner4) {
+            const target = "" if owner4.Records().Size() > 0 && strings.Equal(owner4.Records().At(0).Label(), l) else strings.Copy(l)
+            for r in owner4.Records().Items() {
+                r.SetLabel(strings.Copy(target))
+                owner4.Catalog().Save(r)
+            }
+            owner4.RefreshHeader()
+            owner4.EmitRecordsChanged(owner4.Records())
+        })
+        const flagRow = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Flag"), "")
+        flagRow.Row.SetActivatable(false)
+        self.FlagBar().base().SetValign(sit.Align.Center)
+        flagRow.AddSuffix(self.FlagBar().base())
+        marks.AddRow(flagRow.AsWidget())
+        const labelRow = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Color Label"), "")
+        labelRow.Row.SetActivatable(false)
+        labelRow.AddSuffix(self.LabelBar().base())
+        marks.AddRow(labelRow.AsWidget())
+        box.Append(marks.AsWidget())
+        self.SetCameraGroup(sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Camera")))
+        for pair in cells.TextsOf(["camera", "lens", "exposure", "date", "size", "gps"]).Items() {
+            const row = sinty.NewActionRow(LibraryInfoPanelExifTitle(pair), "")
+            self.ExifRows().Set(strings.Copy(pair), row)
+            self.CameraGroup().AddRow(row.AsWidget())
+        }
+        box.Append(self.CameraGroup().AsWidget())
+        box = self.InfoPage("description", i18n.TrIn("singularity-photos", "Description"), "document-edit-symbolic")
+        const desc = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Caption and Credits"))
+        const place = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Place"))
+        for f in LibraryInfoPanelTextFields().Items() {
+            const row = sinty.NewEntryRow(LibraryInfoPanelFieldTitle(f), "")
+            const field = strings.Copy(f)
+            const owner5 = self.Clone()
+            const field2 = strings.Copy(field)
+            discard row.Entry.OnActivate(fn() void capture($owner5, $field2) {
+                owner5.CommitField(field2)
+            })
+            const focus = sit.NewEventControllerFocus()
+            const owner6 = self.Clone()
+            const field3 = strings.Copy(field)
+            discard focus.OnLeave(fn() void capture($owner6, $field3) {
+                owner6.CommitField(field3)
+            })
+            row.Row.AddController(focus)
+            self.TextRows().Set(strings.Copy(f), row)
+            if f == "location" || f == "city" || f == "country" {
+                place.AddRow(row.AsWidget())
+            } else {
+                desc.AddRow(row.AsWidget())
+            }
+        }
+        box.Append(desc.AsWidget())
+        box.Append(place.AsWidget())
+        const presetGroup = sinty.NewDescribedPreferencesGroup(i18n.TrIn("singularity-photos", "Metadata Preset"), i18n.TrIn("singularity-photos", "Fills creator, copyright and place in one step."))
+        self.SetPresets(MetadataPresetsLoad(self.Catalog()))
+        self.SetPresetDd(NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Apply Preset"), cells.TextsOf([i18n.TrIn("singularity-photos", "None")]), 0))
+        self.ReloadPresets()
+        const owner5 = self.Clone()
+        discard self.PresetDd().OnNotify("selected-index", fn() void capture($owner5) {
+            if owner5.Syncing() || owner5.PresetDd().SelectedIndex() == 0 || owner5.PresetDd().SelectedIndex() > values.UintOfI32(owner5.Presets().Size()) return
+            owner5.ApplyPreset(owner5.Presets().At(values.IntOfU32(owner5.PresetDd().SelectedIndex()) - 1))
+            owner5.SetSyncing(true)
+            owner5.PresetDd().SetSelectedIndex(0)
+            owner5.SetSyncing(false)
+        })
+        presetGroup.AddRow(self.PresetDd().base().AsWidget())
+        const savePreset = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Save"))
+        savePreset.SetValign(sit.Align.Center)
+        savePreset.SetTooltipText(i18n.TrIn("singularity-photos", "Save Current Description as Preset"))
+        const owner7 = self.Clone()
+        discard savePreset.OnClicked(fn() void capture($owner7) {
+            const win = values.Must(owner7.base().Widget.GetRoot()).AsWindow()
+            if win.IsNone() return
+            const owner6 = owner7.Clone()
+            AskText(values.Must(win), i18n.TrIn("singularity-photos", "New Metadata Preset"), i18n.TrIn("singularity-photos", "Name"), "", i18n.TrIn("singularity-photos", "Save"), NewTextAction(fn(name String) void capture($owner6) {
+                const p = NewMetadataPreset()
+                p.SetName(strings.Copy(name))
+                const table = owner6.TextRows()
+                for key in table.Keys().Items() {
+                    const entry = table.At(key)
+                    const v = cells.Strip(entry.Entry.GetText())
+                    if v != "" && key != "title" && key != "caption" {
+                        p.Fields().Set(strings.Copy(key), strings.Copy(v))
+                    }
+                }
+                owner6.Presets().Add(p.Clone())
+                MetadataPresetsSave(owner6.Catalog(), owner6.Presets())
+                owner6.ReloadPresets()
+            }))
+        })
+        presetGroup.AddHeaderSuffix(savePreset)
+        box.Append(presetGroup.AsWidget())
+        box = self.InfoPage("keywords", i18n.TrIn("singularity-photos", "Keywords"), "tag-symbolic")
+        const kwGroup = sinty.NewDescribedPreferencesGroup(i18n.TrIn("singularity-photos", "Keywords"), i18n.TrIn("singularity-photos", "Use | for a hierarchy, for example Places|Italy|Rome."))
+        const kwBox = sit.NewBox(sit.Orientation.Vertical, 8)
+        kwBox.SetMarginEnd(12)
+        kwBox.SetMarginStart(kwBox.GetMarginEnd())
+        kwBox.SetMarginBottom(8)
+        kwBox.SetMarginTop(kwBox.GetMarginBottom())
+        self.SetKeywordFlow(self.ChipFlow())
+        kwBox.Append(self.KeywordFlow())
+        self.SetKeywordEntry(sit.NewEntry())
+        self.KeywordEntry().SetPlaceholderText(i18n.TrIn("singularity-photos", "Add keywords, separated by commas"))
+        const owner8 = self.Clone()
+        discard self.KeywordEntry().OnActivate(fn() void capture($owner8) {
+            for part in cells.Split(owner8.KeywordEntry().GetText(), ",", 0).Items() {
+                const w = cells.Strip(part)
+                if w == "" continue
+                const existing = NoKeywordRecord() if strings.Contains(w, "|") else owner8.Catalog().FindKeyword(w)
+                const found = existing.Clone()
+                const k = found.Clone() if !found.IsNull() else owner8.Catalog().EnsureKeywordPath(w)
+                for r in owner8.Records().Items() {
+                    owner8.Catalog().AssignKeyword(r, k.IdValue())
+                }
+            }
+            owner8.KeywordEntry().SetText("")
+            owner8.RefreshKeywords()
+            owner8.EmitRecordsChanged(owner8.Records())
+        })
+        kwBox.Append(self.KeywordEntry())
+        const suggLabel = sit.NewLabel(i18n.TrIn("singularity-photos", "Suggestions"))
+        suggLabel.AddCssClass("dim-label")
+        suggLabel.AddCssClass("caption")
+        suggLabel.SetXalign(0)
+        kwBox.Append(suggLabel)
+        self.SetSuggestionFlow(self.ChipFlow())
+        kwBox.Append(self.SuggestionFlow())
+        const setsGroup = sinty.NewDescribedPreferencesGroup(i18n.TrIn("singularity-photos", "Keyword Sets"), i18n.TrIn("singularity-photos", "Click a keyword of the set to add it."))
+        self.SetSetDd(NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Set"), cells.TextsOf([i18n.TrIn("singularity-photos", "None")]), 0))
+        const owner9 = self.Clone()
+        discard self.SetDd().OnNotify("selected-index", fn() void capture($owner9) {
+            owner9.RefreshSet()
+        })
+        setsGroup.AddRow(self.SetDd().base().AsWidget())
+        const saveSet = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Save"))
+        saveSet.SetValign(sit.Align.Center)
+        saveSet.SetTooltipText(i18n.TrIn("singularity-photos", "Save These Keywords as a Set"))
+        const owner11 = self.Clone()
+        discard saveSet.OnClicked(fn() void capture($owner11) {
+            const win = values.Must(owner11.base().Widget.GetRoot()).AsWindow()
+            if win.IsNone() || owner11.Records().Size() == 0 return
+            const owner10 = owner11.Clone()
+            AskText(values.Must(win), i18n.TrIn("singularity-photos", "New Keyword Set"), i18n.TrIn("singularity-photos", "Name"), "", i18n.TrIn("singularity-photos", "Save"), NewTextAction(fn(name String) void capture($owner10) {
+                discard owner10.Catalog().SaveKeywordSet(name, owner10.Catalog().KeywordPaths(owner10.Records().At(0)))
+                owner10.ReloadSets()
+            }))
+        })
+        setsGroup.AddHeaderSuffix(saveSet)
+        self.SetSetFlow(self.ChipFlow())
+        const setHolder = sinty.NewPreferencesRow()
+        setHolder.Row.SetActivatable(false)
+        self.SetFlow().SetMarginEnd(12)
+        self.SetFlow().SetMarginStart(self.SetFlow().GetMarginEnd())
+        self.SetFlow().SetMarginBottom(8)
+        self.SetFlow().SetMarginTop(self.SetFlow().GetMarginBottom())
+        setHolder.Row.SetChild(self.SetFlow())
+        setsGroup.AddRow(setHolder.AsWidget())
+        const holder = sinty.NewPreferencesRow()
+        holder.Row.SetActivatable(false)
+        holder.Row.SetChild(kwBox)
+        kwGroup.AddRow(holder.AsWidget())
+        box.Append(kwGroup.AsWidget())
+        box.Append(setsGroup.AsWidget())
+        self.ReloadSets()
+        self.base().SetPage("info")
+        self.ApplyRecords(cells.Handles<PhotoRecord>())
+    }
+
+    fn ChipFlow(self) sit.FlowBox {
+        const flow = sit.NewFlowBox()
+        flow.SetSelectionMode(sit.SelectionMode.None)
+        flow.SetColumnSpacing(6)
+        flow.SetRowSpacing(6)
+        flow.SetMaxChildrenPerLine(8)
+        return flow
+    }
+
+    fn CommitField(self, key String) void {
+        if self.Syncing() || self.Records().Size() == 0 return
+        const row = self.TextRows().At(key)
+        const v = cells.Strip(row.Entry.GetText())
+        if self.MixedFields().Has(key) && v == "" return
+        var any = false
+        for r in self.Records().Items() {
+            if LibraryInfoPanelGetField(r, key) == v continue
+            LibraryInfoPanelSetField(r, key, v)
+            self.Catalog().Save(r)
+            any = true
+        }
+        if any {
+            self.EmitRecordsChanged(self.Records())
+        }
+    }
+
+    fn ApplyPreset(self, p MetadataPreset) void {
+        for r in self.Records().Items() {
+            const table = p.Fields()
+            for key in table.Keys().Items() {
+                const entry = table.At(key)
+                LibraryInfoPanelSetField(r, key, entry)
+            }
+            self.Catalog().Save(r)
+        }
+        self.ApplyRecords(self.Records())
+        self.EmitRecordsChanged(self.Records())
+    }
+
+    fn ReloadPresets(self) void {
+        self.SetSyncing(true)
+        var list = cells.TextsOf([i18n.TrIn("singularity-photos", "None")])
+        for p in self.Presets().Items() {
+            list.Add(p.Name())
+        }
+        self.PresetDd().ApplyLabels(list)
+        self.PresetDd().SetSelectedIndex(0)
+        self.SetSyncing(false)
+    }
+
+    fn ReloadSets(self) void {
+        self.Sets().Clear()
+        self.Sets().AddAll(self.Catalog().KeywordSets().Values())
+        self.Sets().Sort(fn(a KeywordSet, b KeywordSet) i32 {
+            values.Collate(a.Name(), b.Name())
+        })
+        var list = cells.TextsOf([i18n.TrIn("singularity-photos", "None")])
+        for s in self.Sets().Items() {
+            list.Add(s.Name())
+        }
+        self.SetDd().ApplyLabels(list)
+        self.SetDd().SetSelectedIndex(1 if self.Sets().Size() > 0 else 0)
+        self.RefreshSet()
+    }
+
+    fn ClearFlow(self, flow sit.FlowBox) void {
+        var c Option<sit.WidgetRef> = .None
+        while true {
+            c = flow.GetFirstChild()
+            if !(!c.IsNone()) break
+            flow.Remove(values.Must(c))
+        }
+    }
+
+    fn AddChip(self, label String, onClick Action) sit.WidgetRef {
+        const b = sit.NewButtonWithLabel(label)
+        b.AddCssClass("pill")
+        b.AddCssClass("flat")
+        const onClick2 = onClick.Clone()
+        discard b.OnClicked(fn() void capture($onClick2) {
+            onClick2.Call()
+        })
+        return b.AsWidget()
+    }
+
+    fn RefreshSet(self) void {
+        if self.SetFlow().IsNull() return
+        self.ClearFlow(self.SetFlow())
+        if self.SetDd().SelectedIndex() == 0 || self.SetDd().SelectedIndex() > values.UintOfI32(self.Sets().Size()) return
+        for word in self.Sets().At(values.IntOfU32(self.SetDd().SelectedIndex()) - 1).Keywords().Items() {
+            if cells.Strip(word) == "" continue
+            const w = strings.Copy(word)
+            const owner = self.Clone()
+            const w2 = strings.Copy(w)
+            self.SetFlow().Append(self.AddChip(cells.Substring(w, values.LastIndexOfChar(w, 124, 0) + 1, -1) if strings.Contains(w, "|") else strings.Copy(w), NewAction(fn() void capture($owner, $w2) {
+                const k = owner.Catalog().EnsureKeywordPath(w2)
+                for r in owner.Records().Items() {
+                    owner.Catalog().AssignKeyword(r, k.IdValue())
+                }
+                owner.RefreshKeywords()
+                owner.EmitRecordsChanged(owner.Records())
+            })))
+        }
+    }
+
+    fn RefreshKeywords(self) void {
+        self.ClearFlow(self.KeywordFlow())
+        self.ClearFlow(self.SuggestionFlow())
+        if self.Records().Size() == 0 return
+        const common = cells.LongSet()
+        values.AddKeys(common, self.Records().At(0).Keywords().Keys())
+        for r in self.Records().Items() {
+            const drop = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+            for k in common.Keys().Items() {
+                if !r.Keywords().Has(k) {
+                    drop.Add(k)
+                }
+            }
+            unported("library_info_panel:427", "call Gee.Collection.remove_all on Gee.HashSet<int64?>")
+        }
+        const ids = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+        ids.AddAll(common.Keys())
+        ids.Sort(fn(a i64, b i64) i32 capture(self) {
+            values.Collate(self.Catalog().KeywordPath(a), self.Catalog().KeywordPath(b))
+        })
+        for id in ids.Items() {
+            const k = values.ValueOr<KeywordRecord>(self.Catalog().Keywords().Get(id), NoKeywordRecord())
+            if k.IsNull() continue
+            const chip = sit.NewBox(sit.Orientation.Horizontal, 2)
+            chip.AddCssClass("photos-keyword-chip")
+            const l = sit.NewLabel(k.Name())
+            l.SetTooltipText(values.Replaced(self.Catalog().KeywordPath(id), "|", " / "))
+            chip.Append(l)
+            const x = sit.NewButtonFromIconName("window-close-symbolic")
+            x.AddCssClass("flat")
+            x.AddCssClass("circular")
+            x.SetTooltipText(i18n.TrIn("singularity-photos", "Remove Keyword"))
+            const kid = id
+            const owner = self.Clone()
+            discard x.OnClicked(fn() void capture($owner, kid) {
+                for r2 in owner.Records().Items() {
+                    owner.Catalog().UnassignKeyword(r2, kid)
+                }
+                owner.RefreshKeywords()
+                owner.EmitRecordsChanged(owner.Records())
+            })
+            chip.Append(x)
+            self.KeywordFlow().Append(chip)
+        }
+        for k in self.Catalog().SuggestKeywords(self.Records().At(0), 8).Items() {
+            const kid = k.IdValue()
+            const owner = self.Clone()
+            self.SuggestionFlow().Append(self.AddChip(k.Name(), NewAction(fn() void capture($owner, kid) {
+                for r2 in owner.Records().Items() {
+                    owner.Catalog().AssignKeyword(r2, kid)
+                }
+                owner.RefreshKeywords()
+                owner.EmitRecordsChanged(owner.Records())
+            })))
+        }
+    }
+
+    fn RefreshHeader(self) void {
+        if self.Records().Size() == 0 {
+            self.NameLabel().SetLabel(i18n.TrIn("singularity-photos", "No Photo Selected"))
+            self.DetailLabel().SetLabel("")
+            self.RatingBar().ApplyValue(0)
+            self.FlagBar().SetValue(0)
+            self.LabelBar().SetValue("")
+            return
+        }
+        const first = self.Records().At(0)
+        if self.Records().Size() == 1 {
+            self.NameLabel().SetLabel(first.Name() + " (" + first.CopyName() + ")" if first.IsVirtualCopy() else first.Name())
+            self.DetailLabel().SetLabel(i18n.TrIn("singularity-photos", "The original file is missing") if first.Missing() else values.DirectoryName(first.Path()))
+        } else {
+            self.NameLabel().SetLabel(i18n.Fill1(i18n.TrNIn("singularity-photos", "%d Photo Selected", "%d Photos Selected", self.Records().Size()), format.I32(self.Records().Size())))
+            self.DetailLabel().SetLabel(i18n.TrIn("singularity-photos", "Changes apply to every selected photo"))
+        }
+        self.RatingBar().ApplyValue(first.Rating())
+        self.FlagBar().SetValue(first.Flag())
+        self.LabelBar().SetValue(first.Label())
+    }
+
+    fn ApplyRecords(self, list cells.List<PhotoRecord>) void {
+        if !list.Same(self.Records()) {
+            self.Records().Clear()
+            self.Records().AddAll(list)
+        }
+        self.SetSyncing(true)
+        self.RefreshHeader()
+        const first = self.Records().At(0) if self.Records().Size() > 0 else NoPhotoRecord()
+        self.CameraGroup().Root.SetVisible(self.Records().Size() == 1)
+        if !first.IsNull() {
+            const m = first.Metadata()
+            self.ExifRows().At("camera").SetSubtitle(first.Camera() if first.Camera() != "" else i18n.TrIn("singularity-photos", "Unknown"))
+            self.ExifRows().At("lens").SetSubtitle(first.Lens() if first.Lens() != "" else i18n.TrIn("singularity-photos", "Unknown"))
+            const summary = m.Summary()
+            self.ExifRows().At("exposure").SetSubtitle(strings.Copy(summary) if summary != "" else i18n.TrIn("singularity-photos", "Unknown"))
+            const t = first.CapturedTime()
+            self.ExifRows().At("date").SetSubtitle(t.Format("%x %X") if !t.IsNull() else i18n.TrIn("singularity-photos", "Unknown"))
+            const dims = format.I32(m.Width()) + " × " + format.I32(m.Height()) if m.Width() > 0 else ""
+            const size = gio.FormatSize(values.UlongOfI64(first.Size()))
+            self.ExifRows().At("size").SetSubtitle(dims + ", " + size if dims != "" else strings.Copy(size))
+            self.ExifRows().At("gps").SetSubtitle(values.Fixed(first.Latitude(), 5) + ", " + values.Fixed(first.Longitude(), 5) if first.HasGps() else i18n.TrIn("singularity-photos", "Not set"))
+        }
+        const table = self.TextRows()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const v = LibraryInfoPanelGetField(first, key) if !first.IsNull() else ""
+            var mixed = false
+            for r in self.Records().Items() {
+                if LibraryInfoPanelGetField(r, key) != v {
+                    mixed = true
+                }
+            }
+            entry.Entry.SetText("" if mixed else strings.Copy(v))
+            entry.Row.SetTooltipText(cells.OrEmpty(.Some(i18n.TrIn("singularity-photos", "The selected photos have different values")) if mixed else .None))
+            if mixed {
+                discard self.MixedFields().Add(strings.Copy(key))
+            } else {
+                discard self.MixedFields().Remove(key)
+            }
+            entry.Row.SetSensitive(self.Records().Size() > 0)
+        }
+        self.KeywordEntry().SetSensitive(self.Records().Size() > 0)
+        self.SetSyncing(false)
+        self.RefreshKeywords()
+    }
+}
+
+fn NoLibraryInfoPanel() LibraryInfoPanel { LibraryInfoPanel { native = .None cell = cells.NullCell<libraryInfoPanelData>() } }
+
+fn libraryInfoPanelFields() libraryInfoPanelData {
+
+    libraryInfoPanelData {
+        records = cells.Handles<PhotoRecord>()
+        nameLabel = .None
+        detailLabel = .None
+        ratingBar = NoRatingBar()
+        flagBar = NoFlagBar()
+        labelBar = NoLabelBar()
+        cameraGroup = .None
+        exifRows = cells.TextMap<sinty.ActionRow>(fn(value sinty.ActionRow) sinty.ActionRow { value })
+        textRows = cells.TextMap<sinty.EntryRow>(fn(value sinty.EntryRow) sinty.EntryRow { value })
+        presetDd = NoIndexChoiceRow()
+        keywordFlow = .None
+        suggestionFlow = .None
+        setFlow = .None
+        setDd = NoIndexChoiceRow()
+        keywordEntry = .None
+        syncing = false
+        mixedFields = cells.TextSet()
+        presets = cells.NullList<MetadataPreset>()
+        sets = cells.Handles<KeywordSet>()
+        catalog = NoCatalog()
+        recordsChangedEvent = cells.NewSignal<cells.List<PhotoRecord>>()
+    }
+}
+
+fn freshLibraryInfoPanel() LibraryInfoPanel {
+    const base = unported("src_library_info_panel.vala", "base widget Singularity.Widgets.InspectorPanel")
+    LibraryInfoPanel { native = .Some(base) cell = cells.NewCell(libraryInfoPanelFields()) }
+}
+
+fn NewLibraryInfoPanel(catalog Catalog) LibraryInfoPanel {
+    const made = freshLibraryInfoPanel()
+    unported("library_info_panel:91", "base constructor")
+    made.SetCatalog(catalog.Clone())
+    made.Build()
+    made
+}
+
+@threadlocal
+var libraryInfoPanelTextFieldsKept cells.List<String> = cells.TextsOf(["title", "caption", "creator", "copyright", "location", "city", "country"])
+
+fn LibraryInfoPanelTextFields() cells.List<String> { libraryInfoPanelTextFieldsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn LibraryInfoPanelExifTitle(key String) String {
+    if key == "camera" return i18n.TrIn("singularity-photos", "Camera")
+    if key == "lens" return i18n.TrIn("singularity-photos", "Lens")
+    if key == "exposure" return i18n.TrIn("singularity-photos", "Exposure")
+    if key == "date" return i18n.TrIn("singularity-photos", "Captured")
+    if key == "size" return i18n.TrIn("singularity-photos", "File")
+    return i18n.TrIn("singularity-photos", "Location")
+}
+
+fn LibraryInfoPanelFieldTitle(key String) String {
+    if key == "title" return i18n.TrIn("singularity-photos", "Title")
+    if key == "caption" return i18n.TrIn("singularity-photos", "Caption")
+    if key == "creator" return i18n.TrIn("singularity-photos", "Creator")
+    if key == "copyright" return i18n.TrIn("singularity-photos", "Copyright")
+    if key == "location" return i18n.TrIn("singularity-photos", "Sublocation")
+    if key == "city" return i18n.TrIn("singularity-photos", "City")
+    return i18n.TrIn("singularity-photos", "Country")
+}
+
+fn LibraryInfoPanelGetField(r PhotoRecord, key String) String {
+    if key == "title" return r.Title()
+    if key == "caption" return r.Caption()
+    if key == "creator" return r.Creator()
+    if key == "copyright" return r.Copyright()
+    if key == "location" return r.Location()
+    if key == "city" return r.City()
+    return r.Country()
+}
+
+fn LibraryInfoPanelSetField(r PhotoRecord, key String, v String) void {
+    if key == "title" {
+        r.SetTitle(strings.Copy(v))
+    }
+    if key == "caption" {
+        r.SetCaption(strings.Copy(v))
+    }
+    if key == "creator" {
+        r.SetCreator(strings.Copy(v))
+    }
+    if key == "copyright" {
+        r.SetCopyright(strings.Copy(v))
+    }
+    if key == "location" {
+        r.SetLocation(strings.Copy(v))
+    }
+    if key == "city" {
+        r.SetCity(strings.Copy(v))
+    }
+    if key != "title" && key != "caption" && key != "creator" && key != "copyright" && key != "location" && key != "city" {
+        r.SetCountry(strings.Copy(v))
+    }
+}
+
+fn MetaKey() String { "metadata-presets" }
+
+fn MetadataPresetsLoad(catalog Catalog) cells.List<MetadataPreset> {
+    const list = cells.Handles<MetadataPreset>()
+    const jsonValue = catalog.GetMeta(MetaKey())
+    if jsonValue.IsNone() || cells.IsText(jsonValue, "") return list
+    var failure Option<values.Fault> = .None
+    while true {
+        const parser = jsondoc.NewParser()
+        const got = parser.LoadFromData(cells.OrEmpty(jsonValue)) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const root = parser.GetRoot()
+        if root.GetNodeType() != jsondoc.NodeType.Array return list
+        const list2 = list.Clone()
+        root.GetArray().ForeachElement(fn(a jsondoc.Array, i u32, e jsondoc.Node) void capture($list2) {
+            if e.GetNodeType() != jsondoc.NodeType.Object return
+            const o = e.GetObject()
+            const p = NewMetadataPreset()
+            p.SetName(o.GetStringMember("name") if o.HasMember("name") else "")
+            if o.HasMember("fields") {
+                const f = o.GetObjectMember("fields")
+                for m in f.GetMembers().Items() {
+                    p.Fields().Set(strings.Copy(m), f.GetStringMember(m))
+                }
+            }
+            if p.Name() != "" {
+                list2.Add(p.Clone())
+            }
+        })
+        break
+    }
+    return list
+}
+
+fn MetadataPresetsSave(catalog Catalog, presets cells.List<MetadataPreset>) void {
+    const b = jsondoc.NewBuilder()
+    b.BeginArray()
+    for p in presets.Items() {
+        b.BeginObject()
+        b.SetMemberName("name")
+        b.AddStringValue(p.Name())
+        b.SetMemberName("fields")
+        b.BeginObject()
+        const table = p.Fields()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            b.SetMemberName(key)
+            b.AddStringValue(entry)
+        }
+        b.EndObject()
+        b.EndObject()
+    }
+    b.EndArray()
+    const gen = jsondoc.NewGenerator()
+    gen.SetRoot(b.GetRoot())
+    catalog.SetMeta(MetaKey(), gen.ToData())
+}

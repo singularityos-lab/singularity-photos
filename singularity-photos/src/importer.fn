@@ -1,0 +1,595 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+enum ImportMode {
+    Copy
+    Move
+    Add
+}
+
+methods ImportMode {
+    fn Value(self) i32 {
+        match self {
+            Copy: 0
+            Move: 1
+            Add: 2
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn ImportModeOf(value i32) ImportMode {
+    if value == 1 return ImportMode.Move
+    if value == 2 return ImportMode.Add
+    ImportMode.Copy
+}
+
+struct importOptionsData {
+    mode ImportMode
+    destination platform.File
+    structure String
+    renameTemplate String
+    skipDuplicates bool
+    presetId String
+    keywords cells.List<String>
+    creator String
+    copyright String
+    startSequence i32
+}
+
+struct ImportOptions implements cells.Handle<ImportOptions> {
+    cell cells.Cell<importOptionsData>
+
+    fn Clone(self) ImportOptions { ImportOptions { cell = self.cell.Clone() } }
+
+    fn Same(self, other ImportOptions) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Mode(self) ImportMode { cells.Read(self.cell, fn(data importOptionsData) ImportMode { data.mode }) }
+
+    fn SetMode(self, value ImportMode) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.mode = value }) }
+
+    fn Destination(self) platform.File { cells.Read(self.cell, fn(data importOptionsData) platform.File { data.destination.Clone() }) }
+
+    fn SetDestination(self, value platform.File) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.destination = value.Clone() }) }
+
+    fn Structure(self) String { cells.Read(self.cell, fn(data importOptionsData) String { strings.Copy(data.structure) }) }
+
+    fn SetStructure(self, value String) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.structure = strings.Copy(value) }) }
+
+    fn RenameTemplate(self) String { cells.Read(self.cell, fn(data importOptionsData) String { strings.Copy(data.renameTemplate) }) }
+
+    fn SetRenameTemplate(self, value String) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.renameTemplate = strings.Copy(value) }) }
+
+    fn SkipDuplicates(self) bool { cells.Read(self.cell, fn(data importOptionsData) bool { data.skipDuplicates }) }
+
+    fn SetSkipDuplicates(self, value bool) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.skipDuplicates = value }) }
+
+    fn PresetId(self) String { cells.Read(self.cell, fn(data importOptionsData) String { strings.Copy(data.presetId) }) }
+
+    fn SetPresetId(self, value String) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.presetId = strings.Copy(value) }) }
+
+    fn Keywords(self) cells.List<String> { cells.Read(self.cell, fn(data importOptionsData) cells.List<String> { data.keywords.Clone() }) }
+
+    fn SetKeywords(self, value cells.List<String>) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.keywords = value.Clone() }) }
+
+    fn Creator(self) String { cells.Read(self.cell, fn(data importOptionsData) String { strings.Copy(data.creator) }) }
+
+    fn SetCreator(self, value String) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.creator = strings.Copy(value) }) }
+
+    fn Copyright(self) String { cells.Read(self.cell, fn(data importOptionsData) String { strings.Copy(data.copyright) }) }
+
+    fn SetCopyright(self, value String) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.copyright = strings.Copy(value) }) }
+
+    fn StartSequence(self) i32 { cells.Read(self.cell, fn(data importOptionsData) i32 { data.startSequence }) }
+
+    fn SetStartSequence(self, value i32) void { self.cell.Edit(fn(&data importOptionsData) void capture(value) { data.startSequence = value }) }
+}
+
+fn NoImportOptions() ImportOptions { ImportOptions { cell = cells.NullCell<importOptionsData>() } }
+
+fn importOptionsFields() importOptionsData {
+
+    importOptionsData {
+        mode = ImportMode.Copy
+        destination = platform.NoFile()
+        structure = "date"
+        renameTemplate = "{original}"
+        skipDuplicates = true
+        presetId = ""
+        keywords = cells.Texts()
+        creator = ""
+        copyright = ""
+        startSequence = 1
+    }
+}
+
+fn freshImportOptions() ImportOptions {
+
+    ImportOptions { cell = cells.NewCell(importOptionsFields()) }
+}
+
+fn NewImportOptions() ImportOptions {
+    const made = freshImportOptions()
+    made
+}
+
+struct importCandidateData {
+    file platform.File
+    size i64
+    captured platform.DateTime
+    camera String
+    selected bool
+    duplicate bool
+    hash String
+}
+
+struct ImportCandidate implements cells.Handle<ImportCandidate> {
+    cell cells.Cell<importCandidateData>
+
+    fn Clone(self) ImportCandidate { ImportCandidate { cell = self.cell.Clone() } }
+
+    fn Same(self, other ImportCandidate) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn File(self) platform.File { cells.Read(self.cell, fn(data importCandidateData) platform.File { data.file.Clone() }) }
+
+    fn SetFile(self, value platform.File) void { self.cell.Edit(fn(&data importCandidateData) void capture(value) { data.file = value.Clone() }) }
+
+    fn Size(self) i64 { cells.Read(self.cell, fn(data importCandidateData) i64 { data.size }) }
+
+    fn SetSize(self, value i64) void { self.cell.Edit(fn(&data importCandidateData) void capture(value) { data.size = value }) }
+
+    fn Captured(self) platform.DateTime { cells.Read(self.cell, fn(data importCandidateData) platform.DateTime { data.captured.Clone() }) }
+
+    fn SetCaptured(self, value platform.DateTime) void { self.cell.Edit(fn(&data importCandidateData) void capture(value) { data.captured = value.Clone() }) }
+
+    fn Camera(self) String { cells.Read(self.cell, fn(data importCandidateData) String { strings.Copy(data.camera) }) }
+
+    fn SetCamera(self, value String) void { self.cell.Edit(fn(&data importCandidateData) void capture(value) { data.camera = strings.Copy(value) }) }
+
+    fn Selected(self) bool { cells.Read(self.cell, fn(data importCandidateData) bool { data.selected }) }
+
+    fn SetSelected(self, value bool) void { self.cell.Edit(fn(&data importCandidateData) void capture(value) { data.selected = value }) }
+
+    fn Duplicate(self) bool { cells.Read(self.cell, fn(data importCandidateData) bool { data.duplicate }) }
+
+    fn SetDuplicate(self, value bool) void { self.cell.Edit(fn(&data importCandidateData) void capture(value) { data.duplicate = value }) }
+
+    fn Hash(self) String { cells.Read(self.cell, fn(data importCandidateData) String { strings.Copy(data.hash) }) }
+
+    fn SetHash(self, value String) void { self.cell.Edit(fn(&data importCandidateData) void capture(value) { data.hash = strings.Copy(value) }) }
+}
+
+fn NoImportCandidate() ImportCandidate { ImportCandidate { cell = cells.NullCell<importCandidateData>() } }
+
+fn importCandidateFields() importCandidateData {
+
+    importCandidateData {
+        file = platform.NoFile()
+        size = 0
+        captured = platform.NoDateTime()
+        camera = ""
+        selected = true
+        duplicate = false
+        hash = ""
+    }
+}
+
+fn freshImportCandidate() ImportCandidate {
+
+    ImportCandidate { cell = cells.NewCell(importCandidateFields()) }
+}
+
+fn NewImportCandidate(file platform.File) ImportCandidate {
+    const made = freshImportCandidate()
+    made.SetFile(file.Clone())
+    made
+}
+
+struct importResultData {
+    imported i32
+    skippedDuplicates i32
+    failed i32
+    records cells.List<PhotoRecord>
+    errors cells.List<String>
+}
+
+struct ImportResult implements cells.Handle<ImportResult> {
+    cell cells.Cell<importResultData>
+
+    fn Clone(self) ImportResult { ImportResult { cell = self.cell.Clone() } }
+
+    fn Same(self, other ImportResult) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Imported(self) i32 { cells.Read(self.cell, fn(data importResultData) i32 { data.imported }) }
+
+    fn SetImported(self, value i32) void { self.cell.Edit(fn(&data importResultData) void capture(value) { data.imported = value }) }
+
+    fn SkippedDuplicates(self) i32 { cells.Read(self.cell, fn(data importResultData) i32 { data.skippedDuplicates }) }
+
+    fn SetSkippedDuplicates(self, value i32) void { self.cell.Edit(fn(&data importResultData) void capture(value) { data.skippedDuplicates = value }) }
+
+    fn Failed(self) i32 { cells.Read(self.cell, fn(data importResultData) i32 { data.failed }) }
+
+    fn SetFailed(self, value i32) void { self.cell.Edit(fn(&data importResultData) void capture(value) { data.failed = value }) }
+
+    fn Records(self) cells.List<PhotoRecord> { cells.Read(self.cell, fn(data importResultData) cells.List<PhotoRecord> { data.records.Clone() }) }
+
+    fn SetRecords(self, value cells.List<PhotoRecord>) void { self.cell.Edit(fn(&data importResultData) void capture(value) { data.records = value.Clone() }) }
+
+    fn Errors(self) cells.List<String> { cells.Read(self.cell, fn(data importResultData) cells.List<String> { data.errors.Clone() }) }
+
+    fn SetErrors(self, value cells.List<String>) void { self.cell.Edit(fn(&data importResultData) void capture(value) { data.errors = value.Clone() }) }
+}
+
+fn NoImportResult() ImportResult { ImportResult { cell = cells.NullCell<importResultData>() } }
+
+fn importResultFields() importResultData {
+
+    importResultData {
+        imported = 0
+        skippedDuplicates = 0
+        failed = 0
+        records = cells.Handles<PhotoRecord>()
+        errors = cells.Texts()
+    }
+}
+
+fn freshImportResult() ImportResult {
+
+    ImportResult { cell = cells.NewCell(importResultFields()) }
+}
+
+fn NewImportResult() ImportResult {
+    const made = freshImportResult()
+    made
+}
+
+struct photoImporterData {
+    catalog Catalog
+}
+
+struct PhotoImporter implements cells.Handle<PhotoImporter> {
+    cell cells.Cell<photoImporterData>
+
+    fn Clone(self) PhotoImporter { PhotoImporter { cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoImporter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data photoImporterData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data photoImporterData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn MarkDuplicates(self, candidates cells.List<ImportCandidate>) void {
+        for c in candidates.Items() {
+            c.SetHash(cells.Or(CatalogFileHash(cells.OrEmpty(c.File().GetPath())), ""))
+            c.SetDuplicate(c.Hash() != "" && !self.Catalog().FindDuplicate(c.Hash(), c.Size()).IsNull())
+            if c.Duplicate() {
+                c.SetSelected(false)
+            }
+        }
+    }
+
+    fn Run(self, candidates cells.List<ImportCandidate>, o ImportOptions) ImportResult {
+        const result = NewImportResult()
+        var sequence = o.StartSequence()
+        const seenHashes = cells.TextSet()
+        for c in candidates.Items() {
+            if !c.Selected() continue
+            if o.SkipDuplicates() {
+                if c.Hash() == "" {
+                    c.SetHash(cells.Or(CatalogFileHash(cells.OrEmpty(c.File().GetPath())), ""))
+                }
+                if c.Hash() != "" && (!self.Catalog().FindDuplicate(c.Hash(), c.Size()).IsNull() || seenHashes.Has(c.Hash())) {
+                    result.SetSkippedDuplicates(result.SkippedDuplicates() + 1)
+                    continue
+                }
+                if c.Hash() != "" {
+                    discard seenHashes.Add(c.Hash())
+                }
+            }
+            var target = platform.NoFile()
+            var failure Option<values.Fault> = .None
+            while true {
+                if o.Mode() == ImportMode.Add {
+                    target = c.File()
+                } else {
+                    const folder = PhotoImporterDestinationFolder(o, c.Captured())
+                    discard values.MakeDirectories(cells.OrEmpty(folder.GetPath()))
+                    target = PhotoImporterUniqueTarget(folder, PhotoImporterRenderName(o.RenameTemplate(), c.File(), c.Captured(), c.Camera(), sequence))
+                    if o.Mode() == ImportMode.Move {
+                        const got = platform.MoveFile(c.File(), target, 0) else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                    } else {
+                        const got = platform.CopyFile(c.File(), target, 0) else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                    }
+                    PhotoImporterCarrySidecars(c.File(), target, o.Mode() == ImportMode.Move)
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    result.SetFailed(result.Failed() + 1)
+                    result.Errors().Add(cells.OrEmpty(c.File().GetBasename()) + ": " + e.Message)
+                    continue
+                }
+                None: {}
+            }
+            sequence += 1
+            var changedFile = false
+            const r = self.Catalog().UpsertFile(cells.OrEmpty(target.GetPath()), c.Size(), PhotoImporterNowMtime(target), &changedFile)
+            if c.Hash() != "" {
+                r.SetHash(c.Hash())
+            }
+            const meta = model.MetadataReaderRead(target)
+            if o.Creator() != "" {
+                meta.SetCreator(o.Creator())
+            }
+            if o.Copyright() != "" {
+                meta.SetCopyright(o.Copyright())
+            }
+            r.ApplyMetadata(meta)
+            if !c.Captured().IsNull() && meta.DateTaken().IsNull() {
+                r.SetCaptured(c.Captured().ToUnix())
+            }
+            r.SetMetaMtime(r.Mtime())
+            self.Catalog().Save(r)
+            for kw in o.Keywords().Items() {
+                if cells.Strip(kw) == "" continue
+                self.Catalog().AssignKeyword(r, self.Catalog().EnsureKeywordPath(kw).IdValue())
+            }
+            if o.PresetId() != "" {
+                const preset = model.DevelopPresetsFind(o.PresetId())
+                if !preset.IsNull() {
+                    const found = model.EditStoreLoad(target, "")
+                    const p = found.Clone() if !found.IsNull() else model.NewEditParams()
+                    model.DevelopPresetsApply(p, preset, 1.0)
+                    var failure2 Option<values.Fault> = .None
+                    while true {
+                        const got = model.EditStoreSave(target, p, "") else fault {
+                            failure2 = .Some(fault)
+                            break
+                        }
+                        r.SetEdited(true)
+                        self.Catalog().Save(r)
+                        break
+                    }
+                    match failure2 {
+                        Some(e): {
+                            result.Errors().Add(strings.Copy(e.Message))
+                        }
+                        None: {}
+                    }
+                }
+            }
+            result.Records().Add(r.Clone())
+            result.SetImported(result.Imported() + 1)
+        }
+        return result
+    }
+}
+
+fn NoPhotoImporter() PhotoImporter { PhotoImporter { cell = cells.NullCell<photoImporterData>() } }
+
+fn photoImporterFields() photoImporterData {
+
+    photoImporterData {
+        catalog = NoCatalog()
+    }
+}
+
+fn freshPhotoImporter() PhotoImporter {
+
+    PhotoImporter { cell = cells.NewCell(photoImporterFields()) }
+}
+
+fn NewPhotoImporter(catalog Catalog) PhotoImporter {
+    const made = freshPhotoImporter()
+    made.SetCatalog(catalog.Clone())
+    made
+}
+
+fn PhotoImporterScanSource(source platform.File) cells.List<ImportCandidate> {
+    const list = cells.Handles<ImportCandidate>()
+    const files = cells.Handles<IndexedFile>()
+    if values.IsDirectory(cells.Or(source.GetPath(), "")) {
+        LibraryIndexerWalk(source, files, streams.NoCancellable(), 0)
+    } else {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.QueryInfo(source, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const info = got.Clone()
+            const f = NewIndexedFile()
+            f.SetPath(cells.Or(source.GetPath(), ""))
+            f.SetSize(info.GetSize())
+            const dt = info.GetModificationDateTime()
+            f.SetMtime(dt.ToUnix() if !dt.IsNull() else 0)
+            list.Add(PhotoImporterCandidateFor(f))
+            return list
+        }
+        match failure {
+            Some(e): {
+                return list
+            }
+            None: {}
+        }
+    }
+    for f in files.Items() {
+        list.Add(PhotoImporterCandidateFor(f))
+    }
+    list.Sort(fn(a ImportCandidate, b ImportCandidate) i32 {
+        const ta i64 = a.Captured().ToUnix() if !a.Captured().IsNull() else 0
+        const tb i64 = b.Captured().ToUnix() if !b.Captured().IsNull() else 0
+        return -1 if ta < tb else (1 if ta > tb else values.Collate(cells.OrEmpty(a.File().GetBasename()), cells.OrEmpty(b.File().GetBasename())))
+    })
+    return list
+}
+
+fn PhotoImporterCandidateFor(f IndexedFile) ImportCandidate {
+    const c = NewImportCandidate(platform.FileForPath(f.Path()))
+    c.SetSize(f.Size())
+    const meta = model.MetadataReaderRead(c.File())
+    const taken = meta.DateTaken()
+    if !taken.IsNull() {
+        c.SetCaptured(taken.Clone())
+    } else {
+        if f.Mtime() > 0 {
+            c.SetCaptured(platform.DateTimeFromUnixLocal(f.Mtime()))
+        }
+    }
+    c.SetCamera(meta.CameraLabel())
+    return c
+}
+
+fn PhotoImporterSanitize(s String) String {
+    const sb = cells.NewWriter()
+    var ch u32 = 0
+    var i = 0
+    while cells.NextChar(s, &i, &ch) {
+        if ch == 47 || ch == 92 || ch == 58 || ch == 42 || ch == 63 || ch == 34 || ch == 60 || ch == 62 || ch == 124 {
+            sb.AppendChar(95)
+        } else {
+            sb.AppendChar(ch)
+        }
+    }
+    return cells.Strip(sb.Text())
+}
+
+fn PhotoImporterRenderName(template String, source platform.File, captured platform.DateTime, camera String, sequence i32) String {
+    const baseName = cells.Or(source.GetBasename(), "photo")
+    const dot = values.LastIndexOfChar(baseName, 46, 0)
+    const stem = cells.Substring(baseName, 0, dot) if dot > 0 else strings.Copy(baseName)
+    const ext = values.Down(cells.Substring(baseName, dot, -1)) if dot > 0 else ""
+    const found = captured.Clone()
+    const t = found.Clone() if !found.IsNull() else platform.DateTimeNowLocal()
+    var name = strings.Copy(template)
+    name = values.Replaced(name, "{original}", stem)
+    name = values.Replaced(name, "{date}", t.Format("%Y-%m-%d"))
+    name = values.Replaced(name, "{time}", t.Format("%H%M%S"))
+    name = values.Replaced(name, "{year}", t.Format("%Y"))
+    name = values.Replaced(name, "{month}", t.Format("%m"))
+    name = values.Replaced(name, "{day}", t.Format("%d"))
+    name = values.Replaced(name, "{camera}", values.Replaced(camera, " ", "-") if camera != "" else "camera")
+    name = values.Replaced(name, "{seq}", values.PadZero(format.I32(sequence), 4))
+    name = PhotoImporterSanitize(name)
+    if name == "" {
+        name = strings.Copy(stem)
+    }
+    return name + ext
+}
+
+fn PhotoImporterDestinationFolder(o ImportOptions, captured platform.DateTime) platform.File {
+    const found = captured.Clone()
+    const t = found.Clone() if !found.IsNull() else platform.DateTimeNowLocal()
+    const subject = o.Structure()
+    if subject == "date" return o.Destination().GetChild(t.Format("%Y")).GetChild(t.Format("%Y-%m-%d"))
+    if subject == "month" return o.Destination().GetChild(t.Format("%Y")).GetChild(t.Format("%m"))
+    return o.Destination()
+}
+
+fn PhotoImporterUniqueTarget(folder platform.File, name String) platform.File {
+    var target = folder.GetChild(name)
+    var n = 2
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    const stem = cells.Substring(name, 0, dot) if dot > 0 else strings.Copy(name)
+    const ext = cells.Substring(name, dot, -1) if dot > 0 else ""
+    while target.QueryExists() {
+        target = folder.GetChild(stem + "-" + format.I32(n) + ext)
+        n += 1
+    }
+    return target
+}
+
+fn PhotoImporterCarrySidecars(source platform.File, target platform.File, move bool) void {
+    const sp = cells.Or(source.GetPath(), "")
+    const tp = cells.Or(target.GetPath(), "")
+    const sd = values.LastIndexOfChar(sp, 46, 0)
+    const td = values.LastIndexOfChar(tp, 46, 0)
+    if sd <= 0 || td <= 0 return
+    const xmp = platform.FileForPath(cells.Substring(sp, 0, sd) + ".xmp")
+    if !xmp.QueryExists() return
+    const dest = platform.FileForPath(cells.Substring(tp, 0, td) + ".xmp")
+    var failure Option<values.Fault> = .None
+    while true {
+        if move {
+            const got = platform.MoveFile(xmp, dest, 0) else fault {
+                failure = .Some(fault)
+                break
+            }
+        } else {
+            const got = platform.CopyFile(xmp, dest, 0) else fault {
+                failure = .Some(fault)
+                break
+            }
+        }
+        break
+    }
+}
+
+fn PhotoImporterNowMtime(f platform.File) i64 {
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.QueryInfo(f, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const info = got.Clone()
+        const dt = info.GetModificationDateTime()
+        return dt.ToUnix() if !dt.IsNull() else 0
+    }
+    match failure {
+        Some(e): {
+            return 0
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn PhotoImporterRemovableSources() cells.List<platform.File> {
+    const list = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    const monitor = unported("catalog_importer:244", "function GLib.VolumeMonitor.get")
+    for mount in unported("catalog_importer:245", "call GLib.VolumeMonitor.get_mounts on GLib.VolumeMonitor").Items() {
+        const root = unported("catalog_importer:246", "call GLib.Mount.get_root on GLib.Mount")
+        if root.IsNull() continue
+        const dcim = root.GetChild("DCIM")
+        if dcim.QueryExists() {
+            list.Add(dcim.Clone())
+        } else {
+            if unported("catalog_importer:250", "call GLib.Mount.can_unmount on GLib.Mount") {
+                list.Add(root.Clone())
+            }
+        }
+    }
+    return list
+}

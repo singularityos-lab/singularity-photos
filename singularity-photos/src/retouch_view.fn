@@ -1,0 +1,2974 @@
+package photos
+
+import gvariant
+import photos.model
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.drawing
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct windowActionFuncData {
+    run fn(appcore.Variant) void
+}
+
+struct WindowActionFunc implements cells.Handle<WindowActionFunc> {
+    cell cells.Cell<windowActionFuncData>
+
+    fn Clone(self) WindowActionFunc { WindowActionFunc { cell = self.cell.Clone() } }
+
+    fn Same(self, other WindowActionFunc) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, p appcore.Variant) void { self.cell.With(fn(data windowActionFuncData) void capture(p) { runWindowActionFunc(data.run, p) }) }
+}
+
+fn NoWindowActionFunc() WindowActionFunc { WindowActionFunc { cell = cells.NullCell<windowActionFuncData>() } }
+
+fn NewWindowActionFunc($run fn(appcore.Variant) void) WindowActionFunc { WindowActionFunc { cell = cells.NewCell<windowActionFuncData>(windowActionFuncData { run = run }) } }
+
+fn runWindowActionFunc(call fn(appcore.Variant) void, p appcore.Variant) void { call(p) }
+
+struct sliderChangedData {
+    run fn(f64) void
+}
+
+struct SliderChanged implements cells.Handle<SliderChanged> {
+    cell cells.Cell<sliderChangedData>
+
+    fn Clone(self) SliderChanged { SliderChanged { cell = self.cell.Clone() } }
+
+    fn Same(self, other SliderChanged) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, v f64) void { self.cell.With(fn(data sliderChangedData) void capture(v) { runSliderChanged(data.run, v) }) }
+}
+
+fn NoSliderChanged() SliderChanged { SliderChanged { cell = cells.NullCell<sliderChangedData>() } }
+
+fn NewSliderChanged($run fn(f64) void) SliderChanged { SliderChanged { cell = cells.NewCell<sliderChangedData>(sliderChangedData { run = run }) } }
+
+fn runSliderChanged(call fn(f64) void, v f64) void { call(v) }
+
+struct chipSelectedData {
+    run fn(String) void
+}
+
+struct ChipSelected implements cells.Handle<ChipSelected> {
+    cell cells.Cell<chipSelectedData>
+
+    fn Clone(self) ChipSelected { ChipSelected { cell = self.cell.Clone() } }
+
+    fn Same(self, other ChipSelected) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, id String) void { self.cell.With(fn(data chipSelectedData) void capture(id) { runChipSelected(data.run, id) }) }
+}
+
+fn NoChipSelected() ChipSelected { ChipSelected { cell = cells.NullCell<chipSelectedData>() } }
+
+fn NewChipSelected($run fn(String) void) ChipSelected { ChipSelected { cell = cells.NewCell<chipSelectedData>(chipSelectedData { run = run }) } }
+
+fn runChipSelected(call fn(String) void, id String) void { call(id) }
+
+struct switchChangedData {
+    run fn(bool) void
+}
+
+struct SwitchChanged implements cells.Handle<SwitchChanged> {
+    cell cells.Cell<switchChangedData>
+
+    fn Clone(self) SwitchChanged { SwitchChanged { cell = self.cell.Clone() } }
+
+    fn Same(self, other SwitchChanged) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, v bool) void { self.cell.With(fn(data switchChangedData) void capture(v) { runSwitchChanged(data.run, v) }) }
+}
+
+fn NoSwitchChanged() SwitchChanged { SwitchChanged { cell = cells.NullCell<switchChangedData>() } }
+
+fn NewSwitchChanged($run fn(bool) void) SwitchChanged { SwitchChanged { cell = cells.NewCell<switchChangedData>(switchChangedData { run = run }) } }
+
+fn runSwitchChanged(call fn(bool) void, v bool) void { call(v) }
+
+struct threadWorkData {
+    run fn() void
+}
+
+struct ThreadWork implements cells.Handle<ThreadWork> {
+    cell cells.Cell<threadWorkData>
+
+    fn Clone(self) ThreadWork { ThreadWork { cell = self.cell.Clone() } }
+
+    fn Same(self, other ThreadWork) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) void { self.cell.With(fn(data threadWorkData) void { runThreadWork(data.run) }) }
+}
+
+fn NoThreadWork() ThreadWork { ThreadWork { cell = cells.NullCell<threadWorkData>() } }
+
+fn NewThreadWork($run fn() void) ThreadWork { ThreadWork { cell = cells.NewCell<threadWorkData>(threadWorkData { run = run }) } }
+
+fn runThreadWork(call fn() void) void { call() }
+
+struct retouchViewData {
+    canvas RetouchCanvas
+    controller RetouchController
+    spinner Option<sit.Spinner>
+    toolbar Option<sit.Box>
+    palette Option<sinty.ToolPalette>
+    panel Option<sinty.InspectorPanel>
+    panelBin Option<sinty.MotionBin>
+    toolbarBin Option<sinty.MotionBin>
+    toolButtons cells.Map<String, sit.ToggleButton>
+    undoButton Option<sit.Button>
+    redoButton Option<sit.Button>
+    zoomLabel Option<sit.Label>
+    layersGroup Option<sinty.PreferencesGroup>
+    propertiesGroup Option<sinty.PreferencesGroup>
+    contentGroup Option<sinty.PreferencesGroup>
+    toolGroup Option<sinty.PreferencesGroup>
+    selectionGroup Option<sinty.PreferencesGroup>
+    actionsGroup Option<sinty.PreferencesGroup>
+    savedModifications i32
+    syncing bool
+    selectKind String
+    brushKind String
+    external RetouchExternal
+    propTimeout u32
+    windowKeys Option<sit.EventControllerKey>
+    colorButton Option<sinty.ColorPickerButton>
+    featherRadius f64
+    expandAmount f64
+    freqRadius f64
+    genPieces cells.List<rasters.FloatImage>
+    genOffsets cells.List<i32>
+    genMask samples.Singles
+    genLayer model.RetouchLayer
+    genOriginal rasters.FloatImage
+    genCurrent i32
+    file platform.File
+    busy bool
+    document model.RetouchDocument
+    savedFile platform.File
+    finishedEvent cells.Signal<bool>
+    messageEvent cells.Signal<String>
+}
+
+struct RetouchView implements cells.Handle<RetouchView> {
+    native Option<sit.Box>
+    cell cells.Cell<retouchViewData>
+
+    fn Clone(self) RetouchView { RetouchView { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchView) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Canvas(self) RetouchCanvas { cells.Read(self.cell, fn(data retouchViewData) RetouchCanvas { data.canvas.Clone() }) }
+
+    fn SetCanvas(self, value RetouchCanvas) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.canvas = value.Clone() }) }
+
+    fn Controller(self) RetouchController { cells.Read(self.cell, fn(data retouchViewData) RetouchController { data.controller.Clone() }) }
+
+    fn SetController(self, value RetouchController) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.controller = value.Clone() }) }
+
+    fn Spinner(self) sit.Spinner { cells.Read(self.cell, fn(data retouchViewData) sit.Spinner { values.Must(data.spinner) }) }
+
+    fn SetSpinner(self, value sit.Spinner) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.spinner = .Some(value) }) }
+
+    fn Toolbar(self) sit.Box { cells.Read(self.cell, fn(data retouchViewData) sit.Box { values.Must(data.toolbar) }) }
+
+    fn SetToolbar(self, value sit.Box) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.toolbar = .Some(value) }) }
+
+    fn Palette(self) sinty.ToolPalette { cells.Read(self.cell, fn(data retouchViewData) sinty.ToolPalette { values.Must(data.palette) }) }
+
+    fn SetPalette(self, value sinty.ToolPalette) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.palette = .Some(value) }) }
+
+    fn Panel(self) sinty.InspectorPanel { cells.Read(self.cell, fn(data retouchViewData) sinty.InspectorPanel { values.Must(data.panel) }) }
+
+    fn SetPanel(self, value sinty.InspectorPanel) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.panel = .Some(value) }) }
+
+    fn PanelBin(self) sinty.MotionBin { cells.Read(self.cell, fn(data retouchViewData) sinty.MotionBin { values.Must(data.panelBin) }) }
+
+    fn SetPanelBin(self, value sinty.MotionBin) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.panelBin = .Some(value) }) }
+
+    fn ToolbarBin(self) sinty.MotionBin { cells.Read(self.cell, fn(data retouchViewData) sinty.MotionBin { values.Must(data.toolbarBin) }) }
+
+    fn SetToolbarBin(self, value sinty.MotionBin) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.toolbarBin = .Some(value) }) }
+
+    fn ToolButtons(self) cells.Map<String, sit.ToggleButton> { cells.Read(self.cell, fn(data retouchViewData) cells.Map<String, sit.ToggleButton> { data.toolButtons.Clone() }) }
+
+    fn SetToolButtons(self, value cells.Map<String, sit.ToggleButton>) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.toolButtons = value.Clone() }) }
+
+    fn UndoButton(self) sit.Button { cells.Read(self.cell, fn(data retouchViewData) sit.Button { values.Must(data.undoButton) }) }
+
+    fn SetUndoButton(self, value sit.Button) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.undoButton = .Some(value) }) }
+
+    fn RedoButton(self) sit.Button { cells.Read(self.cell, fn(data retouchViewData) sit.Button { values.Must(data.redoButton) }) }
+
+    fn SetRedoButton(self, value sit.Button) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.redoButton = .Some(value) }) }
+
+    fn ZoomLabel(self) sit.Label { cells.Read(self.cell, fn(data retouchViewData) sit.Label { values.Must(data.zoomLabel) }) }
+
+    fn SetZoomLabel(self, value sit.Label) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.zoomLabel = .Some(value) }) }
+
+    fn LayersGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.layersGroup) }) }
+
+    fn SetLayersGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.layersGroup = .Some(value) }) }
+
+    fn PropertiesGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.propertiesGroup) }) }
+
+    fn SetPropertiesGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.propertiesGroup = .Some(value) }) }
+
+    fn ContentGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.contentGroup) }) }
+
+    fn SetContentGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.contentGroup = .Some(value) }) }
+
+    fn ToolGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.toolGroup) }) }
+
+    fn SetToolGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.toolGroup = .Some(value) }) }
+
+    fn SelectionGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.selectionGroup) }) }
+
+    fn SetSelectionGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.selectionGroup = .Some(value) }) }
+
+    fn ActionsGroup(self) sinty.PreferencesGroup { cells.Read(self.cell, fn(data retouchViewData) sinty.PreferencesGroup { values.Must(data.actionsGroup) }) }
+
+    fn SetActionsGroup(self, value sinty.PreferencesGroup) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.actionsGroup = .Some(value) }) }
+
+    fn SavedModifications(self) i32 { cells.Read(self.cell, fn(data retouchViewData) i32 { data.savedModifications }) }
+
+    fn SetSavedModifications(self, value i32) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.savedModifications = value }) }
+
+    fn Syncing(self) bool { cells.Read(self.cell, fn(data retouchViewData) bool { data.syncing }) }
+
+    fn SetSyncing(self, value bool) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.syncing = value }) }
+
+    fn SelectKind(self) String { cells.Read(self.cell, fn(data retouchViewData) String { strings.Copy(data.selectKind) }) }
+
+    fn SetSelectKind(self, value String) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.selectKind = strings.Copy(value) }) }
+
+    fn BrushKind(self) String { cells.Read(self.cell, fn(data retouchViewData) String { strings.Copy(data.brushKind) }) }
+
+    fn SetBrushKind(self, value String) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.brushKind = strings.Copy(value) }) }
+
+    fn External(self) RetouchExternal { cells.Read(self.cell, fn(data retouchViewData) RetouchExternal { data.external.Clone() }) }
+
+    fn SetExternal(self, value RetouchExternal) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.external = value.Clone() }) }
+
+    fn PropTimeout(self) u32 { cells.Read(self.cell, fn(data retouchViewData) u32 { data.propTimeout }) }
+
+    fn SetPropTimeout(self, value u32) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.propTimeout = value }) }
+
+    fn WindowKeys(self) Option<sit.EventControllerKey> { cells.Read(self.cell, fn(data retouchViewData) Option<sit.EventControllerKey> { data.windowKeys }) }
+
+    fn SetWindowKeys(self, value Option<sit.EventControllerKey>) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.windowKeys = value }) }
+
+    fn ColorButton(self) Option<sinty.ColorPickerButton> { cells.Read(self.cell, fn(data retouchViewData) Option<sinty.ColorPickerButton> { data.colorButton }) }
+
+    fn SetColorButton(self, value Option<sinty.ColorPickerButton>) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.colorButton = value }) }
+
+    fn FeatherRadius(self) f64 { cells.Read(self.cell, fn(data retouchViewData) f64 { data.featherRadius }) }
+
+    fn SetFeatherRadius(self, value f64) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.featherRadius = value }) }
+
+    fn ExpandAmount(self) f64 { cells.Read(self.cell, fn(data retouchViewData) f64 { data.expandAmount }) }
+
+    fn SetExpandAmount(self, value f64) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.expandAmount = value }) }
+
+    fn FreqRadius(self) f64 { cells.Read(self.cell, fn(data retouchViewData) f64 { data.freqRadius }) }
+
+    fn SetFreqRadius(self, value f64) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.freqRadius = value }) }
+
+    fn GenPieces(self) cells.List<rasters.FloatImage> { cells.Read(self.cell, fn(data retouchViewData) cells.List<rasters.FloatImage> { data.genPieces.Clone() }) }
+
+    fn SetGenPieces(self, value cells.List<rasters.FloatImage>) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.genPieces = value.Clone() }) }
+
+    fn GenOffsets(self) cells.List<i32> { cells.Read(self.cell, fn(data retouchViewData) cells.List<i32> { data.genOffsets.Clone() }) }
+
+    fn SetGenOffsets(self, value cells.List<i32>) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.genOffsets = value.Clone() }) }
+
+    fn GenMask(self) samples.Singles { cells.Read(self.cell, fn(data retouchViewData) samples.Singles { data.genMask.Clone() }) }
+
+    fn SetGenMask(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.genMask = value.Clone() }) }
+
+    fn GenLayer(self) model.RetouchLayer { cells.Read(self.cell, fn(data retouchViewData) model.RetouchLayer { data.genLayer.Clone() }) }
+
+    fn SetGenLayer(self, value model.RetouchLayer) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.genLayer = value.Clone() }) }
+
+    fn GenOriginal(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchViewData) rasters.FloatImage { data.genOriginal.Clone() }) }
+
+    fn SetGenOriginal(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.genOriginal = value.Clone() }) }
+
+    fn GenCurrent(self) i32 { cells.Read(self.cell, fn(data retouchViewData) i32 { data.genCurrent }) }
+
+    fn SetGenCurrent(self, value i32) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.genCurrent = value }) }
+
+    fn File(self) platform.File { cells.Read(self.cell, fn(data retouchViewData) platform.File { data.file.Clone() }) }
+
+    fn SetFile(self, value platform.File) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.file = value.Clone() }) }
+
+    fn Busy(self) bool { cells.Read(self.cell, fn(data retouchViewData) bool { data.busy }) }
+
+    fn SetBusy(self, value bool) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.busy = value }) }
+
+    fn Document(self) model.RetouchDocument { cells.Read(self.cell, fn(data retouchViewData) model.RetouchDocument { data.document.Clone() }) }
+
+    fn SetDocument(self, value model.RetouchDocument) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.document = value.Clone() }) }
+
+    fn SavedFile(self) platform.File { cells.Read(self.cell, fn(data retouchViewData) platform.File { data.savedFile.Clone() }) }
+
+    fn SetSavedFile(self, value platform.File) void { self.cell.Edit(fn(&data retouchViewData) void capture(value) { data.savedFile = value.Clone() }) }
+
+    fn OnFinished(self, $handler fn(bool) void) u64 { cells.Read(self.cell, fn(data retouchViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Connect($handler) }
+
+    fn EmitFinished(self, saved bool) void { cells.Read(self.cell, fn(data retouchViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Emit(saved) }
+
+    fn ForgetFinished(self, id u64) void { cells.Read(self.cell, fn(data retouchViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Disconnect(id) }
+
+    fn OnMessage(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data retouchViewData) cells.Signal<String> { data.messageEvent.Clone() }).Connect($handler) }
+
+    fn EmitMessage(self, text String) void { cells.Read(self.cell, fn(data retouchViewData) cells.Signal<String> { data.messageEvent.Clone() }).Emit(text) }
+
+    fn ForgetMessage(self, id u64) void { cells.Read(self.cell, fn(data retouchViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data retouchViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Generating(self) bool {
+        return !self.GenLayer().IsNull()
+    }
+
+    fn Map(self) void {
+        self.base().Map()
+        discard sinty.Reveal(self.PanelBin().Widget, sinty.Preset.FadeSlide, 0)
+        discard sinty.Reveal(self.ToolbarBin().Widget, sinty.Preset.FadeSlide, sinty.StaggerDelay(1, 20, 8))
+        self.InstallWindowActions()
+    }
+
+    fn Unmap(self) void {
+        self.RemoveWindowActions()
+        self.base().Unmap()
+    }
+
+    fn WindowAction(self, win sit.ApplicationWindow, name String, typeValue String, func WindowActionFunc) void {
+        const act = sit.NewSimpleAction(name, .Some(typeValue))
+        const func2 = func.Clone()
+        const chosen = fn(p appcore.Variant) void capture($func2) {
+            func2.Call(p)
+        }
+        discard act.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
+        win.AddAction(act)
+    }
+
+    fn InstallWindowActions(self) void {
+        const win = unported("retouch_retouch_view:184", "cast from Sit.Root? to Sit.ApplicationWindow?")
+        if win.IsNone() return
+        if self.WindowKeys().IsNone() {
+            self.SetWindowKeys(.Some(sit.NewEventControllerKey()))
+            values.Must(self.WindowKeys()).SetPropagationPhase(sit.PropagationPhase.Capture)
+            const owner = self.Clone()
+            discard values.Must(self.WindowKeys()).OnKeyPressed(fn(value1 u32, value2 u32, value3 u32) bool capture($owner) { owner.OnKey(value1, value2, value3) })
+            values.Must(win).AsWidget().AddController(values.Must(self.WindowKeys()))
+        }
+        const owner = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-tool", "s", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner) {
+            var id = p.GetString()
+            if strings.StartsWith(id, "select-") {
+                owner.SetSelectKind(cells.Substring(id, 7, -1))
+                id = "select"
+            } else {
+                if id == "erase" || id == "mask" || id == "paint" {
+                    owner.SetBrushKind(strings.Copy(id))
+                    id = "brush"
+                }
+            }
+            owner.SelectTool(id)
+        }))
+        const owner2 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-select-subject", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner2) {
+            owner2.SelectSegment(false)
+        }))
+        const owner3 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-select-sky", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner3) {
+            owner3.SelectSegment(true)
+        }))
+        const owner4 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-select-all", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner4) {
+            owner4.SelectAll()
+        }))
+        const owner5 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-deselect", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner5) {
+            owner5.Deselect()
+        }))
+        const owner6 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-invert-selection", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner6) {
+            owner6.InvertSelection()
+        }))
+        const owner7 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-content-aware-fill", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner7) {
+            owner7.ContentAwareFill()
+        }))
+        const owner8 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-generative-fill", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner8) {
+            owner8.GenerativeFill()
+        }))
+        const owner9 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-fill-variant", "i", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner9) {
+            owner9.ShowVariant(p.GetInt32())
+        }))
+        const owner10 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-apply-fill", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner10) {
+            owner10.ApplyGenerative()
+        }))
+        const owner11 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-edit-in-draw", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner11) {
+            owner11.SendTo(RetouchExternalDrawId())
+        }))
+        const owner12 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-new-adjustment", "s", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner12) {
+            owner12.NewAdjustment(p.GetString())
+        }))
+        const owner13 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-frequency-separation", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner13) {
+            owner13.FrequencySeparation()
+        }))
+        const owner14 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-save-psd", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner14) {
+            owner14.SaveAsPsd()
+        }))
+        const owner15 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-undo", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner15) {
+            owner15.Undo()
+        }))
+        const owner16 = self.Clone()
+        self.WindowAction(values.Must(win), "retouch-redo", "", NewWindowActionFunc(fn(p appcore.Variant) void capture($owner16) {
+            owner16.Redo()
+        }))
+    }
+
+    fn RemoveWindowActions(self) void {
+        const win = unported("retouch_retouch_view:221", "cast from Sit.Root? to Sit.ApplicationWindow?")
+        if win.IsNone() return
+        if !self.WindowKeys().IsNone() {
+            values.Must(win).AsWidget().RemoveController(values.Must(self.WindowKeys()))
+            self.SetWindowKeys(.None)
+        }
+        for name in RetouchViewWindowActions().Items() {
+            values.Must(values.Must(win).AsApplicationWindow()).RemoveAction(name)
+        }
+    }
+
+    fn InspectorPage(self, name String, title String, icon String) sit.Box {
+        const box = sit.NewBox(sit.Orientation.Vertical, 12)
+        box.SetMarginStart(14)
+        box.SetMarginEnd(14)
+        box.SetMarginTop(2)
+        box.SetMarginBottom(14)
+        const scroll = sit.NewScrolledWindow()
+        const policy = scroll.GetPolicy()
+        scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+        scroll.SetPropagateNaturalWidth(false)
+        scroll.SetVexpand(true)
+        scroll.SetChild(box)
+        self.Panel().AddPage(name, title, icon, scroll, true)
+        return box
+    }
+
+    fn ToolToggle(self, id String, icon String, tooltip String) sit.ToggleButton {
+        const b = self.Palette().AddTool(icon, tooltip)
+        if self.ToolButtons().Size() > 0 {
+            b.SetGroup(self.ToolButtons().Values().Copy().At(0))
+        }
+        self.ToolButtons().Set(strings.Copy(id), b)
+        const owner = self.Clone()
+        const id2 = strings.Copy(id)
+        discard b.OnToggled(fn() void capture(b, $owner, $id2) {
+            if b.GetActive() && !owner.Syncing() {
+                owner.SelectTool(id2)
+                if !owner.Panel().IsNull() {
+                    owner.Panel().SetPage("tool")
+                }
+            }
+        })
+        return b
+    }
+
+    fn ToolButton(self, icon String, tooltip String) sit.Button {
+        return unported("retouch_retouch_view:259", "cast from Sit.Box to Singularity.Widgets.ControlStrip").AddIconButton(icon, tooltip, .None)
+    }
+
+    fn Separator(self) void {
+        self.Palette().AddSeparator()
+    }
+
+    fn BuildToolbar(self) void {
+        self.SetPalette(sinty.NewToolPalette())
+        self.Palette().Box.SetMarginStart(10)
+        self.Palette().Box.SetMarginBottom(6)
+        self.Palette().Box.SetMarginTop(self.Palette().Box.GetMarginBottom())
+        const strip = sinty.NewControlStrip(6, 6)
+        strip.Box.AddCssClass("photo-edit-strip")
+        self.SetToolbar(strip)
+        self.ToolToggle("move", RetouchTool.Move.Icon(), RetouchTool.Move.Label()).SetActive(true)
+        discard self.ToolToggle("select", RetouchTool.MarqueeRect.Icon(), i18n.TrIn("singularity-photos", "Selection (M)"))
+        discard self.ToolToggle("brush", RetouchTool.Brush.Icon(), i18n.TrIn("singularity-photos", "Brush and Mask (B)"))
+        discard self.ToolToggle("clone", RetouchTool.Clone.Icon(), RetouchTool.Clone.Label())
+        discard self.ToolToggle("heal", RetouchTool.Heal.Icon(), RetouchTool.Heal.Label())
+        discard self.ToolToggle("patch", RetouchTool.Patch.Icon(), RetouchTool.Patch.Label())
+        self.Separator()
+        discard self.ToolToggle("liquify", RetouchTool.Liquify.Icon(), RetouchTool.Liquify.Label())
+        discard self.ToolToggle("transform", RetouchTool.Transform.Icon(), RetouchTool.Transform.Label())
+        discard self.ToolToggle("text", RetouchTool.Text.Icon(), RetouchTool.Text.Label())
+        discard self.ToolToggle("eyedropper", RetouchTool.Eyedropper.Icon(), RetouchTool.Eyedropper.Label())
+        const fit = self.ToolButton("zoom-fit-best-symbolic", i18n.TrIn("singularity-photos", "Fit (Ctrl+0)"))
+        const owner = self.Clone()
+        discard fit.OnClicked(fn() void capture($owner) {
+            owner.Canvas().Fit()
+        })
+        self.SetZoomLabel(sit.NewLabel("100%"))
+        self.ZoomLabel().AddCssClass("numeric")
+        self.ZoomLabel().AddCssClass("caption")
+        self.ZoomLabel().AddCssClass("photo-retouch-zoom")
+        self.Toolbar().Append(self.ZoomLabel())
+        const actual = self.ToolButton("zoom-original-symbolic", i18n.TrIn("singularity-photos", "Actual Size (Ctrl+1)"))
+        const owner2 = self.Clone()
+        discard actual.OnClicked(fn() void capture($owner2) {
+            owner2.Canvas().ApplyZoom(1.0)
+        })
+        strip.AddSpacer()
+        self.SetUndoButton(self.ToolButton("edit-undo-symbolic", i18n.TrIn("singularity-photos", "Undo (Ctrl+Z)")))
+        const owner3 = self.Clone()
+        discard self.UndoButton().OnClicked(fn() void capture($owner3) {
+            owner3.Undo()
+        })
+        self.SetRedoButton(self.ToolButton("edit-redo-symbolic", i18n.TrIn("singularity-photos", "Redo (Shift+Ctrl+Z)")))
+        const owner4 = self.Clone()
+        discard self.RedoButton().OnClicked(fn() void capture($owner4) {
+            owner4.Redo()
+        })
+    }
+
+    fn SelectTool(self, id String) void {
+        const b = self.ToolButtons().At(id)
+        if !b.IsNull() && !b.GetActive() {
+            self.SetSyncing(true)
+            b.SetActive(true)
+            self.SetSyncing(false)
+        }
+        if id == "select" {
+            self.Controller().SetTool(self.SelectToolFor(self.SelectKind()))
+        }
+        if id == "brush" {
+            self.Controller().SetTool(RetouchTool.Eraser if self.BrushKind() == "erase" else (RetouchTool.MaskBrush if self.BrushKind() == "mask" else RetouchTool.Brush))
+        }
+        if id == "clone" {
+            self.Controller().SetTool(RetouchTool.Clone)
+        }
+        if id == "heal" {
+            self.Controller().SetTool(RetouchTool.Heal)
+        }
+        if id == "patch" {
+            self.Controller().SetTool(RetouchTool.Patch)
+        }
+        if id == "liquify" {
+            self.Controller().SetTool(RetouchTool.Liquify)
+        }
+        if id == "transform" {
+            self.Controller().SetTool(RetouchTool.Transform)
+        }
+        if id == "text" {
+            self.Controller().SetTool(RetouchTool.Text)
+        }
+        if id == "eyedropper" {
+            self.Controller().SetTool(RetouchTool.Eyedropper)
+        }
+        if id != "select" && id != "brush" && id != "clone" && id != "heal" && id != "patch" && id != "liquify" && id != "transform" && id != "text" && id != "eyedropper" {
+            self.Controller().SetTool(RetouchTool.Move)
+        }
+        self.Canvas().SetShowOverlayMask(self.Controller().Tool() == RetouchTool.MaskBrush)
+        self.Canvas().SetOverlayMask((self.Controller().Active().Mask() if !self.Controller().Active().IsNull() else samples.NoSingles()).Copy())
+        self.Canvas().Invalidate()
+        self.RebuildToolOptions()
+    }
+
+    fn SelectToolFor(self, kind String) RetouchTool {
+        if kind == "ellipse" return RetouchTool.MarqueeEllipse
+        if kind == "lasso" return RetouchTool.Lasso
+        if kind == "polygon" return RetouchTool.Polygon
+        if kind == "wand" return RetouchTool.MagicWand
+        if kind == "quick" return RetouchTool.QuickSelect
+        return RetouchTool.MarqueeRect
+    }
+
+    fn LoadDocument(self) void {
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        const f = self.File()
+        const f2 = f.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($f2, $owner) {
+            var doc = model.NoRetouchDocument()
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = RetouchViewOpenDocument(f2) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                doc = got.Clone()
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                if doc.IsNull() {
+                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "This photo cannot be retouched: %s"), cells.Or(error, "")))
+                    owner.EmitFinished(false)
+                    return
+                }
+                owner.InstallDocument(doc)
+            }
+            return
+        })
+    }
+
+    fn InstallDocument(self, doc model.RetouchDocument) void {
+        self.SetDocument(doc.Clone())
+        self.Controller().SetDoc(doc.Clone())
+        self.Controller().SetActive(doc.Layers().At(doc.Layers().Size() - 1) if doc.Layers().Size() > 0 else model.NoRetouchLayer())
+        self.Canvas().SetDocument(doc)
+        self.SetSavedModifications(doc.Modifications())
+        const owner = self.Clone()
+        const doc2 = doc.Clone()
+        discard doc.OnStructureChanged(fn() void capture($owner, $doc2) {
+            if owner.Controller().Active().IsNull() || doc2.Find(owner.Controller().Active().IdValue(), cells.NullList<model.RetouchLayer>()).IsNull() {
+                owner.Controller().SetActive(doc2.Layers().At(doc2.Layers().Size() - 1) if doc2.Layers().Size() > 0 else model.NoRetouchLayer())
+            }
+            owner.RebuildLayers()
+            owner.RebuildProperties()
+        })
+        const owner2 = self.Clone()
+        discard doc.OnChanged(fn(x i32, y i32, w i32, h i32) void capture($owner2) {
+            owner2.UpdateHistory()
+        })
+        self.RebuildLayers()
+        self.RebuildProperties()
+        self.RebuildToolOptions()
+        self.RebuildSelection()
+        self.RebuildActions()
+        self.UpdateHistory()
+        self.ZoomLabel().SetLabel(format.I32(values.IntOfF64(numeric.Round(self.Canvas().Zoom() * 100.0))) + "%")
+        discard self.Canvas().base.GrabFocus()
+    }
+
+    fn UpdateHistory(self) void {
+        self.UndoButton().SetSensitive(!self.Document().IsNull() && self.Document().CanUndo())
+        self.RedoButton().SetSensitive(!self.Document().IsNull() && self.Document().CanRedo())
+    }
+
+    fn Undo(self) void {
+        if self.Document().IsNull() || self.Controller().Transforming() || !self.Controller().Liquify().IsNull() || !self.GenLayer().IsNull() return
+        self.Document().Undo()
+        if self.Controller().Active().IsNull() || self.Document().Find(self.Controller().Active().IdValue(), cells.NullList<model.RetouchLayer>()).IsNull() {
+            self.Controller().SetActive(self.Document().Layers().At(self.Document().Layers().Size() - 1) if self.Document().Layers().Size() > 0 else model.NoRetouchLayer())
+        }
+        self.RebuildLayers()
+        self.RebuildProperties()
+        self.UpdateHistory()
+    }
+
+    fn Redo(self) void {
+        if self.Document().IsNull() || self.Controller().Transforming() || !self.Controller().Liquify().IsNull() || !self.GenLayer().IsNull() return
+        self.Document().Redo()
+        if self.Controller().Active().IsNull() || self.Document().Find(self.Controller().Active().IdValue(), cells.NullList<model.RetouchLayer>()).IsNull() {
+            self.Controller().SetActive(self.Document().Layers().At(self.Document().Layers().Size() - 1) if self.Document().Layers().Size() > 0 else model.NoRetouchLayer())
+        }
+        self.RebuildLayers()
+        self.RebuildProperties()
+        self.UpdateHistory()
+    }
+
+    fn KindIcon(self, layer model.RetouchLayer) String {
+        const subject = layer.Kind()
+        match subject {
+            Group: {
+                return "folder-open-symbolic" if layer.Expanded() else "folder-symbolic"
+            }
+            Adjustment: {
+                return "singularity-photos-adjust-symbolic"
+            }
+            Text: {
+                return "singularity-markup-text-symbolic"
+            }
+            Embedded: {
+                return "image-x-generic-symbolic"
+            }
+            _: {
+                return "singularity-retouch-layer-symbolic"
+            }
+        }
+    }
+
+    fn RebuildLayers(self) void {
+        self.LayersGroup().Clear()
+        if self.Document().IsNull() return
+        const flat = cells.Handles<model.RetouchLayer>()
+        const depths = cells.Ints()
+        self.Document().FlattenList(flat, 0, depths, cells.NullList<model.RetouchLayer>())
+        for i in range(0, flat.Size(), 1) {
+            const layer = flat.At(i)
+            const row = sinty.NewActionRow(layer.Name(), "")
+            row.SetIconName(self.KindIcon(layer))
+            const row2 = row
+            row2.Row.SetActivatable(true)
+            row2.Row.SetMarginStart(depths.At(i) * 16)
+            if layer.Same(self.Controller().Active()) {
+                row2.Row.AddCssClass("photo-retouch-layer-active")
+            }
+            if !layer.Mask().IsNull() {
+                const maskIcon = sit.NewImageFromIconName("singularity-retouch-mask-symbolic")
+                maskIcon.SetTooltipText(i18n.TrIn("singularity-photos", "Has a layer mask") if layer.MaskEnabled() else i18n.TrIn("singularity-photos", "Layer mask disabled"))
+                maskIcon.SetOpacity(1.0 if layer.MaskEnabled() else 0.4)
+                row2.AddSuffix(maskIcon)
+            }
+            if layer.Locked() {
+                row2.AddSuffix(sit.NewImageFromIconName("system-lock-screen-symbolic"))
+            }
+            const eye = sit.NewButtonFromIconName("view-reveal-symbolic" if layer.Visible() else "view-conceal-symbolic")
+            eye.AddCssClass("flat")
+            eye.SetValign(sit.Align.Center)
+            eye.SetTooltipText(i18n.TrIn("singularity-photos", "Hide Layer") if layer.Visible() else i18n.TrIn("singularity-photos", "Show Layer"))
+            const owner = self.Clone()
+            const layer2 = layer.Clone()
+            discard eye.OnClicked(fn() void capture($owner, $layer2) {
+                owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Visibility"))
+                layer2.SetVisible(!layer2.Visible())
+                owner.Document().Recomposite()
+                owner.RebuildLayers()
+            })
+            row2.AddSuffix(eye)
+            const owner2 = self.Clone()
+            const layer3 = layer.Clone()
+            discard row2.OnActivated(fn() void capture($owner2, $layer3) {
+                if owner2.Controller().Active().Same(layer3) && layer3.Kind() == model.RetouchLayerKind.Group {
+                    layer3.SetExpanded(!layer3.Expanded())
+                }
+                owner2.SetActive(layer3)
+            })
+            self.LayersGroup().AddRow(row2.AsWidget())
+        }
+        const top = sit.NewBox(sit.Orientation.Horizontal, 2)
+        top.SetHomogeneous(true)
+        const owner = self.Clone()
+        top.Append(self.IconAction("list-add-symbolic", i18n.TrIn("singularity-photos", "New Layer"), NewBubbleAction(fn() void capture($owner) {
+            owner.NewLayer()
+        })))
+        const owner2 = self.Clone()
+        top.Append(self.IconAction("singularity-retouch-mask-symbolic", i18n.TrIn("singularity-photos", "Add Layer Mask"), NewBubbleAction(fn() void capture($owner2) {
+            owner2.AddMask(!owner2.Document().Selection().IsNull())
+        })))
+        const owner3 = self.Clone()
+        top.Append(self.IconAction("folder-new-symbolic", i18n.TrIn("singularity-photos", "New Group"), NewBubbleAction(fn() void capture($owner3) {
+            owner3.NewGroup()
+        })))
+        top.Append(self.AdjustmentMenuButton())
+        const owner4 = self.Clone()
+        top.Append(self.IconAction("image-x-generic-symbolic", i18n.TrIn("singularity-photos", "Place Photo as Embedded Layer"), NewBubbleAction(fn() void capture($owner4) {
+            owner4.PlacePhoto()
+        })))
+        const bottom = sit.NewBox(sit.Orientation.Horizontal, 2)
+        bottom.SetHomogeneous(true)
+        const owner5 = self.Clone()
+        bottom.Append(self.IconAction("edit-copy-symbolic", i18n.TrIn("singularity-photos", "Duplicate Layer (Ctrl+J)"), NewBubbleAction(fn() void capture($owner5) {
+            owner5.DuplicateLayer()
+        })))
+        const owner6 = self.Clone()
+        bottom.Append(self.IconAction("go-up-symbolic", i18n.TrIn("singularity-photos", "Move Up"), NewBubbleAction(fn() void capture($owner6) {
+            owner6.MoveLayer(1)
+        })))
+        const owner7 = self.Clone()
+        bottom.Append(self.IconAction("go-down-symbolic", i18n.TrIn("singularity-photos", "Move Down"), NewBubbleAction(fn() void capture($owner7) {
+            owner7.MoveLayer(-1)
+        })))
+        const owner8 = self.Clone()
+        bottom.Append(self.IconAction("user-trash-symbolic", i18n.TrIn("singularity-photos", "Delete Layer"), NewBubbleAction(fn() void capture($owner8) {
+            owner8.DeleteLayer()
+        })))
+        const buttons = sit.NewBox(sit.Orientation.Vertical, 2)
+        buttons.SetMarginStart(6)
+        buttons.SetMarginEnd(6)
+        buttons.SetMarginTop(4)
+        buttons.SetMarginBottom(4)
+        buttons.Append(top)
+        buttons.Append(bottom)
+        const holder = sinty.NewPreferencesRow()
+        holder.Row.SetActivatable(false)
+        holder.Row.AddCssClass("photo-retouch-static-row")
+        holder.Row.SetChild(buttons)
+        self.LayersGroup().AddRow(holder.AsWidget())
+    }
+
+    fn IconAction(self, icon String, tooltip String, actionValue BubbleAction) sit.Button {
+        const b = sit.NewButtonFromIconName(icon)
+        b.AddCssClass("flat")
+        b.SetTooltipText(tooltip)
+        const actionValue2 = actionValue.Clone()
+        discard b.OnClicked(fn() void capture($actionValue2) {
+            actionValue2.Call()
+        })
+        return b
+    }
+
+    fn AdjustmentMenuButton(self) sit.Button {
+        const mb = sit.NewButtonFromIconName("singularity-photos-adjust-symbolic")
+        mb.SetTooltipText(i18n.TrIn("singularity-photos", "New Adjustment Layer"))
+        mb.AddCssClass("flat")
+        const owner2 = self.Clone()
+        discard mb.OnClicked(fn() void capture(mb, $owner2) {
+            const menu = sinty.NewContextMenu(mb)
+            for kind in model.RetouchAdjustmentKinds().Items() {
+                const k = strings.Copy(kind)
+                const owner = owner2.Clone()
+                const k2 = strings.Copy(k)
+                menu.AddItem(model.RetouchAdjustmentLabelFor(k), "", fn() void capture($owner, $k2) {
+                    owner.NewAdjustment(k2)
+                })
+            }
+            discard menu.Popover.OnClosed(fn() void capture(menu) {
+                discard sit.AddIdle(200, fn() bool capture(menu) {
+                    menu.Popover.Unparent()
+                    return false
+                })
+            })
+            menu.Popup()
+        })
+        return mb
+    }
+
+    fn SetActive(self, layer model.RetouchLayer) void {
+        self.Controller().SetActive(layer.Clone())
+        self.Canvas().SetOverlayMask(layer.Mask().Copy())
+        self.Canvas().Invalidate()
+        self.RebuildLayers()
+        self.RebuildProperties()
+        self.RebuildToolOptions()
+    }
+
+    fn AfterStructure(self, selectValue model.RetouchLayer) void {
+        if !selectValue.IsNull() {
+            self.Controller().SetActive(selectValue.Clone())
+        }
+        self.Document().Recomposite()
+        self.RebuildLayers()
+        self.RebuildProperties()
+        self.UpdateHistory()
+    }
+
+    fn NewLayer(self) void {
+        if self.Document().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "New Layer"))
+        const layer = model.NewRetouchLayer(i18n.Fill1(i18n.TrIn("singularity-photos", "Layer %d"), format.I32(self.CountLayers() + 1)), model.RetouchLayerKind.Raster)
+        layer.SetPixels(rasters.NewFloatImageFilled(self.Document().Width(), self.Document().Height(), 0.0, 0.0, 0.0, 0.0))
+        self.Document().AddLayer(layer, self.Controller().Active())
+        self.AfterStructure(layer)
+    }
+
+    fn CountLayers(self) i32 {
+        const flat = cells.Handles<model.RetouchLayer>()
+        const depths = cells.Ints()
+        self.Document().FlattenList(flat, 0, depths, cells.NullList<model.RetouchLayer>())
+        return flat.Size()
+    }
+
+    fn NewGroup(self) void {
+        if self.Document().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "New Group"))
+        const group = model.NewRetouchLayer(i18n.TrIn("singularity-photos", "Group"), model.RetouchLayerKind.Group)
+        const active = self.Controller().Active()
+        if !active.IsNull() {
+            const list = self.Document().ParentList(active, cells.NullList<model.RetouchLayer>())
+            const index = list.IndexOf(active)
+            discard list.RemoveAt(index)
+            group.Children().Add(active.Clone())
+            list.Insert(index, group.Clone())
+        } else {
+            self.Document().Layers().Add(group.Clone())
+        }
+        self.AfterStructure(group)
+    }
+
+    fn NewAdjustment(self, kind String) void {
+        if self.Document().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "New Adjustment Layer"))
+        const layer = model.NewRetouchLayer(model.RetouchAdjustmentLabelFor(kind), model.RetouchLayerKind.Adjustment)
+        layer.SetAdjustment(model.NewRetouchAdjustment(kind))
+        if !self.Document().Selection().IsNull() {
+            layer.SetMask(self.Document().Selection().Copy())
+        }
+        self.Document().AddLayer(layer, self.Controller().Active())
+        self.AfterStructure(layer)
+    }
+
+    fn DuplicateLayer(self) void {
+        if self.Document().IsNull() || self.Controller().Active().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Duplicate Layer"))
+        const copy = self.Controller().Active().DeepCopy()
+        self.Document().AddLayer(copy, self.Controller().Active())
+        self.AfterStructure(copy)
+    }
+
+    fn DeleteLayer(self) void {
+        if self.Document().IsNull() || self.Controller().Active().IsNull() return
+        if self.Document().Layers().Size() <= 1 && self.Document().Layers().Contains(self.Controller().Active()) {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "A document needs at least one layer"))
+            return
+        }
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Delete Layer"))
+        const below = self.Document().LayerBelow(self.Controller().Active())
+        self.Document().RemoveLayer(self.Controller().Active())
+        const found = below.Clone()
+        self.AfterStructure(found.Clone() if !found.IsNull() else self.Document().Layers().At(self.Document().Layers().Size() - 1) if self.Document().Layers().Size() > 0 else model.NoRetouchLayer())
+    }
+
+    fn MoveLayer(self, delta i32) void {
+        if self.Document().IsNull() || self.Controller().Active().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Move Layer"))
+        if !self.Document().MoveLayer(self.Controller().Active(), delta) return
+        self.AfterStructure(model.NoRetouchLayer())
+    }
+
+    fn MergeDown(self) void {
+        if self.Document().IsNull() || self.Controller().Active().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Merge Down"))
+        const merged = self.Document().MergeDown(self.Controller().Active())
+        if merged.IsNull() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "The layer below must be a pixel layer"))
+            return
+        }
+        self.AfterStructure(merged)
+    }
+
+    fn PlacePhoto(self) void {
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(i18n.TrIn("singularity-photos", "Place Photo"))
+        const filter = sit.NewFileFilter()
+        filter.SetName(i18n.TrIn("singularity-photos", "Images"))
+        filter.AddMimeType("image/*")
+        const filters = sinty.NewFileFilters()
+        filters.Append(filter)
+        dialog.SetFilters(filters)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(dialog, $owner) {
+            const outcome = dialog.Open(values.Must(owner.base().GetRoot()).AsWindow(), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const picked = outcome
+                if !picked.IsNull() {
+                    owner.PlaceFile(picked)
+                }
+                break
+            }
+        })
+    }
+
+    fn PlaceFile(self, source platform.File) void {
+        if self.Document().IsNull() return
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        const source2 = source.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($source2, $owner) {
+            var img = rasters.NoFloatImage()
+            var editValue = ""
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = model.CodecsLoad(source2, 0) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const photo = got.Clone()
+                var p = model.EditStoreLoad(source2, "")
+                if !p.IsNull() && p.IsIdentity() {
+                    p = model.NoEditParams()
+                }
+                if !p.IsNull() {
+                    editValue = p.ToJson(false)
+                }
+                img = model.RetouchDevelopRender(photo, p)
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Warn("Retouch: " + e.Message)
+                }
+                None: {}
+            }
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                if img.IsNull() {
+                    owner.EmitMessage(i18n.TrIn("singularity-photos", "This photo cannot be placed"))
+                    return
+                }
+                owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Place Photo"))
+                const layer = model.NewRetouchLayer(cells.Or(source2.GetBasename(), i18n.TrIn("singularity-photos", "Photo")), model.RetouchLayerKind.Embedded)
+                layer.SetSourceUri(source2.GetUri())
+                layer.SetSourceEdit(strings.Copy(editValue))
+                const fitScale = numeric.Min(1.0, numeric.Min(f64.From(owner.Document().Width()) / f64.From(img.Width()), f64.From(owner.Document().Height()) / f64.From(img.Height())))
+                layer.SetEmbedScale(fitScale)
+                layer.SetPixels(img.Resized(numeric.MaxInt(1, values.IntOfF64(f64.From(img.Width()) * fitScale)), numeric.MaxInt(1, values.IntOfF64(f64.From(img.Height()) * fitScale))) if fitScale < 1.0 else img.Clone())
+                layer.SetX((owner.Document().Width() - layer.Pixels().Width()) / 2)
+                layer.SetY((owner.Document().Height() - layer.Pixels().Height()) / 2)
+                owner.Document().AddLayer(layer, owner.Controller().Active())
+                owner.AfterStructure(layer)
+            }
+            return
+        })
+    }
+
+    fn SliderRow(self, title String, min f64, max f64, step f64, valueValue f64, digits i32, changed SliderChanged) sit.WidgetRef {
+        const row = sinty.NewPreferencesRow()
+        row.Row.SetActivatable(false)
+        row.Row.AddCssClass("photo-retouch-slider-row")
+        const content = sit.NewBox(sit.Orientation.Vertical, 2)
+        content.SetMarginStart(12)
+        content.SetMarginEnd(12)
+        content.SetMarginTop(6)
+        content.SetMarginBottom(4)
+        const head = sit.NewBox(sit.Orientation.Horizontal, 6)
+        const name = sit.NewLabel(title)
+        name.SetHalign(sit.Align.Start)
+        name.SetHexpand(true)
+        const val = sit.NewLabel("")
+        val.AddCssClass("dim-label")
+        val.AddCssClass("numeric")
+        head.Append(name)
+        head.Append(val)
+        content.Append(head)
+        const scale = sit.NewScaleWithRange(sit.Orientation.Horizontal, min, max, step)
+        scale.SetDrawValue(false)
+        scale.SetHexpand(true)
+        scale.SetValue(valueValue)
+        const fmt = "%." + format.I32(digits) + "f"
+        val.SetLabel(unported("retouch_retouch_view:691", "format that is not a literal"))
+        const fmt2 = strings.Copy(fmt)
+        const changed2 = changed.Clone()
+        discard scale.OnValueChanged(fn() void capture(val, $fmt2, scale, $changed2) {
+            val.SetLabel(unported("retouch_retouch_view:693", "format that is not a literal"))
+            changed2.Call(scale.GetValue())
+        })
+        content.Append(scale)
+        row.Row.SetChild(content)
+        return row.AsWidget()
+    }
+
+    fn Chips(self, ids cells.List<String>, labels cells.List<String>, active String, selected ChipSelected) sit.WidgetRef {
+        const flow = sit.NewFlowBox()
+        flow.SetSelectionMode(sit.SelectionMode.None)
+        flow.SetMaxChildrenPerLine(4)
+        flow.SetColumnSpacing(6)
+        flow.SetRowSpacing(6)
+        flow.SetMarginStart(10)
+        flow.SetMarginEnd(10)
+        flow.SetMarginTop(10)
+        flow.SetMarginBottom(10)
+        var first Option<sit.ToggleButton> = .None
+        for i in range(0, ids.Size(), 1) {
+            const id = ids.At(i)
+            const chip = sit.NewToggleButtonWithLabel(labels.At(i))
+            chip.AddCssClass("photo-retouch-chip")
+            if first.IsNone() {
+                first = .Some(chip)
+            } else {
+                chip.SetGroup(values.Must(first))
+            }
+            chip.SetActive(id == active)
+            const id2 = strings.Copy(id)
+            const selected2 = selected.Clone()
+            discard chip.OnToggled(fn() void capture(chip, $id2, $selected2) {
+                if chip.GetActive() {
+                    selected2.Call(id2)
+                }
+            })
+            flow.Append(chip)
+        }
+        const row = sinty.NewPreferencesRow()
+        row.Row.SetActivatable(false)
+        row.Row.AddCssClass("photo-retouch-static-row")
+        row.Row.SetChild(flow)
+        return row.AsWidget()
+    }
+
+    fn ActionRow(self, title String, icon String, actionValue BubbleAction) sinty.ActionRow {
+        const row = sinty.NewActionRow(title, "")
+        row.SetIconName(icon)
+        const row2 = row
+        row2.Row.SetActivatable(true)
+        const actionValue2 = actionValue.Clone()
+        discard row2.OnActivated(fn() void capture($actionValue2) {
+            actionValue2.Call()
+        })
+        return row2
+    }
+
+    fn SwitchRow(self, title String, active bool, changed SwitchChanged) sinty.SwitchRow {
+        const row = sinty.NewSwitchRow(title, "", active)
+        const changed2 = changed.Clone()
+        discard row.OnActiveChanged(fn() void capture(row, $changed2) {
+            changed2.Call(row.GetActive())
+        })
+        return row
+    }
+
+    fn ScheduleRecomposite(self) void {
+        if self.PropTimeout() != 0 return
+        const owner = self.Clone()
+        self.SetPropTimeout(sit.AddTimeout(0, 40, fn() bool capture($owner) {
+            owner.SetPropTimeout(0)
+            if !owner.Document().IsNull() {
+                owner.Document().Recomposite()
+            }
+            return false
+        }))
+    }
+
+    fn RebuildProperties(self) void {
+        self.PropertiesGroup().Clear()
+        self.ContentGroup().Clear()
+        self.ContentGroup().SetDescription("")
+        self.ContentGroup().Root.SetVisible(false)
+        if !self.GenLayer().IsNull() {
+            self.PropertiesGroup().Root.SetVisible(false)
+            self.RebuildGenerative()
+            return
+        }
+        const layer = self.Controller().Active()
+        if self.Document().IsNull() || layer.IsNull() {
+            self.PropertiesGroup().Root.SetVisible(false)
+            return
+        }
+        self.PropertiesGroup().Root.SetVisible(true)
+        const nameRow = sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Name"), "")
+        nameRow.Entry.SetText(layer.Name())
+        const layer2 = layer.Clone()
+        const owner = self.Clone()
+        discard nameRow.Row.OnNotify("text", fn() void capture(nameRow, $layer2, $owner) {
+            if cells.Strip(nameRow.Entry.GetText()) == "" || strings.Equal(nameRow.Entry.GetText(), layer2.Name()) return
+            layer2.SetName(nameRow.Entry.GetText())
+            owner.Document().MarkModified()
+        })
+        self.PropertiesGroup().AddRow(nameRow.AsWidget())
+        const recorded = values.NewFlagVar(false)
+        const recorded2 = recorded.Clone()
+        const owner2 = self.Clone()
+        const layer3 = layer.Clone()
+        self.PropertiesGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Opacity"), 0.0, 100.0, 1.0, values.Single(layer.Opacity() * 100.0), 0, NewSliderChanged(fn(v f64) void capture($recorded2, $owner2, $layer3) {
+            if !recorded2.Get() {
+                owner2.Document().RecordStructure(i18n.TrIn("singularity-photos", "Opacity"))
+                recorded2.Set(true)
+            }
+            layer3.SetOpacity(values.Single(v / 100.0))
+            owner2.ScheduleRecomposite()
+        })))
+        var modes = cells.Texts()
+        for i in range(0, rasters.BlendModeCount(), 1) {
+            modes.Add(rasters.BlendModeOf(i).Label())
+        }
+        const modeRow = NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Blend Mode"), modes, values.UintOfI32(layer.Mode().Value()))
+        const owner3 = self.Clone()
+        const layer4 = layer.Clone()
+        const modeRow2 = modeRow.Clone()
+        discard modeRow.OnNotify("selected-index", fn() void capture($owner3, $layer4, $modeRow2) {
+            owner3.Document().RecordStructure(i18n.TrIn("singularity-photos", "Blend Mode"))
+            layer4.SetMode(rasters.BlendModeOf(values.IntOfU32(modeRow2.SelectedIndex())))
+            owner3.Document().Recomposite()
+        })
+        self.PropertiesGroup().AddRow(modeRow.base().AsWidget())
+        const layer5 = layer.Clone()
+        const owner4 = self.Clone()
+        self.PropertiesGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Lock"), layer.Locked(), NewSwitchChanged(fn(v bool) void capture($layer5, $owner4) {
+            layer5.SetLocked(v)
+            owner4.Document().MarkModified()
+            owner4.RebuildLayers()
+        })).AsWidget())
+        if layer.Mask().IsNull() {
+            const owner5 = self.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Add Layer Mask"), "singularity-retouch-mask-symbolic", NewBubbleAction(fn() void capture($owner5) {
+                owner5.AddMask(false)
+            })).AsWidget())
+            if !self.Document().Selection().IsNull() {
+                const owner6 = self.Clone()
+                self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Mask from Selection"), "singularity-retouch-mask-symbolic", NewBubbleAction(fn() void capture($owner6) {
+                    owner6.AddMask(true)
+                })).AsWidget())
+            }
+        } else {
+            const owner5 = self.Clone()
+            const layer6 = layer.Clone()
+            self.PropertiesGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Mask Enabled"), layer.MaskEnabled(), NewSwitchChanged(fn(v bool) void capture($owner5, $layer6) {
+                owner5.Document().RecordStructure(i18n.TrIn("singularity-photos", "Mask"))
+                layer6.SetMaskEnabled(v)
+                owner5.Document().Recomposite()
+                owner5.RebuildLayers()
+            })).AsWidget())
+            const owner6 = self.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Paint Mask"), "singularity-markup-pen-symbolic", NewBubbleAction(fn() void capture($owner6) {
+                owner6.SetBrushKind("mask")
+                owner6.SelectTool("brush")
+            })).AsWidget())
+            const owner7 = self.Clone()
+            const layer7 = layer.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Invert Mask"), "object-flip-horizontal-symbolic", NewBubbleAction(fn() void capture($owner7, $layer7) {
+                owner7.Document().RecordStructure(i18n.TrIn("singularity-photos", "Invert Mask"))
+                layer7.SetMask(Invert(layer7.Mask(), owner7.Document().Width(), owner7.Document().Height()))
+                owner7.Canvas().SetOverlayMask(layer7.Mask().Copy())
+                owner7.Document().Recomposite()
+            })).AsWidget())
+            const owner8 = self.Clone()
+            const layer8 = layer.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Mask from Luminance"), "display-brightness-symbolic", NewBubbleAction(fn() void capture($owner8, $layer8) {
+                owner8.Document().RecordStructure(i18n.TrIn("singularity-photos", "Luminance Mask"))
+                layer8.SetMask(LuminanceRange(owner8.Document().Composite(), 0.5, 1.0, 0.25))
+                owner8.Canvas().SetOverlayMask(layer8.Mask().Copy())
+                owner8.Document().Recomposite()
+            })).AsWidget())
+            const owner9 = self.Clone()
+            const layer9 = layer.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Load Mask as Selection"), "edit-select-all-symbolic", NewBubbleAction(fn() void capture($owner9, $layer9) {
+                owner9.Document().RecordSelection(i18n.TrIn("singularity-photos", "Selection"))
+                owner9.Document().SetSelection(layer9.Mask().Copy())
+                owner9.Canvas().Invalidate()
+            })).AsWidget())
+            const owner10 = self.Clone()
+            const layer10 = layer.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Delete Mask"), "user-trash-symbolic", NewBubbleAction(fn() void capture($owner10, $layer10) {
+                owner10.Document().RecordStructure(i18n.TrIn("singularity-photos", "Delete Mask"))
+                layer10.SetMask(samples.NoSingles())
+                owner10.Canvas().SetOverlayMask(samples.NoSingles())
+                owner10.AfterStructure(model.NoRetouchLayer())
+            })).AsWidget())
+        }
+        if layer.Kind() == model.RetouchLayerKind.Raster && !self.Document().LayerBelow(layer).IsNull() {
+            const owner5 = self.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Merge Down"), "go-down-symbolic", NewBubbleAction(fn() void capture($owner5) {
+                owner5.MergeDown()
+            })).AsWidget())
+        }
+        if layer.Kind() == model.RetouchLayerKind.Text || layer.Kind() == model.RetouchLayerKind.Embedded {
+            const owner5 = self.Clone()
+            self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Rasterize Layer"), "singularity-retouch-layer-symbolic", NewBubbleAction(fn() void capture($owner5) {
+                owner5.RasterizeActive()
+            })).AsWidget())
+        }
+        const subject = layer.Kind()
+        match subject {
+            Adjustment: {
+                self.BuildAdjustmentControls(layer)
+            }
+            Text: {
+                self.BuildTextControls(layer)
+            }
+            Embedded: {
+                self.BuildEmbeddedControls(layer)
+            }
+            _: {
+            }
+        }
+    }
+
+    fn AddMask(self, fromSelection bool) void {
+        const layer = self.Controller().Active()
+        if layer.IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Add Mask"))
+        layer.SetMask(self.Document().Selection().Copy() if fromSelection && !self.Document().Selection().IsNull() else self.Document().FullPlane(1.0))
+        layer.SetMaskEnabled(true)
+        self.Canvas().SetOverlayMask(layer.Mask().Copy())
+        self.AfterStructure(model.NoRetouchLayer())
+    }
+
+    fn RasterizeActive(self) void {
+        const layer = self.Controller().Active()
+        if layer.IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Rasterize"))
+        const pixels = self.Document().RenderLayerPixels(layer)
+        layer.SetKind(model.RetouchLayerKind.Raster)
+        layer.SetPixels(pixels.Clone())
+        layer.SetX(0)
+        layer.SetY(0)
+        layer.SetText(model.NoRetouchText())
+        layer.SetSourceUri("")
+        self.Document().InvalidateLayer(layer)
+        self.AfterStructure(model.NoRetouchLayer())
+    }
+
+    fn BuildAdjustmentControls(self, layer model.RetouchLayer) void {
+        const adj = layer.Adjustment()
+        if adj.IsNull() return
+        self.ContentGroup().Root.SetVisible(true)
+        self.ContentGroup().SetTitle(model.RetouchAdjustmentLabelFor(adj.Kind()))
+        const recorded = values.NewFlagVar(false)
+        if adj.Kind() == "curves" {
+            const editor = NewRetouchCurveEditor(adj.Curves().At(0))
+            const recorded2 = recorded.Clone()
+            const owner = self.Clone()
+            const layer2 = layer.Clone()
+            const adj2 = adj.Clone()
+            discard editor.OnChanged(fn() void capture($recorded2, $owner, $layer2, $adj2) {
+                if !recorded2.Get() {
+                    owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Curves"))
+                    recorded2.Set(true)
+                }
+                layer2.SetAdjustment(adj2.Clone())
+                owner.ScheduleRecomposite()
+            })
+            const row = sinty.NewPreferencesRow()
+            row.Row.SetActivatable(false)
+            row.Row.AddCssClass("photo-retouch-static-row")
+            row.Row.SetChild(editor.base)
+            self.ContentGroup().AddRow(row.AsWidget())
+            const editor2 = editor.Clone()
+            const adj3 = adj.Clone()
+            self.ContentGroup().AddRow(self.Chips(cells.TextsOf(["0", "1", "2", "3"]), cells.TextsOf([i18n.TrIn("singularity-photos", "RGB"), i18n.TrIn("singularity-photos", "Red"), i18n.TrIn("singularity-photos", "Green"), i18n.TrIn("singularity-photos", "Blue")]), "0", NewChipSelected(fn(id String) void capture($editor2, $adj3) {
+                editor2.SetCurve(adj3.Curves().At(numeric.ParseInt(id)))
+            })))
+            return
+        }
+        if adj.Kind() == "develop" {
+            for i in range(0, model.AdjustmentCount(), 1) {
+                const a = model.AdjustmentOf(i)
+                const recorded2 = recorded.Clone()
+                const owner = self.Clone()
+                const adj2 = adj.Clone()
+                self.ContentGroup().AddRow(self.SliderRow(a.Label(), a.MinValue() * 100.0, a.MaxValue() * 100.0, 1.0, adj.Develop().GetValue(a) * 100.0, 0, NewSliderChanged(fn(v f64) void capture($recorded2, $owner, $adj2, a) {
+                    if !recorded2.Get() {
+                        owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Develop"))
+                        recorded2.Set(true)
+                    }
+                    adj2.Develop().SetValue(a, v / 100.0)
+                    owner.ScheduleRecomposite()
+                })))
+            }
+            return
+        }
+        for key in model.RetouchAdjustmentKeysFor(adj.Kind()).Items() {
+            const k = strings.Copy(key)
+            var min = 0.0
+            var max = 0.0
+            var def = 0.0
+            model.RetouchAdjustmentRangeFor(k, &min, &max, &def)
+            if k == "colorize" {
+                const owner = self.Clone()
+                const adj2 = adj.Clone()
+                const k2 = strings.Copy(k)
+                self.ContentGroup().AddRow(self.SwitchRow(model.RetouchAdjustmentKeyLabel(k), adj.ValueOf(k) > 0.5, NewSwitchChanged(fn(v bool) void capture($owner, $adj2, $k2) {
+                    owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Adjustment"))
+                    adj2.Put(k2, 1.0 if v else 0.0)
+                    owner.Document().Recomposite()
+                })).AsWidget())
+                continue
+            }
+            const step = (max - min) / 200.0
+            const digits = 0 if max - min > 50.0 else 2
+            const recorded2 = recorded.Clone()
+            const owner = self.Clone()
+            const adj2 = adj.Clone()
+            const k2 = strings.Copy(k)
+            self.ContentGroup().AddRow(self.SliderRow(model.RetouchAdjustmentKeyLabel(k), min, max, step, adj.ValueOf(k), digits, NewSliderChanged(fn(v f64) void capture($recorded2, $owner, $adj2, $k2) {
+                if !recorded2.Get() {
+                    owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Adjustment"))
+                    recorded2.Set(true)
+                }
+                adj2.Put(k2, v)
+                owner.ScheduleRecomposite()
+            })))
+        }
+    }
+
+    fn BuildTextControls(self, layer model.RetouchLayer) void {
+        if layer.Text().IsNull() return
+        self.ContentGroup().Root.SetVisible(true)
+        self.ContentGroup().SetTitle(i18n.TrIn("singularity-photos", "Text"))
+        const viewValue = sit.NewTextView()
+        viewValue.SetWrapMode(sit.WrapMode.WordChar)
+        viewValue.GetBuffer().SetText(layer.Text().Text(), -1)
+        viewValue.SetTopMargin(8)
+        viewValue.SetBottomMargin(8)
+        viewValue.SetLeftMargin(8)
+        viewValue.SetRightMargin(8)
+        viewValue.SetSizeRequest(viewValue.GetSizeRequest()[0], 72)
+        const recorded = values.NewFlagVar(false)
+        const recorded2 = recorded.Clone()
+        const owner = self.Clone()
+        const layer2 = layer.Clone()
+        discard viewValue.GetBuffer().OnChanged(fn() void capture($recorded2, $owner, $layer2, viewValue) {
+            if !recorded2.Get() {
+                owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Edit Text"))
+                recorded2.Set(true)
+            }
+            const t = layer2.Text().Copy()
+            t.SetText(sit.TextBufferText(viewValue.GetBuffer()))
+            layer2.SetText(t.Clone())
+            owner.ScheduleRecomposite()
+        })
+        const holder = sinty.NewPreferencesRow()
+        holder.Row.SetActivatable(false)
+        holder.Row.AddCssClass("photo-retouch-static-row")
+        holder.Row.SetChild(viewValue)
+        self.ContentGroup().AddRow(holder.AsWidget())
+        const fontButton = unported("retouch_retouch_view:974", "NewFontDialogButton takes only nothing")
+        unported("retouch_retouch_view:975", "assignment to Sit.FontDialogButton.font_desc")
+        fontButton.SetValign(sit.Align.Center)
+        const owner2 = self.Clone()
+        const layer3 = layer.Clone()
+        discard fontButton.OnNotify("font-desc", fn() void capture($owner2, $layer3, fontButton) {
+            owner2.Document().RecordStructure(i18n.TrIn("singularity-photos", "Font"))
+            const t = layer3.Text().Copy()
+            t.SetFont(unported("retouch_retouch_view:980", "member Sit.FontDialogButton.font_desc of Sit.FontDialogButton").Text())
+            layer3.SetText(t.Clone())
+            owner2.Document().Recomposite()
+        })
+        const fontRow = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Font"), "")
+        fontRow.AddSuffix(fontButton)
+        self.ContentGroup().AddRow(fontRow.AsWidget())
+        const rgba = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        rgba.Red = layer.Text().R()
+        rgba.Green = layer.Text().G()
+        rgba.Blue = layer.Text().B()
+        rgba.Alpha = layer.Text().A()
+        const colorButton = sinty.NewColorPickerButton(rgba)
+        colorButton.Button.SetValign(sit.Align.Center)
+        const owner3 = self.Clone()
+        const layer4 = layer.Clone()
+        discard colorButton.OnColorChanged(fn(c sinty.Color) void capture($owner3, $layer4) {
+            owner3.Document().RecordStructure(i18n.TrIn("singularity-photos", "Text Color"))
+            const t = layer4.Text().Copy()
+            t.SetR(values.Single(c.Red))
+            t.SetG(values.Single(c.Green))
+            t.SetB(values.Single(c.Blue))
+            t.SetA(values.Single(c.Alpha))
+            layer4.SetText(t.Clone())
+            owner3.Document().Recomposite()
+        })
+        const colorRow = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Color"), "")
+        colorRow.AddSuffix(colorButton.Button)
+        self.ContentGroup().AddRow(colorRow.AsWidget())
+        const owner4 = self.Clone()
+        const layer5 = layer.Clone()
+        self.ContentGroup().AddRow(self.Chips(cells.TextsOf(["left", "center", "right"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Left"), i18n.TrIn("singularity-photos", "Center"), i18n.TrIn("singularity-photos", "Right")]), layer.Text().Align(), NewChipSelected(fn(id String) void capture($owner4, $layer5) {
+            owner4.Document().RecordStructure(i18n.TrIn("singularity-photos", "Alignment"))
+            const t = layer5.Text().Copy()
+            t.SetAlign(strings.Copy(id))
+            layer5.SetText(t.Clone())
+            owner4.Document().Recomposite()
+        })))
+        const owner5 = self.Clone()
+        const layer6 = layer.Clone()
+        self.ContentGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Shadow"), layer.Text().Shadow(), NewSwitchChanged(fn(v bool) void capture($owner5, $layer6) {
+            owner5.Document().RecordStructure(i18n.TrIn("singularity-photos", "Shadow"))
+            const t = layer6.Text().Copy()
+            t.SetShadow(v)
+            layer6.SetText(t.Clone())
+            owner5.Document().Recomposite()
+        })).AsWidget())
+    }
+
+    fn BuildEmbeddedControls(self, layer model.RetouchLayer) void {
+        self.ContentGroup().Root.SetVisible(true)
+        self.ContentGroup().SetTitle(i18n.TrIn("singularity-photos", "Embedded Photo"))
+        const label = cells.Or(platform.FileForUri(layer.SourceUri()).GetBasename(), "") if layer.SourceUri() != "" else i18n.TrIn("singularity-photos", "Missing")
+        const row = sinty.NewActionRow(label, i18n.TrIn("singularity-photos", "Edited in Photos") if layer.SourceEdit() != "" else i18n.TrIn("singularity-photos", "Original"))
+        row.SetIconName("image-x-generic-symbolic")
+        const info = row
+        self.ContentGroup().AddRow(info.AsWidget())
+        const owner = self.Clone()
+        const layer2 = layer.Clone()
+        self.ContentGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Update from Source"), "view-refresh-symbolic", NewBubbleAction(fn() void capture($owner, $layer2) {
+            owner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Update Embedded Photo"))
+            const src = platform.FileForUri(layer2.SourceUri())
+            const p = model.EditStoreLoad(src, "")
+            layer2.SetSourceEdit(p.ToJson(false) if !p.IsNull() else "")
+            const w0 = layer2.Pixels().Width() if !layer2.Pixels().IsNull() else 0
+            owner.Document().InvalidateLayer(layer2)
+            discard owner.Document().LayerSource(layer2)
+            if w0 > 0 && !layer2.Pixels().IsNull() && layer2.Pixels().Width() != w0 {
+                layer2.SetEmbedScale(layer2.EmbedScale() * (f64.From(w0) / f64.From(layer2.Pixels().Width())))
+            }
+            owner.Document().InvalidateLayer(layer2)
+            owner.Document().Recomposite()
+        })).AsWidget())
+    }
+
+    fn RebuildToolOptions(self) void {
+        if self.ToolGroup().IsNull() return
+        self.ToolGroup().Clear()
+        self.ToolGroup().SetDescription("")
+        const tool = self.Controller().Tool()
+        var id = ""
+        const table = self.ToolButtons()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            if entry.GetActive() {
+                id = strings.Copy(key)
+            }
+        }
+        self.ToolGroup().SetTitle(i18n.TrIn("singularity-photos", "Tool"))
+        if id == "select" {
+            const owner = self.Clone()
+            self.ToolGroup().AddRow(self.Chips(cells.TextsOf(["rect", "ellipse", "lasso", "polygon", "wand", "quick"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Rectangle"), i18n.TrIn("singularity-photos", "Ellipse"), i18n.TrIn("singularity-photos", "Lasso"), i18n.TrIn("singularity-photos", "Polygon"), i18n.TrIn("singularity-photos", "Magic Wand"), i18n.TrIn("singularity-photos", "Quick")]), self.SelectKind(), NewChipSelected(fn(k String) void capture($owner) {
+                owner.SetSelectKind(strings.Copy(k))
+                owner.Controller().SetTool(owner.SelectToolFor(k))
+                owner.RebuildToolOptions()
+            })))
+            const owner2 = self.Clone()
+            self.ToolGroup().AddRow(self.Chips(cells.TextsOf(["new", "add", "subtract", "intersect"]), cells.TextsOf([i18n.TrIn("singularity-photos", "New"), i18n.TrIn("singularity-photos", "Add"), i18n.TrIn("singularity-photos", "Subtract"), i18n.TrIn("singularity-photos", "Intersect")]), "add" if self.Controller().SelectionOp() == SelectionOp.Add else ("subtract" if self.Controller().SelectionOp() == SelectionOp.Subtract else ("intersect" if self.Controller().SelectionOp() == SelectionOp.Intersect else "new")), NewChipSelected(fn(k String) void capture($owner2) {
+                owner2.Controller().SetSelectionOp(SelectionOp.Add if k == "add" else (SelectionOp.Subtract if k == "subtract" else (SelectionOp.Intersect if k == "intersect" else SelectionOp.Replace)))
+            })))
+            if tool == RetouchTool.MagicWand {
+                const owner3 = self.Clone()
+                self.ToolGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Tolerance"), 0.0, 100.0, 1.0, self.Controller().Tolerance() * 100.0, 0, NewSliderChanged(fn(v f64) void capture($owner3) {
+                    owner3.Controller().SetTolerance(v / 100.0)
+                })))
+                const owner4 = self.Clone()
+                self.ToolGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Contiguous"), self.Controller().Contiguous(), NewSwitchChanged(fn(v bool) void capture($owner4) {
+                    owner4.Controller().SetContiguous(v)
+                })).AsWidget())
+                const owner5 = self.Clone()
+                self.ToolGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Sample All Layers"), self.Controller().SampleAll(), NewSwitchChanged(fn(v bool) void capture($owner5) {
+                    owner5.Controller().SetSampleAll(v)
+                })).AsWidget())
+            } else {
+                if tool == RetouchTool.QuickSelect {
+                    const owner3 = self.Clone()
+                    self.ToolGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Size"), 2.0, 500.0, 1.0, self.Controller().BrushSize(), 0, NewSliderChanged(fn(v f64) void capture($owner3) {
+                        owner3.Controller().SetBrushSize(v)
+                        owner3.Canvas().base.QueueDraw()
+                    })))
+                } else {
+                    if tool == RetouchTool.Polygon {
+                        const owner3 = self.Clone()
+                        self.ToolGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Close Polygon (Enter)"), "object-select-symbolic", NewBubbleAction(fn() void capture($owner3) {
+                            owner3.Controller().ClosePolygon(0)
+                        })).AsWidget())
+                    }
+                }
+            }
+        }
+        if id == "brush" {
+            const owner = self.Clone()
+            self.ToolGroup().AddRow(self.Chips(cells.TextsOf(["paint", "erase", "mask"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Paint"), i18n.TrIn("singularity-photos", "Erase"), i18n.TrIn("singularity-photos", "Mask")]), self.BrushKind(), NewChipSelected(fn(k String) void capture($owner) {
+                owner.SetBrushKind(strings.Copy(k))
+                owner.SelectTool("brush")
+            })))
+            self.AddBrushOptions(true)
+            if self.BrushKind() == "paint" {
+                self.AddColorRow()
+            }
+            if self.BrushKind() == "mask" {
+                const owner2 = self.Clone()
+                self.ToolGroup().AddRow(self.Chips(cells.TextsOf(["hide", "reveal"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Hide"), i18n.TrIn("singularity-photos", "Reveal")]), "reveal" if self.Controller().MaskReveal() else "hide", NewChipSelected(fn(k String) void capture($owner2) {
+                    owner2.Controller().SetMaskReveal(k == "reveal")
+                })))
+            }
+        }
+        if id == "clone" || id == "heal" {
+            self.AddBrushOptions(true)
+            const owner = self.Clone()
+            self.ToolGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Sample All Layers"), self.Controller().SampleAll(), NewSwitchChanged(fn(v bool) void capture($owner) {
+                owner.Controller().SetSampleAll(v)
+            })).AsWidget())
+            self.ToolGroup().SetDescription(i18n.TrIn("singularity-photos", "Ctrl+click to set the source, then paint") if id == "clone" else i18n.TrIn("singularity-photos", "Paint over a blemish to repair it, or Ctrl+click to choose a source first"))
+        }
+        if id == "patch" {
+            self.ToolGroup().SetDescription(i18n.TrIn("singularity-photos", "Select an area, then drag toward the texture to use"))
+        }
+        if id == "liquify" {
+            const owner = self.Clone()
+            self.ToolGroup().AddRow(self.Chips(cells.TextsOf(["forward", "pucker", "bloat", "twirl", "reconstruct", "smooth", "freeze", "thaw"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Push"), i18n.TrIn("singularity-photos", "Pucker"), i18n.TrIn("singularity-photos", "Bloat"), i18n.TrIn("singularity-photos", "Twirl"), i18n.TrIn("singularity-photos", "Restore"), i18n.TrIn("singularity-photos", "Smooth"), i18n.TrIn("singularity-photos", "Freeze"), i18n.TrIn("singularity-photos", "Thaw")]), self.LiquifyId(), NewChipSelected(fn(k String) void capture($owner) {
+                owner.Controller().SetLiquifyBrush(owner.LiquifyFrom(k))
+            })))
+            self.AddBrushOptions(false)
+            if !self.Controller().Liquify().IsNull() {
+                const owner2 = self.Clone()
+                self.ToolGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Apply Liquify"), "object-select-symbolic", NewBubbleAction(fn() void capture($owner2) {
+                    owner2.Controller().ApplyLiquify()
+                    owner2.SelectTool("move")
+                })).AsWidget())
+                const owner3 = self.Clone()
+                self.ToolGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Restore All"), "view-refresh-symbolic", NewBubbleAction(fn() void capture($owner3) {
+                    owner3.Controller().ResetLiquify()
+                })).AsWidget())
+                const owner4 = self.Clone()
+                self.ToolGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Cancel"), "window-close-symbolic", NewBubbleAction(fn() void capture($owner4) {
+                    owner4.Controller().CancelLiquify()
+                    owner4.SelectTool("move")
+                })).AsWidget())
+            }
+        }
+        if id == "transform" {
+            const owner = self.Clone()
+            self.ToolGroup().AddRow(self.Chips(cells.TextsOf(["free", "perspective", "warp"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Free"), i18n.TrIn("singularity-photos", "Perspective"), i18n.TrIn("singularity-photos", "Warp")]), "warp" if self.Controller().TransformMode() == TransformMode.Warp else ("perspective" if self.Controller().TransformMode() == TransformMode.Perspective else "free"), NewChipSelected(fn(k String) void capture($owner) {
+                owner.Controller().SetTransformMode(TransformMode.Warp if k == "warp" else (TransformMode.Perspective if k == "perspective" else TransformMode.Free))
+                owner.Controller().SetupGrid()
+                owner.Controller().PreviewTransform()
+            })))
+            if self.Controller().Transforming() {
+                const owner2 = self.Clone()
+                self.ToolGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Apply Transform (Enter)"), "object-select-symbolic", NewBubbleAction(fn() void capture($owner2) {
+                    owner2.Controller().ApplyTransform()
+                    owner2.SelectTool("move")
+                })).AsWidget())
+                const owner3 = self.Clone()
+                self.ToolGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Cancel"), "window-close-symbolic", NewBubbleAction(fn() void capture($owner3) {
+                    owner3.Controller().CancelTransform()
+                    owner3.SelectTool("move")
+                })).AsWidget())
+            }
+        }
+        if id == "text" {
+            self.ToolGroup().SetDescription(i18n.TrIn("singularity-photos", "Click on the photo to add a caption"))
+            self.AddColorRow()
+        }
+        if id == "eyedropper" {
+            self.AddColorRow()
+        }
+        if id != "select" && id != "brush" && id != "clone" && id != "heal" && id != "patch" && id != "liquify" && id != "transform" && id != "text" && id != "eyedropper" {
+            self.ToolGroup().SetDescription(i18n.TrIn("singularity-photos", "Drag to move the selected layer; Space or the middle button pans"))
+        }
+    }
+
+    fn LiquifyId(self) String {
+        const subject = self.Controller().LiquifyBrush()
+        match subject {
+            Pucker: {
+                return "pucker"
+            }
+            Bloat: {
+                return "bloat"
+            }
+            TwirlClockwise: {
+                return "twirl"
+            }
+            Reconstruct: {
+                return "reconstruct"
+            }
+            Smooth: {
+                return "smooth"
+            }
+            Freeze: {
+                return "freeze"
+            }
+            Thaw: {
+                return "thaw"
+            }
+            _: {
+                return "forward"
+            }
+        }
+    }
+
+    fn LiquifyFrom(self, k String) LiquifyBrush {
+        if k == "pucker" return LiquifyBrush.Pucker
+        if k == "bloat" return LiquifyBrush.Bloat
+        if k == "twirl" return LiquifyBrush.TwirlClockwise
+        if k == "reconstruct" return LiquifyBrush.Reconstruct
+        if k == "smooth" return LiquifyBrush.Smooth
+        if k == "freeze" return LiquifyBrush.Freeze
+        if k == "thaw" return LiquifyBrush.Thaw
+        return LiquifyBrush.Forward
+    }
+
+    fn AddBrushOptions(self, hardness bool) void {
+        const owner = self.Clone()
+        self.ToolGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Size"), 1.0, 800.0, 1.0, self.Controller().BrushSize(), 0, NewSliderChanged(fn(v f64) void capture($owner) {
+            owner.Controller().SetBrushSize(v)
+            owner.Canvas().base.QueueDraw()
+        })))
+        if hardness {
+            const owner2 = self.Clone()
+            self.ToolGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Hardness"), 0.0, 100.0, 1.0, self.Controller().Hardness() * 100.0, 0, NewSliderChanged(fn(v f64) void capture($owner2) {
+                owner2.Controller().SetHardness(v / 100.0)
+            })))
+        }
+        const owner2 = self.Clone()
+        self.ToolGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Opacity") if hardness else i18n.TrIn("singularity-photos", "Pressure"), 1.0, 100.0, 1.0, self.Controller().BrushOpacity() * 100.0, 0, NewSliderChanged(fn(v f64) void capture($owner2) {
+            owner2.Controller().SetBrushOpacity(v / 100.0)
+        })))
+    }
+
+    fn AddColorRow(self) void {
+        const rgba = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        rgba.Red = self.Controller().FgR()
+        rgba.Green = self.Controller().FgG()
+        rgba.Blue = self.Controller().FgB()
+        rgba.Alpha = 1.0
+        self.SetColorButton(.Some(sinty.NewColorPickerButton(rgba)))
+        values.Must(self.ColorButton()).Button.SetValign(sit.Align.Center)
+        const owner = self.Clone()
+        discard values.Must(self.ColorButton()).OnColorChanged(fn(c sinty.Color) void capture($owner) {
+            owner.Controller().SetColor(values.Single(c.Red), values.Single(c.Green), values.Single(c.Blue))
+        })
+        const owner2 = self.Clone()
+        discard self.Controller().OnColorPicked(fn() void capture($owner2) {
+            if owner2.ColorButton().IsNone() return
+            const c = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+            c.Red = owner2.Controller().FgR()
+            c.Green = owner2.Controller().FgG()
+            c.Blue = owner2.Controller().FgB()
+            c.Alpha = 1.0
+            values.Must(owner2.ColorButton()).SetColor(c)
+        })
+        const row = sinty.NewActionRow(i18n.TrIn("singularity-photos", "Color"), "")
+        row.AddSuffix(values.Must(self.ColorButton()).Button)
+        self.ToolGroup().AddRow(row.AsWidget())
+    }
+
+    fn RebuildSelection(self) void {
+        self.SelectionGroup().Clear()
+        const owner = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Select All (Ctrl+A)"), "edit-select-all-symbolic", NewBubbleAction(fn() void capture($owner) {
+            owner.SelectAll()
+        })).AsWidget())
+        const owner2 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Deselect (Ctrl+D)"), "edit-clear-symbolic", NewBubbleAction(fn() void capture($owner2) {
+            owner2.Deselect()
+        })).AsWidget())
+        const owner3 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Invert Selection"), "object-flip-horizontal-symbolic", NewBubbleAction(fn() void capture($owner3) {
+            owner3.InvertSelection()
+        })).AsWidget())
+        const owner4 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Select Subject"), "avatar-default-symbolic", NewBubbleAction(fn() void capture($owner4) {
+            owner4.SelectSegment(false)
+        })).AsWidget())
+        const owner5 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Select Sky"), "weather-clear-symbolic", NewBubbleAction(fn() void capture($owner5) {
+            owner5.SelectSegment(true)
+        })).AsWidget())
+        const owner6 = self.Clone()
+        self.SelectionGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Feather and Refine Radius"), 0.0, 200.0, 1.0, self.FeatherRadius(), 0, NewSliderChanged(fn(v f64) void capture($owner6) {
+            owner6.SetFeatherRadius(v)
+        })))
+        const owner7 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Feather"), "singularity-photos-filters-symbolic", NewBubbleAction(fn() void capture($owner7) {
+            owner7.ModifySelection("feather")
+        })).AsWidget())
+        const owner8 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Refine Edge"), "singularity-photos-enhance-symbolic", NewBubbleAction(fn() void capture($owner8) {
+            owner8.ModifySelection("refine")
+        })).AsWidget())
+        const owner9 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Smooth"), "singularity-markup-ellipse-symbolic", NewBubbleAction(fn() void capture($owner9) {
+            owner9.ModifySelection("smooth")
+        })).AsWidget())
+        const owner10 = self.Clone()
+        self.SelectionGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Expand or Contract"), -100.0, 100.0, 1.0, self.ExpandAmount(), 0, NewSliderChanged(fn(v f64) void capture($owner10) {
+            owner10.SetExpandAmount(v)
+        })))
+        const owner11 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Apply Expand or Contract"), "zoom-in-symbolic", NewBubbleAction(fn() void capture($owner11) {
+            owner11.ModifySelection("expand")
+        })).AsWidget())
+        const owner12 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Content-Aware Fill"), "singularity-photos-enhance-symbolic", NewBubbleAction(fn() void capture($owner12) {
+            owner12.ContentAwareFill()
+        })).AsWidget())
+        const owner13 = self.Clone()
+        const gen = self.ActionRow(i18n.TrIn("singularity-photos", "Generative Fill"), "singularity-retouch-patch-symbolic", NewBubbleAction(fn() void capture($owner13) {
+            owner13.GenerativeFill()
+        }))
+        gen.SetSubtitle(i18n.TrIn("singularity-photos", "Several fills to choose from, made on this device"))
+        self.SelectionGroup().AddRow(gen.AsWidget())
+        const owner14 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Fill with Color"), "color-select-symbolic", NewBubbleAction(fn() void capture($owner14) {
+            owner14.FillSelection()
+        })).AsWidget())
+        const owner15 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Delete Pixels"), "edit-delete-symbolic", NewBubbleAction(fn() void capture($owner15) {
+            owner15.ClearSelectionPixels()
+        })).AsWidget())
+        const owner16 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Layer via Copy"), "edit-copy-symbolic", NewBubbleAction(fn() void capture($owner16) {
+            owner16.LayerVia(false)
+        })).AsWidget())
+        const owner17 = self.Clone()
+        self.SelectionGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Layer via Cut"), "edit-cut-symbolic", NewBubbleAction(fn() void capture($owner17) {
+            owner17.LayerVia(true)
+        })).AsWidget())
+    }
+
+    fn RebuildActions(self) void {
+        self.ActionsGroup().Clear()
+        const owner = self.Clone()
+        self.ActionsGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Frequency Separation Radius"), 1.0, 60.0, 0.5, self.FreqRadius(), 1, NewSliderChanged(fn(v f64) void capture($owner) {
+            owner.SetFreqRadius(v)
+        })))
+        const owner2 = self.Clone()
+        self.ActionsGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Frequency Separation"), "singularity-photos-filters-symbolic", NewBubbleAction(fn() void capture($owner2) {
+            owner2.FrequencySeparation()
+        })).AsWidget())
+        const owner3 = self.Clone()
+        self.ActionsGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Stamp Visible"), "edit-paste-symbolic", NewBubbleAction(fn() void capture($owner3) {
+            owner3.StampVisible()
+        })).AsWidget())
+        const owner4 = self.Clone()
+        self.ActionsGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Flatten Image"), "view-paged-symbolic", NewBubbleAction(fn() void capture($owner4) {
+            owner4.Flatten()
+        })).AsWidget())
+        const owner5 = self.Clone()
+        const draw = self.ActionRow(i18n.TrIn("singularity-photos", "Edit in Draw"), "dev.sinty.draw", NewBubbleAction(fn() void capture($owner5) {
+            owner5.SendTo(RetouchExternalDrawId())
+        }))
+        draw.Row.SetSensitive(RetouchExternalAvailable(RetouchExternalDrawId()))
+        self.ActionsGroup().AddRow(draw.AsWidget())
+        const owner6 = self.Clone()
+        self.ActionsGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Save Layers as PSD…"), "document-save-as-symbolic", NewBubbleAction(fn() void capture($owner6) {
+            owner6.SaveAsPsd()
+        })).AsWidget())
+        const owner7 = self.Clone()
+        self.ActionsGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Export Flattened Copy"), "document-save-symbolic", NewBubbleAction(fn() void capture($owner7) {
+            owner7.ExportFlattened()
+        })).AsWidget())
+    }
+
+    fn NeedSelection(self) bool {
+        if self.Document().IsNull() return false
+        if self.Document().Selection().IsNull() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Make a selection first"))
+            return false
+        }
+        return true
+    }
+
+    fn SelectAll(self) void {
+        if self.Document().IsNull() return
+        self.Document().RecordSelection(i18n.TrIn("singularity-photos", "Select All"))
+        self.Document().SetSelection(self.Document().FullPlane(1.0))
+        self.Canvas().Invalidate()
+    }
+
+    fn Deselect(self) void {
+        if self.Document().IsNull() || self.Document().Selection().IsNull() return
+        self.Document().RecordSelection(i18n.TrIn("singularity-photos", "Deselect"))
+        self.Document().SetSelection(samples.NoSingles())
+        self.Canvas().Invalidate()
+    }
+
+    fn InvertSelection(self) void {
+        if self.Document().IsNull() return
+        self.Document().RecordSelection(i18n.TrIn("singularity-photos", "Invert Selection"))
+        self.Document().SetSelection(Invert(self.Document().Selection(), self.Document().Width(), self.Document().Height()))
+        if IsEmpty(self.Document().Selection()) {
+            self.Document().SetSelection(samples.NoSingles())
+        }
+        self.Canvas().Invalidate()
+    }
+
+    fn RunBusy(self, label String, work ThreadWork, done BubbleAction) void {
+        if self.Busy() return
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        const work2 = work.Clone()
+        const owner = self.Clone()
+        const done2 = done.Clone()
+        fibers.Start(fn() void capture($work2, $owner, $done2) {
+            work2.Call()
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                done2.Call()
+            }
+            return
+        })
+    }
+
+    fn SelectSegment(self, sky bool) void {
+        if self.Document().IsNull() return
+        const result = values.NewVar<samples.Singles>(samples.NoSingles(), fn(value samples.Singles) samples.Singles { value.Clone() })
+        const comp = self.Document().Composite()
+        const result2 = result.Clone()
+        const comp2 = comp.Clone()
+        const result3 = result.Clone()
+        const owner = self.Clone()
+        self.RunBusy("segment", NewThreadWork(fn() void capture($result2, $comp2, sky) {
+            result2.Set(FromSegmentation(comp2, sky))
+        }), NewBubbleAction(fn() void capture($result3, $owner, sky) {
+            if IsEmpty(result3.Get()) {
+                owner.EmitMessage(i18n.TrIn("singularity-photos", "No sky was found in this photo") if sky else i18n.TrIn("singularity-photos", "No clear subject was found in this photo"))
+                return
+            }
+            owner.Document().RecordSelection(i18n.TrIn("singularity-photos", "Select Sky") if sky else i18n.TrIn("singularity-photos", "Select Subject"))
+            owner.Controller().ApplySelection(result3.Get(), owner.Controller().SelectionOp())
+        }))
+    }
+
+    fn ModifySelection(self, op String) void {
+        if !self.NeedSelection() return
+        const sel = self.Document().Selection().Copy()
+        const w = self.Document().Width()
+        const h = self.Document().Height()
+        const comp = self.Document().Composite()
+        const radius = self.FeatherRadius()
+        const amount = self.ExpandAmount()
+        const result = values.NewVar<samples.Singles>(samples.NoSingles(), fn(value samples.Singles) samples.Singles { value.Clone() })
+        const op2 = strings.Copy(op)
+        const result2 = result.Clone()
+        const sel2 = sel.Clone()
+        const comp2 = comp.Clone()
+        const owner = self.Clone()
+        const result3 = result.Clone()
+        self.RunBusy("select", NewThreadWork(fn() void capture($op2, $result2, $sel2, w, h, radius, $comp2, amount) {
+            if op2 == "feather" {
+                result2.Set(Feather(sel2, w, h, radius / 2.0))
+            }
+            if op2 == "refine" {
+                result2.Set(RefineEdge(comp2, sel2, numeric.Max(1.0, radius), 0.3))
+            }
+            if op2 == "smooth" {
+                result2.Set(Smooth(sel2, w, h, numeric.Max(1.0, radius / 2.0)))
+            }
+            if op2 != "feather" && op2 != "refine" && op2 != "smooth" {
+                result2.Set(Expand(sel2, w, h, amount))
+            }
+        }), NewBubbleAction(fn() void capture($owner, $result3) {
+            owner.Document().RecordSelection(i18n.TrIn("singularity-photos", "Modify Selection"))
+            owner.Document().SetSelection((samples.NoSingles() if IsEmpty(result3.Get()) else result3.Get()).Copy())
+            owner.Canvas().Invalidate()
+        }))
+    }
+
+    fn EditablePixels(self) model.RetouchLayer {
+        const layer = self.Controller().Active()
+        if layer.IsNull() || layer.Locked() || layer.Kind() != model.RetouchLayerKind.Raster || layer.Pixels().IsNull() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Select an unlocked pixel layer"))
+            return model.NoRetouchLayer()
+        }
+        return layer
+    }
+
+    fn ContentAwareFill(self) void {
+        if !self.NeedSelection() return
+        const layer = self.EditablePixels()
+        if layer.IsNull() return
+        const before = layer.Pixels().Copy()
+        const sel = self.Document().Selection().Copy()
+        const owner = self.Clone()
+        const layer2 = layer.Clone()
+        const sel2 = sel.Clone()
+        const layer3 = layer.Clone()
+        const before2 = before.Clone()
+        const owner2 = self.Clone()
+        self.RunBusy("fill", NewThreadWork(fn() void capture($owner, $layer2, $sel2) {
+            ContentAwareFill(owner.Document(), layer2, sel2)
+        }), NewBubbleAction(fn() void capture($layer3, $before2, $owner2) {
+            const after = layer3.Pixels()
+            layer3.SetPixels(before2.Clone())
+            owner2.Document().RecordStructure(i18n.TrIn("singularity-photos", "Content-Aware Fill"))
+            layer3.SetPixels(after.Clone())
+            owner2.Document().Recomposite()
+            owner2.UpdateHistory()
+        }))
+    }
+
+    fn FillMask(self, layer model.RetouchLayer) samples.Singles {
+        const mask = SelectionInLayer(self.Document(), layer, self.Document().Selection())
+        const hard = samples.NewSingles(mask.Size())
+        var i u64 = 0
+        while i < values.UlongOfI32(mask.Size()) {
+            hard.Set(values.IntOfU64(i), 1.0 if mask.At(values.IntOfU64(i)) > 0.019999999552965164 else 0.0)
+            i = values.AddU64(i, 1)
+        }
+        return Expand(hard, layer.Pixels().Width(), layer.Pixels().Height(), 2.0)
+    }
+
+    fn GenerativeFill(self) void {
+        if !self.NeedSelection() return
+        const layer = self.EditablePixels()
+        if layer.IsNull() return
+        if !self.GenLayer().IsNull() {
+            self.CancelGenerative()
+        }
+        self.SetGenLayer(layer.Clone())
+        self.SetGenOriginal(layer.Pixels())
+        self.SetGenMask(self.FillMask(layer))
+        self.GenPieces().Clear()
+        self.SetGenOffsets(cells.Ints())
+        self.MoreVariants(3)
+    }
+
+    fn MoreVariants(self, count i32) void {
+        if self.GenLayer().IsNull() return
+        const original = self.GenOriginal()
+        const mask = self.GenMask().Copy()
+        const start = self.GenPieces().Size()
+        const made = cells.Handles<rasters.FloatImage>()
+        const offsets = values.NewVar<cells.List<i32>>(cells.Ints(), fn(value cells.List<i32>) cells.List<i32> { value.Clone() })
+        const made2 = made.Clone()
+        const original2 = original.Clone()
+        const mask2 = mask.Clone()
+        const offsets2 = offsets.Clone()
+        const owner = self.Clone()
+        const made3 = made.Clone()
+        const offsets3 = offsets.Clone()
+        self.RunBusy("generate", NewThreadWork(fn() void capture(count, $made2, $original2, $mask2, start, $offsets2) {
+            for i in range(0, count, 1) {
+                var ox = 0
+                var oy = 0
+                made2.Add(FillVariant(original2, mask2, start + i, &ox, &oy))
+                offsets2.Get().Add(ox)
+                offsets2.Get().Add(oy)
+            }
+        }), NewBubbleAction(fn() void capture($owner, $made3, $offsets3, start) {
+            if owner.GenLayer().IsNull() return
+            owner.GenPieces().AddAll(made3)
+            var all = owner.GenOffsets().Copy()
+            for v in offsets3.Get().Items() {
+                all.Add(v)
+            }
+            owner.SetGenOffsets(all.Copy())
+            owner.ShowVariant(start)
+            owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "%d fills ready"), format.I32(owner.GenPieces().Size())))
+        }))
+    }
+
+    fn VariantCount(self) i32 {
+        return self.GenPieces().Size()
+    }
+
+    fn ShowVariant(self, index i32) void {
+        if self.GenLayer().IsNull() || index < 0 || index >= self.GenPieces().Size() return
+        self.SetGenCurrent(index)
+        const copy = self.GenOriginal().Copy()
+        ApplyVariant(copy, self.GenMask(), self.GenPieces().At(index), self.GenOffsets().At(index * 2), self.GenOffsets().At(index * 2 + 1))
+        self.GenLayer().SetPixels(copy.Clone())
+        self.Document().Recomposite()
+        self.RebuildGenerative()
+    }
+
+    fn ApplyGenerative(self) void {
+        if self.GenLayer().IsNull() return
+        const chosen = self.GenLayer().Pixels()
+        self.GenLayer().SetPixels(self.GenOriginal())
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Generative Fill"))
+        self.GenLayer().SetPixels(chosen.Clone())
+        self.FinishGenerative()
+        self.Document().Recomposite()
+        self.UpdateHistory()
+    }
+
+    fn CancelGenerative(self) void {
+        if self.GenLayer().IsNull() return
+        self.GenLayer().SetPixels(self.GenOriginal())
+        self.FinishGenerative()
+        self.Document().Recomposite()
+    }
+
+    fn FinishGenerative(self) void {
+        self.SetGenLayer(model.NoRetouchLayer())
+        self.SetGenOriginal(rasters.NoFloatImage())
+        self.SetGenMask(samples.NoSingles())
+        self.GenPieces().Clear()
+        self.SetGenOffsets(cells.Ints())
+        self.RebuildProperties()
+    }
+
+    fn RebuildGenerative(self) void {
+        if self.GenLayer().IsNull() return
+        self.ContentGroup().Clear()
+        self.ContentGroup().Root.SetVisible(true)
+        self.ContentGroup().SetTitle(i18n.TrIn("singularity-photos", "Generative Fill"))
+        self.ContentGroup().SetDescription(i18n.TrIn("singularity-photos", "Each fill is rebuilt from different parts of the photo. No data leaves this device."))
+        var ids = cells.Texts()
+        var labels = cells.Texts()
+        for i in range(0, self.GenPieces().Size(), 1) {
+            ids.Add(format.I32(i))
+            labels.Add(i18n.Fill1(i18n.TrIn("singularity-photos", "Fill %d"), format.I32(i + 1)))
+        }
+        const owner = self.Clone()
+        self.ContentGroup().AddRow(self.Chips(ids, labels, format.I32(self.GenCurrent()), NewChipSelected(fn(id String) void capture($owner) {
+            owner.ShowVariant(numeric.ParseInt(id))
+        })))
+        const owner2 = self.Clone()
+        self.ContentGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "More Fills"), "view-refresh-symbolic", NewBubbleAction(fn() void capture($owner2) {
+            owner2.MoreVariants(3)
+        })).AsWidget())
+        const owner3 = self.Clone()
+        self.ContentGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Apply"), "object-select-symbolic", NewBubbleAction(fn() void capture($owner3) {
+            owner3.ApplyGenerative()
+        })).AsWidget())
+        const owner4 = self.Clone()
+        self.ContentGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Cancel"), "window-close-symbolic", NewBubbleAction(fn() void capture($owner4) {
+            owner4.CancelGenerative()
+        })).AsWidget())
+    }
+
+    fn FillSelection(self) void {
+        if !self.NeedSelection() return
+        const layer = self.EditablePixels()
+        if layer.IsNull() return
+        var r = 0.0
+        var g = 0.0
+        var b = 0.0
+        model.PixelToWorking(self.Controller().FgR(), self.Controller().FgG(), self.Controller().FgB(), &r, &g, &b)
+        const copy = layer.Pixels().Copy()
+        const old = layer.Pixels()
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Fill"))
+        layer.SetPixels(copy.Clone())
+        FillSelection(layer, self.Document(), self.Document().Selection(), r, g, b, 1.0)
+        if layer.Pixels().Same(old) return
+        self.Document().Recomposite()
+        self.UpdateHistory()
+    }
+
+    fn ClearSelectionPixels(self) void {
+        if !self.NeedSelection() return
+        const layer = self.EditablePixels()
+        if layer.IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Delete Pixels"))
+        layer.SetPixels(layer.Pixels().Copy())
+        ClearSelection(layer, self.Document(), self.Document().Selection())
+        self.Document().Recomposite()
+        self.UpdateHistory()
+    }
+
+    fn LayerVia(self, cut bool) void {
+        if !self.NeedSelection() return
+        const layer = self.EditablePixels()
+        if layer.IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Layer via Cut") if cut else i18n.TrIn("singularity-photos", "Layer via Copy"))
+        if cut {
+            layer.SetPixels(layer.Pixels().Copy())
+        }
+        const nl = LayerFromSelection(self.Document(), layer, self.Document().Selection(), cut)
+        self.Document().AddLayer(nl, layer)
+        self.AfterStructure(nl)
+    }
+
+    fn FrequencySeparation(self) void {
+        const layer = self.Controller().Active()
+        if self.Document().IsNull() || layer.IsNull() || layer.Kind() == model.RetouchLayerKind.Group || layer.Kind() == model.RetouchLayerKind.Adjustment {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Select a pixel layer"))
+            return
+        }
+        const made = values.NewVar<cells.List<model.RetouchLayer>>(cells.NullList<model.RetouchLayer>(), fn(value cells.List<model.RetouchLayer>) cells.List<model.RetouchLayer> { value.Clone() })
+        const radius = self.FreqRadius()
+        const made2 = made.Clone()
+        const owner = self.Clone()
+        const layer2 = layer.Clone()
+        const owner2 = self.Clone()
+        const made3 = made.Clone()
+        const layer3 = layer.Clone()
+        self.RunBusy("frequency", NewThreadWork(fn() void capture($made2, $owner, $layer2, radius) {
+            made2.Set(FrequencySeparation(owner.Document(), layer2, radius))
+        }), NewBubbleAction(fn() void capture($owner2, $made3, $layer3) {
+            owner2.Document().RecordStructure(i18n.TrIn("singularity-photos", "Frequency Separation"))
+            const group = model.NewRetouchLayer(i18n.TrIn("singularity-photos", "Frequency Separation"), model.RetouchLayerKind.Group)
+            group.Children().Add(made3.Get().At(0))
+            group.Children().Add(made3.Get().At(1))
+            owner2.Document().AddLayer(group, layer3)
+            layer3.SetVisible(false)
+            owner2.AfterStructure(made3.Get().At(1))
+        }))
+    }
+
+    fn StampVisible(self) void {
+        if self.Document().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Stamp Visible"))
+        const layer = self.Document().StampVisible()
+        self.Document().AddLayer(layer, model.NoRetouchLayer())
+        self.AfterStructure(layer)
+    }
+
+    fn Flatten(self) void {
+        if self.Document().IsNull() return
+        self.Document().RecordStructure(i18n.TrIn("singularity-photos", "Flatten Image"))
+        const layer = self.Document().FlattenToLayer()
+        self.Document().Layers().Clear()
+        self.Document().Layers().Add(layer.Clone())
+        self.AfterStructure(layer)
+    }
+
+    fn SendTo(self, appId String) void {
+        if self.Document().IsNull() return
+        if !self.External().IsNull() {
+            self.External().Stop()
+        }
+        self.SetExternal(NewRetouchExternal())
+        const stem = RetouchViewStemOf(self.File())
+        const owner = self.Clone()
+        discard self.External().OnReturned(fn(img rasters.FloatImage) void capture($owner) {
+            owner.Document().RecordStructure(i18n.Fill1(i18n.TrIn("singularity-photos", "Returned from %s"), owner.External().AppName()))
+            const layer = model.NewRetouchLayer(i18n.Fill1(i18n.TrIn("singularity-photos", "From %s"), owner.External().AppName()), model.RetouchLayerKind.Raster)
+            layer.SetPixels(img.Clone() if img.Width() == owner.Document().Width() && img.Height() == owner.Document().Height() else img.Resized(owner.Document().Width(), owner.Document().Height()))
+            const existing = owner.FindReturned(owner.External().AppName())
+            if !existing.IsNull() {
+                existing.SetPixels(layer.Pixels())
+                owner.AfterStructure(existing)
+            } else {
+                owner.Document().AddLayer(layer, model.NoRetouchLayer())
+                owner.AfterStructure(layer)
+            }
+            owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Updated from %s"), owner.External().AppName()))
+        })
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.External().Send(self.Document(), appId, stem) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            self.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Opened in %s. Save there to bring the changes back."), self.External().AppName()))
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitMessage(e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn FindReturned(self, appName String) model.RetouchLayer {
+        const wanted = i18n.Fill1(i18n.TrIn("singularity-photos", "From %s"), appName)
+        for l in self.Document().Layers().Items() {
+            if l.Name() == wanted && l.Kind() == model.RetouchLayerKind.Raster return l.Clone()
+        }
+        return model.NoRetouchLayer()
+    }
+
+    fn IsModified(self) bool {
+        return !self.Document().IsNull() && self.Document().Modifications() != self.SavedModifications()
+    }
+
+    fn SaveTarget(self) platform.File {
+        if !self.SavedFile().IsNull() return self.SavedFile()
+        const name = values.Down(cells.Or(self.File().GetBasename(), ""))
+        if strings.EndsWith(name, ".ora") return self.File()
+        return RetouchViewVersionTarget(self.File(), ".ora")
+    }
+
+    fn Save(self) void {
+        if self.Busy() || self.Document().IsNull() return
+        if self.Controller().Transforming() {
+            self.Controller().ApplyTransform()
+        }
+        if !self.Controller().Liquify().IsNull() {
+            self.Controller().ApplyLiquify()
+        }
+        if !self.GenLayer().IsNull() {
+            self.ApplyGenerative()
+        }
+        if !self.IsModified() && self.SavedFile().IsNull() {
+            self.EmitFinished(false)
+            return
+        }
+        const target = self.SaveTarget()
+        const error = values.NewVar<Option<String>>(.None, fn(value Option<String>) Option<String> { cells.CopyOption(value) })
+        const doc = self.Document()
+        const doc2 = doc.Clone()
+        const target2 = target.Clone()
+        const error2 = error.Clone()
+        const error3 = error.Clone()
+        const owner = self.Clone()
+        const target3 = target.Clone()
+        const doc3 = doc.Clone()
+        self.RunBusy("save", NewThreadWork(fn() void capture($doc2, $target2, $error2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = model.RetouchOraSave(doc2) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const data = got.Clone()
+                const partial = cells.OrEmpty(target2.GetPath()) + "." + format.U32(values.RandomUint()) + ".part"
+                const done = values.WriteFile(partial, data) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                if values.RenameFile(partial, cells.OrEmpty(target2.GetPath())) != 0 {
+                    discard values.RemoveFile(partial)
+                    error2.Set(.Some(i18n.TrIn("singularity-photos", "Can't write the file")))
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    error2.Set(.Some(strings.Copy(e.Message)))
+                }
+                None: {}
+            }
+        }), NewBubbleAction(fn() void capture($error3, $owner, $target3, $doc3) {
+            if !error3.Get().IsNone() {
+                owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save: %s"), cells.OrEmpty(error3.Get())))
+                return
+            }
+            owner.SetSavedFile(target3.Clone())
+            owner.SetSavedModifications(doc3.Modifications())
+            owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(target3.GetBasename())))
+            owner.EmitFinished(true)
+        }))
+    }
+
+    fn SaveAsPsd(self) void {
+        if self.Document().IsNull() return
+        const target = RetouchViewVersionTarget(self.File(), ".psd")
+        const doc = self.Document()
+        const error = values.NewVar<Option<String>>(.None, fn(value Option<String>) Option<String> { cells.CopyOption(value) })
+        const doc2 = doc.Clone()
+        const target2 = target.Clone()
+        const error2 = error.Clone()
+        const owner = self.Clone()
+        const error3 = error.Clone()
+        const target3 = target.Clone()
+        self.RunBusy("psd", NewThreadWork(fn() void capture($doc2, $target2, $error2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const done = values.WriteFile(cells.OrEmpty(target2.GetPath()), model.RetouchPsdWrite(doc2, 8)) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                break
+            }
+            match failure {
+                Some(e): {
+                    error2.Set(.Some(strings.Copy(e.Message)))
+                }
+                None: {}
+            }
+        }), NewBubbleAction(fn() void capture($owner, $error3, $target3) {
+            owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save: %s"), cells.OrEmpty(error3.Get())) if !error3.Get().IsNone() else i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(target3.GetBasename())))
+        }))
+    }
+
+    fn ExportFlattened(self) void {
+        if self.Document().IsNull() return
+        const jpeg = false if !self.Document().Composite().IsOpaque() else true
+        const target = RetouchViewVersionTarget(self.File(), ".jpg" if jpeg else ".png")
+        const comp = self.Document().Composite().Copy()
+        const error = values.NewVar<Option<String>>(.None, fn(value Option<String>) Option<String> { cells.CopyOption(value) })
+        const comp2 = comp.Clone()
+        const target2 = target.Clone()
+        const error2 = error.Clone()
+        const owner = self.Clone()
+        const error3 = error.Clone()
+        const target3 = target.Clone()
+        self.RunBusy("export", NewThreadWork(fn() void capture($comp2, jpeg, $target2, $error2) {
+            var failure Option<values.Fault> = .None
+            while true {
+                const tex = model.ToTexture8(comp2)
+                if jpeg {
+                    const bytes = unported("retouch_retouch_view:1672", "SaveToPngBytes returns Result<own bytes.Bytes, sit.TextureError>")
+                    const loader = drawing.NewPictureLoader()
+                    loader.Write(bytes)
+                    const done = loader.Close() else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    discard done
+                    var pb = loader.Picture()
+                    if true {
+                        pb = unported("retouch_retouch_view:1677", "call Gdk.Pixbuf.add_alpha on Gdk.Pixbuf?")
+                    }
+                    const flat = unported("retouch_retouch_view:1678", "new Gdk.Pixbuf (Gdk.Pixbuf)")
+                    unported("retouch_retouch_view:1679", "call Gdk.Pixbuf.copy_area on Gdk.Pixbuf?")
+                    unported("retouch_retouch_view:1680", "call Gdk.Pixbuf.savev on Gdk.Pixbuf")
+                } else {
+                    discard tex.SaveToPng(cells.OrEmpty(target2.GetPath()))
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    error2.Set(.Some(strings.Copy(e.Message)))
+                }
+                None: {}
+            }
+        }), NewBubbleAction(fn() void capture($owner, $error3, $target3) {
+            owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save: %s"), cells.OrEmpty(error3.Get())) if !error3.Get().IsNone() else i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(target3.GetBasename())))
+        }))
+    }
+
+    fn Cancel(self) void {
+        if self.Controller().Transforming() {
+            self.Controller().CancelTransform()
+        }
+        if !self.Controller().Liquify().IsNull() {
+            self.Controller().CancelLiquify()
+        }
+        if !self.External().IsNull() {
+            self.External().Stop()
+        }
+        self.EmitFinished(!self.SavedFile().IsNull())
+    }
+
+    fn OnKey(self, keyval u32, keycode u32, stateValue u32) bool {
+        if self.Document().IsNull() return false
+        const focus = values.Must(values.Must(self.base().GetRoot()).AsWindow()).GetFocus() if !self.base().GetRoot().IsNone() else .None
+        if !values.Must(focus).AsText().IsNone() || !values.Must(focus).AsTextView().IsNone() return false
+        const ctrl = (stateValue & sit.ModifierTypeControlMask()) != 0
+        const shift = (stateValue & sit.ModifierTypeShiftMask()) != 0
+        if ctrl {
+            if keyval == sit.Keyz() || keyval == sit.KeyZ() {
+                if shift {
+                    self.Redo()
+                } else {
+                    self.Undo()
+                }
+                return true
+            }
+            if keyval == sit.Keyy() {
+                self.Redo()
+                return true
+            }
+            if keyval == sit.Keya() {
+                self.SelectAll()
+                return true
+            }
+            if keyval == sit.Keyd() {
+                self.Deselect()
+                return true
+            }
+            if keyval == sit.Keyi() || keyval == sit.KeyI() {
+                if shift {
+                    self.InvertSelection()
+                    return true
+                }
+                return false
+            }
+            if keyval == sit.Keyj() {
+                self.DuplicateLayer()
+                return true
+            }
+            if keyval == sit.Keys() {
+                self.Save()
+                return true
+            }
+            if keyval == sit.Key0() {
+                self.Canvas().Fit()
+                return true
+            }
+            if keyval == sit.Key1() {
+                self.Canvas().ApplyZoom(1.0)
+                return true
+            }
+            if keyval == sit.Keyplus() || keyval == sit.Keyequal() {
+                self.Canvas().ApplyZoom(self.Canvas().Zoom() * 1.25)
+                return true
+            }
+            if keyval == sit.Keyminus() {
+                self.Canvas().ApplyZoom(self.Canvas().Zoom() / 1.25)
+                return true
+            }
+            return false
+        }
+        if keyval == sit.KeyReturn() || keyval == sit.KeyKP_Enter() {
+            if self.Controller().Transforming() {
+                self.Controller().ApplyTransform()
+                self.SelectTool("move")
+                return true
+            }
+            if self.Controller().Tool() == RetouchTool.Polygon {
+                self.Controller().ClosePolygon(stateValue)
+                return true
+            }
+            return false
+        }
+        if keyval == sit.KeyEscape() {
+            if self.Controller().Transforming() {
+                self.Controller().CancelTransform()
+                self.SelectTool("move")
+                return true
+            }
+            if self.Controller().Tool() == RetouchTool.Polygon {
+                self.Controller().CancelPolygon()
+                return true
+            }
+            return false
+        }
+        if keyval == sit.KeyDelete() || keyval == sit.KeyBackSpace() {
+            if !self.Document().Selection().IsNull() {
+                self.ClearSelectionPixels()
+            }
+            return true
+        }
+        if keyval == sit.Keybracketleft() {
+            self.Controller().SetBrushSize(numeric.Max(1.0, self.Controller().BrushSize() / 1.2))
+            self.RebuildToolOptions()
+            self.Canvas().base.QueueDraw()
+            return true
+        }
+        if keyval == sit.Keybracketright() {
+            self.Controller().SetBrushSize(numeric.Min(800.0, self.Controller().BrushSize() * 1.2))
+            self.RebuildToolOptions()
+            self.Canvas().base.QueueDraw()
+            return true
+        }
+        if keyval == sit.Keyv() {
+            self.SelectTool("move")
+            return true
+        }
+        if keyval == sit.Keym() {
+            self.SetSelectKind("rect")
+            self.SelectTool("select")
+            return true
+        }
+        if keyval == sit.Keyl() {
+            self.SetSelectKind("lasso")
+            self.SelectTool("select")
+            return true
+        }
+        if keyval == sit.Keyw() {
+            self.SetSelectKind("wand")
+            self.SelectTool("select")
+            return true
+        }
+        if keyval == sit.Keyb() {
+            self.SetBrushKind("paint")
+            self.SelectTool("brush")
+            return true
+        }
+        if keyval == sit.Keye() {
+            self.SetBrushKind("erase")
+            self.SelectTool("brush")
+            return true
+        }
+        if keyval == sit.Keys() {
+            self.SelectTool("clone")
+            return true
+        }
+        if keyval == sit.Keyj() {
+            self.SelectTool("heal")
+            return true
+        }
+        if keyval == sit.Keyt() {
+            self.SelectTool("transform")
+            return true
+        }
+        if keyval == sit.Keyi() {
+            self.SelectTool("eyedropper")
+            return true
+        }
+        return false
+    }
+}
+
+fn NoRetouchView() RetouchView { RetouchView { native = .None cell = cells.NullCell<retouchViewData>() } }
+
+fn retouchViewFields() retouchViewData {
+
+    retouchViewData {
+        canvas = NoRetouchCanvas()
+        controller = NoRetouchController()
+        spinner = .None
+        toolbar = .None
+        palette = .None
+        panel = .None
+        panelBin = .None
+        toolbarBin = .None
+        toolButtons = cells.TextMap<sit.ToggleButton>(fn(value sit.ToggleButton) sit.ToggleButton { value })
+        undoButton = .None
+        redoButton = .None
+        zoomLabel = .None
+        layersGroup = .None
+        propertiesGroup = .None
+        contentGroup = .None
+        toolGroup = .None
+        selectionGroup = .None
+        actionsGroup = .None
+        savedModifications = 0
+        syncing = false
+        selectKind = "rect"
+        brushKind = "paint"
+        external = NoRetouchExternal()
+        propTimeout = 0
+        windowKeys = .None
+        colorButton = .None
+        featherRadius = 8.0
+        expandAmount = 4.0
+        freqRadius = 6.0
+        genPieces = cells.Handles<rasters.FloatImage>()
+        genOffsets = cells.Ints()
+        genMask = samples.NoSingles()
+        genLayer = model.NoRetouchLayer()
+        genOriginal = rasters.NoFloatImage()
+        genCurrent = 0
+        file = platform.NoFile()
+        busy = false
+        document = model.NoRetouchDocument()
+        savedFile = platform.NoFile()
+        finishedEvent = cells.NewSignal<bool>()
+        messageEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshRetouchView() RetouchView {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    RetouchView { native = .Some(base) cell = cells.NewCell(retouchViewFields()) }
+}
+
+fn NewRetouchView(file platform.File) RetouchView {
+    const made = freshRetouchView()
+    made.SetFile(file.Clone())
+    made.base().SetOrientation(sit.Orientation.Horizontal)
+    made.base().SetSpacing(0)
+    RetouchViewInstallStyle()
+    made.base().AddCssClass("photo-retouch-view")
+    made.base().AddCssClass("photo-edit-view")
+    made.base().SetHexpand(true)
+    made.base().SetVexpand(true)
+    made.base().SetFocusable(true)
+    const stage = sit.NewOverlay()
+    stage.SetHexpand(true)
+    stage.SetVexpand(true)
+    made.SetCanvas(NewRetouchCanvas())
+    stage.SetChild(made.Canvas().base)
+    made.SetController(NewRetouchController(made.Canvas()))
+    const owner = made.Clone()
+    discard made.Controller().OnMessage(fn(t String) void capture($owner) {
+        owner.EmitMessage(t)
+    })
+    const owner2 = made.Clone()
+    discard made.Controller().OnStateChanged(fn() void capture($owner2) {
+        owner2.UpdateHistory()
+        owner2.RebuildToolOptions()
+    })
+    const owner3 = made.Clone()
+    discard made.Controller().OnLayerCreated(fn(l model.RetouchLayer) void capture($owner3) {
+        owner3.Controller().SetActive(l.Clone())
+        owner3.RebuildLayers()
+        owner3.RebuildProperties()
+    })
+    made.SetSpinner(sit.NewSpinner())
+    made.Spinner().SetHalign(sit.Align.Center)
+    made.Spinner().SetValign(sit.Align.Center)
+    const place = made.Spinner()
+    place.SetSizeRequest(32, place.GetSizeRequest()[1])
+    const place2 = made.Spinner()
+    place2.SetSizeRequest(place2.GetSizeRequest()[0], 32)
+    stage.AddOverlay(made.Spinner())
+    made.BuildToolbar()
+    stage.AddOverlay(made.Palette().Box)
+    made.SetToolbarBin(sinty.NewMotionBin(made.Toolbar()))
+    const stageColumn = sit.NewBox(sit.Orientation.Vertical, 0)
+    stageColumn.SetHexpand(true)
+    stageColumn.SetVexpand(true)
+    stage.SetVexpand(true)
+    stageColumn.Append(stage)
+    stageColumn.Append(made.ToolbarBin().Widget)
+    made.base().Append(stageColumn)
+    made.SetPanel(unported("retouch_retouch_view:133", "NewInspectorPanel wants width i32, insetHeader bool"))
+    const owner4 = made.Clone()
+    discard made.Panel().OnPageChosen(fn(name String) void capture($owner4) {
+        owner4.Panel().SetPage(name)
+    })
+    made.SetLayersGroup(sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Layers")))
+    made.SetPropertiesGroup(sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Properties")))
+    made.SetContentGroup(sinty.NewPreferencesGroup(""))
+    made.SetToolGroup(sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Tool")))
+    made.SetSelectionGroup(sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Selection")))
+    made.SetActionsGroup(sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Actions")))
+    const layersBox = made.InspectorPage("layers", i18n.TrIn("singularity-photos", "Layers"), "singularity-retouch-layer-symbolic")
+    layersBox.Append(made.LayersGroup().AsWidget())
+    layersBox.Append(made.PropertiesGroup().AsWidget())
+    layersBox.Append(made.ContentGroup().AsWidget())
+    const toolBox = made.InspectorPage("tool", i18n.TrIn("singularity-photos", "Tool"), "singularity-retouch-transform-symbolic")
+    toolBox.Append(made.ToolGroup().AsWidget())
+    toolBox.Append(made.SelectionGroup().AsWidget())
+    const actionsBox = made.InspectorPage("actions", i18n.TrIn("singularity-photos", "Actions"), "singularity-photos-adjust-symbolic")
+    actionsBox.Append(made.ActionsGroup().AsWidget())
+    made.Panel().SetPage("layers")
+    made.SetPanelBin(sinty.NewMotionBin(made.Panel().Widget))
+    made.base().Append(made.PanelBin().Widget)
+    const owner5 = made.Clone()
+    discard made.Canvas().OnZoomChanged(fn() void capture($owner5) {
+        owner5.ZoomLabel().SetLabel(format.I32(values.IntOfF64(numeric.Round(owner5.Canvas().Zoom() * 100.0))) + "%")
+    })
+    made.LoadDocument()
+    made
+}
+
+fn RetouchViewRetouchCss() String { "\n.photo-retouch-view {\n    background-color: @window_bg_color;\n}\n\n.photo-retouch-view .photo-edit-panel {\n    border-left: 1px solid alpha(@borders, 0.6);\n    background-color: alpha(@card_bg_color, 0.6);\n}\n\nbutton.photo-retouch-chip {\n    border-radius: 99px;\n    padding: 4px 12px;\n    min-height: 26px;\n}\n\nbutton.photo-retouch-chip:checked {\n    background-color: @accent_color;\n    color: @accent_fg;\n}\n\nrow.photo-retouch-layer-active {\n    background-color: alpha(@accent_color, 0.18);\n}\n\nrow.photo-retouch-static-row,\nrow.photo-retouch-static-row:hover,\nrow.photo-retouch-slider-row:hover {\n    background: none;\n}\n\nlabel.photo-retouch-zoom {\n    min-width: 48px;\n}\n" }
+
+@threadlocal
+var retouchViewWindowActionsKept cells.List<String> = cells.TextsOf(["retouch-tool", "retouch-select-subject", "retouch-select-sky", "retouch-select-all", "retouch-deselect", "retouch-invert-selection", "retouch-content-aware-fill", "retouch-generative-fill", "retouch-fill-variant", "retouch-apply-fill", "retouch-edit-in-draw", "retouch-new-adjustment", "retouch-frequency-separation", "retouch-save-psd", "retouch-undo", "retouch-redo"])
+
+fn RetouchViewWindowActions() cells.List<String> { retouchViewWindowActionsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var retouchViewStyledKept bool = false
+
+fn RetouchViewStyled() bool { retouchViewStyledKept.With(fn(value bool) bool { value }) }
+
+fn SetRetouchViewStyled(fresh bool) void {
+    retouchViewStyledKept.Edit(fn(&value bool) void capture(fresh) { value = fresh })
+}
+
+fn RetouchViewInstallStyle() void {
+    if RetouchViewStyled() return
+    SetRetouchViewStyled(true)
+    sit.IconThemeGetForDisplay(values.Must(sit.DisplayGetDefault())).AddResourcePath("/dev/sinty/photos/retouch/icons")
+    sinty.AddAppCss(RetouchViewRetouchCss())
+}
+
+fn RetouchViewOpenDocument(f platform.File) Result<model.RetouchDocument, values.Fault> {
+    const got = model.RetouchDocumentOpen(f) else fault { return .Err(fault) }
+    return .Ok(got.Clone())
+}
+
+fn RetouchViewStemOf(f platform.File) String {
+    const name = cells.Or(f.GetBasename(), "photo")
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    var stem = cells.Substring(name, 0, dot) if dot > 0 else strings.Copy(name)
+    const suffix = i18n.TrIn("singularity-photos", " (Retouched)")
+    if strings.EndsWith(stem, suffix) {
+        stem = cells.Substring(stem, 0, cells.Length(stem) - cells.Length(suffix))
+    }
+    return stem
+}
+
+fn RetouchViewVersionTarget(original platform.File, extension String) platform.File {
+    const found = original.GetParent()
+    const parent = found.Clone() if !found.IsNull() else platform.FileForPath(values.HomeDirectory())
+    const stem = RetouchViewStemOf(original)
+    var candidate = parent.GetChild(i18n.Fill1(i18n.TrIn("singularity-photos", "%s (Retouched)"), stem) + extension)
+    var n = 2
+    while candidate.QueryExists() {
+        candidate = parent.GetChild(i18n.Fill2(i18n.TrIn("singularity-photos", "%s (Retouched %d)"), stem, format.I32(n)) + extension)
+        n += 1
+    }
+    return candidate
+}
+
+struct retouchCurveEditorData {
+    curve model.CurvePoints
+    dragging i32
+    changedEvent cells.Signal<bool>
+}
+
+struct RetouchCurveEditor implements cells.Handle<RetouchCurveEditor> {
+    base sit.WidgetRef
+    cell cells.Cell<retouchCurveEditorData>
+
+    fn Clone(self) RetouchCurveEditor { RetouchCurveEditor { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchCurveEditor) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn CurveKept(self) model.CurvePoints { cells.Read(self.cell, fn(data retouchCurveEditorData) model.CurvePoints { data.curve.Clone() }) }
+
+    fn SetCurveKept(self, value model.CurvePoints) void { self.cell.Edit(fn(&data retouchCurveEditorData) void capture(value) { data.curve = value.Clone() }) }
+
+    fn Dragging(self) i32 { cells.Read(self.cell, fn(data retouchCurveEditorData) i32 { data.dragging }) }
+
+    fn SetDragging(self, value i32) void { self.cell.Edit(fn(&data retouchCurveEditorData) void capture(value) { data.dragging = value }) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data retouchCurveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data retouchCurveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data retouchCurveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data retouchCurveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Curve(self) model.CurvePoints {
+        return self.CurveKept()
+    }
+
+    fn SetCurve(self, valueValue model.CurvePoints) void {
+        self.SetCurveKept(valueValue.Clone())
+        self.base.QueueDraw()
+    }
+
+    fn EnsureEndpoints(self) void {
+        if self.CurveKept().Xs().Size() == 0 {
+            self.CurveKept().Add(0.0, 0.0)
+            self.CurveKept().Add(1.0, 1.0)
+        }
+    }
+
+    fn Nearest(self, x f64, y f64) i32 {
+        for i in range(0, self.CurveKept().Xs().Size(), 1) {
+            if numeric.Abs(self.CurveKept().Xs().At(i) - x) < 0.04 && numeric.Abs(self.CurveKept().Ys().At(i) - y) < 0.06 return i
+        }
+        return -1
+    }
+
+    fn Snapshot(self, snapshot sit.Snapshot) void {
+        const w = f64.From(self.base.GetWidth())
+        const h = f64.From(self.base.GetHeight())
+        var bounds = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        bounds = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = w Height = h }
+        const drawn = self.Clone()
+        snapshot.AppendCairo(bounds.X, bounds.Y, bounds.Width, bounds.Height, fn(cr sit.Canvas) void capture(w, h, drawn) {
+            const fg = drawn.base.GetColor()
+            cr.SetSourceRgba(fg.Red, fg.Green, fg.Blue, 0.08)
+            cr.Rectangle(0.0, 0.0, w, h)
+            cr.Fill()
+            cr.SetSourceRgba(fg.Red, fg.Green, fg.Blue, 0.18)
+            cr.SetLineWidth(1.0)
+            for i in range(1, 4, 1) {
+                cr.MoveTo(values.Single(values.Single(w * f64.From(i)) / 4.0), 0.0)
+                cr.LineTo(values.Single(values.Single(w * f64.From(i)) / 4.0), h)
+                cr.MoveTo(0.0, values.Single(values.Single(h * f64.From(i)) / 4.0))
+                cr.LineTo(w, values.Single(values.Single(h * f64.From(i)) / 4.0))
+            }
+            cr.Stroke()
+            const lut = drawn.CurveKept().Lut(256)
+            cr.SetSourceRgba(fg.Red, fg.Green, fg.Blue, 0.9)
+            cr.SetLineWidth(2.0)
+            for i in range(0, 256, 1) {
+                const x = values.Single(w * f64.From(i)) / 255.0
+                const y = values.Single(h * values.Single(1.0 - lut.At(i)))
+                if i == 0 {
+                    cr.MoveTo(x, y)
+                } else {
+                    cr.LineTo(x, y)
+                }
+            }
+            cr.Stroke()
+            for i in range(0, drawn.CurveKept().Xs().Size(), 1) {
+                cr.Arc(w * drawn.CurveKept().Xs().At(i), h * (1.0 - drawn.CurveKept().Ys().At(i)), 5.0, 0.0, 2.0 * numeric.Pi())
+                cr.Fill()
+            }
+        })
+    }
+}
+
+fn NoRetouchCurveEditor() RetouchCurveEditor { RetouchCurveEditor { base = sit.NoWidget() cell = cells.NullCell<retouchCurveEditorData>() } }
+
+fn retouchCurveEditorFields() retouchCurveEditorData {
+
+    retouchCurveEditorData {
+        curve = model.NoCurvePoints()
+        dragging = -1
+        changedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshRetouchCurveEditor() RetouchCurveEditor {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    RetouchCurveEditor { base = base cell = cells.NewCell(retouchCurveEditorFields()) }
+}
+
+fn NewRetouchCurveEditor(curve model.CurvePoints) RetouchCurveEditor {
+    const made = freshRetouchCurveEditor()
+    wireRetouchCurveEditor(made)
+    made.SetCurveKept(curve.Clone())
+    made.base.SetSizeRequest(made.base.GetSizeRequest()[0], 240)
+    made.base.SetHexpand(true)
+    made.base.SetMarginStart(12)
+    made.base.SetMarginEnd(12)
+    made.base.SetMarginTop(12)
+    made.base.SetMarginBottom(12)
+    const drag = sit.NewGestureDrag()
+    const owner = made.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($owner) {
+        const cx = numeric.Clamp(x / f64.From(owner.base.GetWidth()), 0.0, 1.0)
+        const cy = numeric.Clamp(1.0 - y / f64.From(owner.base.GetHeight()), 0.0, 1.0)
+        owner.SetDragging(owner.Nearest(cx, cy))
+        if owner.Dragging() < 0 {
+            owner.EnsureEndpoints()
+            owner.CurveKept().Add(cx, cy)
+            owner.SetDragging(owner.Nearest(cx, cy))
+            owner.EmitChanged()
+        }
+        owner.base.QueueDraw()
+    })
+    const owner2 = made.Clone()
+    discard drag.OnDragUpdate(fn(ox f64, oy f64) void capture($owner2, drag) {
+        if owner2.Dragging() < 0 return
+        var sx = 0.0
+        var sy = 0.0
+        const found = drag.GetStartPoint()
+        match found {
+            Some(place): {
+                sx = place[0]
+                sy = place[1]
+            }
+            None: {}
+        }
+        discard (!found.IsNone())
+        const cx = numeric.Clamp((sx + ox) / f64.From(owner2.base.GetWidth()), 0.0, 1.0)
+        const cy = numeric.Clamp(1.0 - (sy + oy) / f64.From(owner2.base.GetHeight()), 0.0, 1.0)
+        const xs = owner2.CurveKept().Xs().Copy()
+        const ys = owner2.CurveKept().Ys().Copy()
+        const lo = xs.At(owner2.Dragging() - 1) + 0.01 if owner2.Dragging() > 0 else 0.0
+        const hi = xs.At(owner2.Dragging() + 1) - 0.01 if owner2.Dragging() < xs.Size() - 1 else 1.0
+        xs.Set(owner2.Dragging(), numeric.Clamp(cx, lo, hi))
+        ys.Set(owner2.Dragging(), cy)
+        owner2.CurveKept().SetXs(xs.Copy())
+        owner2.CurveKept().SetYs(ys.Copy())
+        owner2.EmitChanged()
+        owner2.base.QueueDraw()
+    })
+    const owner3 = made.Clone()
+    discard drag.OnDragEnd(fn(valueValue f64, valueValue2 f64) void capture($owner3) {
+        owner3.SetDragging(-1)
+    })
+    made.base.AddController(drag)
+    const click = sit.NewGestureClick()
+    const owner4 = made.Clone()
+    discard click.OnPressed(fn(n i32, x f64, y f64) void capture($owner4) {
+        if n != 2 return
+        const i = owner4.Nearest(numeric.Clamp(x / f64.From(owner4.base.GetWidth()), 0.0, 1.0), numeric.Clamp(1.0 - y / f64.From(owner4.base.GetHeight()), 0.0, 1.0))
+        if i > 0 && i < owner4.CurveKept().Xs().Size() - 1 {
+            owner4.CurveKept().RemoveAt(i)
+            owner4.EmitChanged()
+            owner4.base.QueueDraw()
+        }
+    })
+    made.base.AddController(click)
+    made
+}
+
+fn wireRetouchCurveEditor(made RetouchCurveEditor) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+}

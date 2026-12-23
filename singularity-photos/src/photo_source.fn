@@ -1,0 +1,565 @@
+package photos
+
+import sinty
+import sinty.accountweb
+import sinty.appcore
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit.gio
+import std.format
+import std.text as strings
+
+struct photoAlbumData {
+    id String
+    title String
+    count i32
+}
+
+struct PhotoAlbum implements cells.Handle<PhotoAlbum> {
+    cell cells.Cell<photoAlbumData>
+
+    fn Clone(self) PhotoAlbum { PhotoAlbum { cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoAlbum) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data photoAlbumData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data photoAlbumData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data photoAlbumData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data photoAlbumData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Count(self) i32 { cells.Read(self.cell, fn(data photoAlbumData) i32 { data.count }) }
+
+    fn SetCount(self, value i32) void { self.cell.Edit(fn(&data photoAlbumData) void capture(value) { data.count = value }) }
+}
+
+fn NoPhotoAlbum() PhotoAlbum { PhotoAlbum { cell = cells.NullCell<photoAlbumData>() } }
+
+fn photoAlbumFields() photoAlbumData {
+
+    photoAlbumData {
+        id = ""
+        title = ""
+        count = -1
+    }
+}
+
+fn freshPhotoAlbum() PhotoAlbum {
+
+    PhotoAlbum { cell = cells.NewCell(photoAlbumFields()) }
+}
+
+fn NewPhotoAlbum() PhotoAlbum {
+    const made = freshPhotoAlbum()
+    made
+}
+
+struct onlinePhotoData {
+    source PhotoSource
+    remoteId String
+    contentType String
+    thumbUrl String
+    mediaUrl String
+    picked bool
+}
+
+struct OnlinePhoto implements cells.Handle<OnlinePhoto> {
+    base PhotoItem
+    cell cells.Cell<onlinePhotoData>
+
+    fn Clone(self) OnlinePhoto { OnlinePhoto { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other OnlinePhoto) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Source(self) PhotoSource { cells.Read(self.cell, fn(data onlinePhotoData) PhotoSource { data.source.Clone() }) }
+
+    fn SetSource(self, value PhotoSource) void { self.cell.Edit(fn(&data onlinePhotoData) void capture(value) { data.source = value.Clone() }) }
+
+    fn RemoteId(self) String { cells.Read(self.cell, fn(data onlinePhotoData) String { strings.Copy(data.remoteId) }) }
+
+    fn SetRemoteId(self, value String) void { self.cell.Edit(fn(&data onlinePhotoData) void capture(value) { data.remoteId = strings.Copy(value) }) }
+
+    fn ContentType(self) String { cells.Read(self.cell, fn(data onlinePhotoData) String { strings.Copy(data.contentType) }) }
+
+    fn SetContentType(self, value String) void { self.cell.Edit(fn(&data onlinePhotoData) void capture(value) { data.contentType = strings.Copy(value) }) }
+
+    fn ThumbUrl(self) String { cells.Read(self.cell, fn(data onlinePhotoData) String { strings.Copy(data.thumbUrl) }) }
+
+    fn SetThumbUrl(self, value String) void { self.cell.Edit(fn(&data onlinePhotoData) void capture(value) { data.thumbUrl = strings.Copy(value) }) }
+
+    fn MediaUrl(self) String { cells.Read(self.cell, fn(data onlinePhotoData) String { strings.Copy(data.mediaUrl) }) }
+
+    fn SetMediaUrl(self, value String) void { self.cell.Edit(fn(&data onlinePhotoData) void capture(value) { data.mediaUrl = strings.Copy(value) }) }
+
+    fn Picked(self) bool { cells.Read(self.cell, fn(data onlinePhotoData) bool { data.picked }) }
+
+    fn SetPicked(self, value bool) void { self.cell.Edit(fn(&data onlinePhotoData) void capture(value) { data.picked = value }) }
+
+    fn Downloaded(self) bool {
+        return self.base.File().QueryExists()
+    }
+}
+
+fn NoOnlinePhoto() OnlinePhoto { OnlinePhoto { base = NoPhotoItem() cell = cells.NullCell<onlinePhotoData>() } }
+
+fn onlinePhotoFields() onlinePhotoData {
+
+    onlinePhotoData {
+        source = NoPhotoSource()
+        remoteId = ""
+        contentType = ""
+        thumbUrl = ""
+        mediaUrl = ""
+        picked = false
+    }
+}
+
+fn freshOnlinePhoto() OnlinePhoto {
+    const cell0 = cells.NewCell(onlinePhotoFields())
+    OnlinePhoto { base = PhotoItem { cell = cells.NewCell(photoItemFields()) sort = .OnlinePhoto(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewOnlinePhoto(source PhotoSource, remoteId String, name String, modified platform.DateTime, size i64, local platform.File) OnlinePhoto {
+    const made = freshOnlinePhoto()
+    const info = unported("online_photo_source:21", "new GLib.FileInfo (GLib.FileInfo)")
+    unported("online_photo_source:22", "call GLib.FileInfo.set_name on GLib.FileInfo")
+    unported("online_photo_source:23", "call GLib.FileInfo.set_size on GLib.FileInfo")
+    if !modified.IsNull() {
+        unported("online_photo_source:24", "call GLib.FileInfo.set_modification_date_time on GLib.FileInfo")
+    }
+    unported("online_photo_source:25", "chained constructor")
+    made.SetSource(source.Clone())
+    made.SetRemoteId(strings.Copy(remoteId))
+    made
+}
+
+struct photoSourceData {
+    http accountweb.HttpClient
+    plain appcore.HttpSession
+    account Option<sinty.Account>
+}
+
+enum photoSourceSort {
+    Plain
+    GooglePhotosSource(cells.Cell<googlePhotosSourceData>)
+    NextcloudPhotosSource(cells.Cell<nextcloudPhotosSourceData>)
+    OneDrivePhotosSource(cells.Cell<oneDrivePhotosSourceData>)
+}
+
+methods photoSourceSort {
+    fn Clone(self) photoSourceSort {
+        match self {
+            Plain: .Plain
+            GooglePhotosSource(held): .GooglePhotosSource(held.Clone())
+            NextcloudPhotosSource(held): .NextcloudPhotosSource(held.Clone())
+            OneDrivePhotosSource(held): .OneDrivePhotosSource(held.Clone())
+        }
+    }
+
+    fn asGooglePhotosSource(self, node PhotoSource) GooglePhotosSource {
+        match self {
+            GooglePhotosSource(held): GooglePhotosSource { base = node.Clone() cell = held.Clone() }
+            _: NoGooglePhotosSource()
+        }
+    }
+
+    fn isGooglePhotosSource(self) bool {
+        match self {
+            GooglePhotosSource(_held): true
+            _: false
+        }
+    }
+
+    fn asNextcloudPhotosSource(self, node PhotoSource) NextcloudPhotosSource {
+        match self {
+            NextcloudPhotosSource(held): NextcloudPhotosSource { base = node.Clone() cell = held.Clone() }
+            _: NoNextcloudPhotosSource()
+        }
+    }
+
+    fn isNextcloudPhotosSource(self) bool {
+        match self {
+            NextcloudPhotosSource(_held): true
+            _: false
+        }
+    }
+
+    fn asOneDrivePhotosSource(self, node PhotoSource) OneDrivePhotosSource {
+        match self {
+            OneDrivePhotosSource(held): OneDrivePhotosSource { base = node.Clone() cell = held.Clone() }
+            _: NoOneDrivePhotosSource()
+        }
+    }
+
+    fn isOneDrivePhotosSource(self) bool {
+        match self {
+            OneDrivePhotosSource(_held): true
+            _: false
+        }
+    }
+}
+
+struct PhotoSource implements cells.Handle<PhotoSource> {
+    cell cells.Cell<photoSourceData>
+    sort photoSourceSort
+
+    fn Clone(self) PhotoSource { PhotoSource { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other PhotoSource) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Http(self) accountweb.HttpClient { cells.Read(self.cell, fn(data photoSourceData) accountweb.HttpClient { data.http.Clone() }) }
+
+    fn SetHttp(self, value accountweb.HttpClient) void { self.cell.Edit(fn(&data photoSourceData) void capture(value) { data.http = value.Clone() }) }
+
+    fn Plain(self) appcore.HttpSession { cells.Read(self.cell, fn(data photoSourceData) appcore.HttpSession { data.plain.Clone() }) }
+
+    fn SetPlain(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data photoSourceData) void capture(value) { data.plain = value.Clone() }) }
+
+    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data photoSourceData) sinty.Account { values.Must(data.account) }) }
+
+    fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data photoSourceData) void capture(value) { data.account = .Some(value) }) }
+
+    fn Title(self) String {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().Title()
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().Title()
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().Title()
+        panic("abstract")
+    }
+
+    fn EmptyTitle(self) String {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().EmptyTitle()
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().EmptyTitle()
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().EmptyTitle()
+        panic("abstract")
+    }
+
+    fn EmptySubtitle(self) String {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().EmptySubtitle()
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().EmptySubtitle()
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().EmptySubtitle()
+        panic("abstract")
+    }
+
+    fn CanPick(self) bool {
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().CanPick()
+        self.ownCanPick()
+    }
+
+    fn ownCanPick(self) bool {
+        return false
+    }
+
+    fn HasAlbums(self) bool {
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().HasAlbums()
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().HasAlbums()
+        self.ownHasAlbums()
+    }
+
+    fn ownHasAlbums(self) bool {
+        return false
+    }
+
+    fn CanReplace(self) bool {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().CanReplace()
+        self.ownCanReplace()
+    }
+
+    fn ownCanReplace(self) bool {
+        return false
+    }
+
+    fn List(self, viewValue String, cancellable streams.Cancellable) Result<cells.List<OnlinePhoto>, values.Fault> {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().List(viewValue, cancellable)
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().List(viewValue, cancellable)
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().List(viewValue, cancellable)
+        panic("abstract")
+    }
+
+    fn Albums(self, cancellable streams.Cancellable) Result<cells.List<PhotoAlbum>, values.Fault> {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().Albums(cancellable)
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().Albums(cancellable)
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().Albums(cancellable)
+        panic("abstract")
+    }
+
+    fn Upload(self, local platform.File, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().Upload(local, cancellable)
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().Upload(local, cancellable)
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().Upload(local, cancellable)
+        panic("abstract")
+    }
+
+    fn UploadNamed(self, local platform.File, remoteName String, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().UploadNamed(local, remoteName, replaceValue, cancellable)
+        self.ownUploadNamed(local, remoteName, replaceValue, cancellable)
+    }
+
+    fn ownUploadNamed(self, local platform.File, remoteName String, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        if replaceValue {
+            return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.Fill1(i18n.TrIn("singularity-photos", "%s cannot replace a photo that is already there"), self.Title())))
+        }
+        const done = self.Upload(local, cancellable) else fault { return .Err(fault) }
+        discard done
+        return .Ok(strings.Copy(remoteName))
+    }
+
+    fn FetchThumbnail(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().FetchThumbnail(photo, size, cancellable)
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().FetchThumbnail(photo, size, cancellable)
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().FetchThumbnail(photo, size, cancellable)
+        panic("abstract")
+    }
+
+    fn FetchMedia(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().FetchMedia(photo, cancellable)
+        if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().FetchMedia(photo, cancellable)
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().FetchMedia(photo, cancellable)
+        panic("abstract")
+    }
+
+    fn FixedViews(self) cells.List<PhotoAlbum> {
+        if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().FixedViews()
+        self.ownFixedViews()
+    }
+
+    fn ownFixedViews(self) cells.List<PhotoAlbum> {
+        return cells.Handles<PhotoAlbum>()
+    }
+
+    fn Pick(self, cancellable streams.Cancellable) Result<i32, values.Fault> {
+        if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().Pick(cancellable)
+        self.ownPick(cancellable)
+    }
+
+    fn ownPick(self, cancellable streams.Cancellable) Result<i32, values.Fault> {
+        return .Ok(0)
+    }
+
+    fn Forget(self, photo OnlinePhoto) void {
+        if self.IsGooglePhotosSource() {
+            self.AsGooglePhotosSource().Forget(photo)
+            return
+        }
+        self.ownForget(photo)
+    }
+
+    fn ownForget(self, photo OnlinePhoto) void {
+
+    }
+
+    fn CacheDir(self) platform.File {
+        return platform.FileForPath(values.JoinPath([values.UserCacheDirectory(), "singularity", "cloud-files", self.Account().Id(), "photos"]))
+    }
+
+    fn DataDir(self) platform.File {
+        return platform.FileForPath(values.JoinPath([values.UserDataDirectory(), "singularity", "accounts", self.Account().Id(), "photos"]))
+    }
+
+    fn FullFile(self, id String, name String) platform.File {
+        return self.CacheDir().GetChild("full").GetChild(PhotoSourceKeyOf(id) + "-" + PhotoSourceSafeName(name))
+    }
+
+    fn ThumbFile(self, photo OnlinePhoto) platform.File {
+        if photo.Picked() return photo.base.File()
+        return self.CacheDir().GetChild("thumbs").GetChild(PhotoSourceKeyOf(photo.RemoteId()) + ".img")
+    }
+
+    fn EnsureThumbnail(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<platform.File, values.Fault> {
+        const target = self.ThumbFile(photo)
+        if target.QueryExists() return .Ok(target)
+        const got = self.FetchThumbnail(photo, size, cancellable) else fault { return .Err(fault) }
+        const data = got.Clone()
+        const done = PhotoSourceWriteFile(target, data, cancellable) else fault { return .Err(fault) }
+        discard done
+        return .Ok(target)
+    }
+
+    fn EnsureFull(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<platform.File, values.Fault> {
+        if photo.base.File().QueryExists() return .Ok(photo.base.File())
+        const got = self.FetchMedia(photo, cancellable) else fault { return .Err(fault) }
+        const data = got.Clone()
+        const done = PhotoSourceWriteFile(photo.base.File(), data, cancellable) else fault { return .Err(fault) }
+        discard done
+        return .Ok(photo.base.File())
+    }
+
+    fn GetPlain(self, url String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const msg = appcore.NewHttpMessage("GET", url)
+        if msg.IsNull() {
+            return .Err(values.NewFault("Singularity.Accounts.AccountsError.INVALID", i18n.Fill1(i18n.TrIn("singularity-photos", "The address %s is not valid"), url)))
+        }
+        var data = values.NoOctets()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = appcore.ReadBody(self.Plain(), msg, i64.From(512 * 1024 * 1024)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            data = got.Clone()
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.IOError.CANCELLED") {
+                    const e = raised.Clone()
+                    return .Err(values.NewFault("Singularity.Accounts.AccountsError.CANCELLED", e.Message))
+                } else {
+                    const e = raised.Clone()
+                    return .Err(values.NewFault("Singularity.Accounts.AccountsError.NETWORK", i18n.Fill2(i18n.TrIn("singularity-photos", "Can't reach %s: %s"), accountweb.HttpClientHostOf(url), e.Message)))
+                }
+            }
+            None: {}
+        }
+        if msg.StatusCode() < 200 || msg.StatusCode() >= 300 {
+            return .Err(values.NewFault("Singularity.Accounts.AccountsError.PROTOCOL", i18n.Fill2(i18n.TrIn("singularity-photos", "%s failed with HTTP %u"), "GET", format.U32(msg.StatusCode()))))
+        }
+        return .Ok(data)
+    }
+
+    fn SendOk(self, method String, url String, contentType Option<String>, body values.Octets, headers cells.Map<String, String>, cancellable streams.Cancellable) Result<accountweb.HttpResponse, values.Fault> {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Http().SendOk(method, url, contentType, body, headers, cancellable) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return .Ok(got.Clone())
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("Singularity.Accounts.AccountsError.AUTH_FAILED") {
+                    const e = raised.Clone()
+                    if self.Account().Auth() != "oauth2" {
+                        return .Err(e.Clone())
+                    }
+                    unported("online_photo_source:182", "GetCredentials wants capability AccountsCapability, refresh bool, done fn(Result<AccountsCredentials, String>) void")
+                    const got = self.Http().SendOk(method, url, contentType, body, headers, cancellable) else fault { return .Err(fault) }
+                    return .Ok(got.Clone())
+                } else {
+                    return .Err(raised.Clone())
+                }
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn GetAuthorized(self, url String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.SendOk("GET", url, .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+        const response = got.Clone()
+        return .Ok(response.Body())
+    }
+
+    fn AsGooglePhotosSource(self) GooglePhotosSource { self.sort.asGooglePhotosSource(self) }
+
+    fn IsGooglePhotosSource(self) bool { self.sort.isGooglePhotosSource() }
+
+    fn AsNextcloudPhotosSource(self) NextcloudPhotosSource { self.sort.asNextcloudPhotosSource(self) }
+
+    fn IsNextcloudPhotosSource(self) bool { self.sort.isNextcloudPhotosSource() }
+
+    fn AsOneDrivePhotosSource(self) OneDrivePhotosSource { self.sort.asOneDrivePhotosSource(self) }
+
+    fn IsOneDrivePhotosSource(self) bool { self.sort.isOneDrivePhotosSource() }
+}
+
+fn NoPhotoSource() PhotoSource { PhotoSource { cell = cells.NullCell<photoSourceData>() sort = .Plain } }
+
+fn photoSourceFields() photoSourceData {
+
+    photoSourceData {
+        http = accountweb.NoHttpClient()
+        plain = appcore.NoHttpSession()
+        account = .None
+    }
+}
+
+fn PhotoSourceApiOf(account sinty.Account) String {
+    const api = account.GetEndpoint("photos-api")
+    if !api.IsNone() && !cells.IsText(api, "") return cells.OrEmpty(api)
+    const subject = account.Provider()
+    if subject == "google" return "google"
+    if subject == "microsoft" return "onedrive"
+    if subject == "nextcloud" return "nextcloud"
+    return ""
+}
+
+fn PhotoSourceForAccount(account sinty.Account) PhotoSource {
+    if !account.HasCapability(sinty.AccountsCapability.Photos) return NoPhotoSource()
+    const subject = PhotoSourceApiOf(account)
+    if subject == "google" return NewGooglePhotosSource(account).base.Clone()
+    if subject == "onedrive" return NewOneDrivePhotosSource(account).base.Clone()
+    if subject == "nextcloud" return NewNextcloudPhotosSource(account).base.Clone()
+    return NoPhotoSource()
+}
+
+fn PhotoSourceKeyOf(id String) String {
+    return cells.Substring(platform.ComputeForText(platform.ChecksumType.Sha1, id), 0, 20)
+}
+
+fn PhotoSourceSafeName(name String) String {
+    var s = cells.Strip(values.Replaced(values.Replaced(name, "/", "_"), "\\", "_"))
+    if s == "" || s == "." || s == ".." {
+        s = "photo"
+    }
+    return s
+}
+
+fn PhotoSourceWriteFile(target platform.File, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
+    const parent = target.GetParent()
+    if !parent.IsNull() && !parent.QueryExists() {
+        const got = platform.MakeDirectoryWithParents(parent) else fault { return .Err(fault) }
+    }
+    const tmp = parent.GetChild("." + cells.OrEmpty(target.GetBasename()) + ".part")
+    unported("online_photo_source:140", "call GLib.File.replace_contents_async on GLib.File")
+    const got = platform.MoveFile(tmp, target, 1) else fault { return .Err(fault) }
+    .Ok(true)
+}
+
+fn PhotoSourceJsonBytes(b jsondoc.Builder) values.Octets {
+    const gen = jsondoc.NewGenerator()
+    gen.SetRoot(b.GetRoot())
+    return values.OctetsOfText(gen.ToData())
+}
+
+fn PhotoSourceMember(o jsondoc.Object, key String) String {
+    if !o.HasMember(key) return ""
+    const n = o.GetMember(key)
+    if n.GetNodeType() != jsondoc.NodeType.Value return ""
+    const v = n
+    if v.GetValueKind() == jsondoc.ValueKind.Text return unported("online_photo_source:203", "call GLib.Value.get_string on GLib.Value")
+    if v.GetValueKind() == jsondoc.ValueKind.Int return format.I64(unported("online_photo_source:204", "call GLib.Value.get_int64 on GLib.Value"))
+    return ""
+}
+
+fn PhotoSourceIsImageType(typeValue String, name String) bool {
+    if strings.StartsWith(typeValue, "image/") return true
+    if typeValue != "" && typeValue != "application/octet-stream" return false
+    const n = values.Down(name)
+    return strings.EndsWith(n, ".jpg") || strings.EndsWith(n, ".jpeg") || strings.EndsWith(n, ".png") || strings.EndsWith(n, ".gif") || strings.EndsWith(n, ".webp") || strings.EndsWith(n, ".heic") || strings.EndsWith(n, ".tif") || strings.EndsWith(n, ".tiff") || strings.EndsWith(n, ".bmp")
+}
+
+fn PhotoSourceContentTypeOf(file platform.File) String {
+    var uncertain = false
+    const guess = unported("online_photo_source:218", "function GLib.ContentType.guess")
+    const found = gio.ContentTypeGetMimeType(guess)
+    return strings.Copy(found) if !false else "application/octet-stream"
+}

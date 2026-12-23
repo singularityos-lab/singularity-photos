@@ -1,0 +1,748 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.numeric
+import sinty.samples
+import sinty.values
+import sit
+import std.text as strings
+
+struct histogramViewData {
+    red cells.List<i32>
+    green cells.List<i32>
+    blue cells.List<i32>
+    luma cells.List<i32>
+    peak i32
+    clippedShadows bool
+    clippedHighlights bool
+}
+
+struct HistogramView implements cells.Handle<HistogramView> {
+    base sit.WidgetRef
+    cell cells.Cell<histogramViewData>
+
+    fn Clone(self) HistogramView { HistogramView { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other HistogramView) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Red(self) cells.List<i32> { cells.Read(self.cell, fn(data histogramViewData) cells.List<i32> { data.red.Clone() }) }
+
+    fn SetRed(self, value cells.List<i32>) void { self.cell.Edit(fn(&data histogramViewData) void capture(value) { data.red = value.Clone() }) }
+
+    fn Green(self) cells.List<i32> { cells.Read(self.cell, fn(data histogramViewData) cells.List<i32> { data.green.Clone() }) }
+
+    fn SetGreen(self, value cells.List<i32>) void { self.cell.Edit(fn(&data histogramViewData) void capture(value) { data.green = value.Clone() }) }
+
+    fn Blue(self) cells.List<i32> { cells.Read(self.cell, fn(data histogramViewData) cells.List<i32> { data.blue.Clone() }) }
+
+    fn SetBlue(self, value cells.List<i32>) void { self.cell.Edit(fn(&data histogramViewData) void capture(value) { data.blue = value.Clone() }) }
+
+    fn Luma(self) cells.List<i32> { cells.Read(self.cell, fn(data histogramViewData) cells.List<i32> { data.luma.Clone() }) }
+
+    fn SetLuma(self, value cells.List<i32>) void { self.cell.Edit(fn(&data histogramViewData) void capture(value) { data.luma = value.Clone() }) }
+
+    fn Peak(self) i32 { cells.Read(self.cell, fn(data histogramViewData) i32 { data.peak }) }
+
+    fn SetPeak(self, value i32) void { self.cell.Edit(fn(&data histogramViewData) void capture(value) { data.peak = value }) }
+
+    fn ClippedShadows(self) bool { cells.Read(self.cell, fn(data histogramViewData) bool { data.clippedShadows }) }
+
+    fn SetClippedShadows(self, value bool) void { self.cell.Edit(fn(&data histogramViewData) void capture(value) { data.clippedShadows = value }) }
+
+    fn ClippedHighlights(self) bool { cells.Read(self.cell, fn(data histogramViewData) bool { data.clippedHighlights }) }
+
+    fn SetClippedHighlights(self, value bool) void { self.cell.Edit(fn(&data histogramViewData) void capture(value) { data.clippedHighlights = value }) }
+
+    fn UpdateFromRgba8(self, px values.Octets) void {
+        const r = values.IntsFilled(256, 0)
+        const g = values.IntsFilled(256, 0)
+        const b = values.IntsFilled(256, 0)
+        const l = values.IntsFilled(256, 0)
+        const n = px.Size() / 4
+        const step = numeric.MaxInt(1, n / 250000)
+        var lo = 0
+        var hi = 0
+        var count = 0
+        var i = 0
+        while i < n {
+            const o = i * 4
+            if i32.From(px.At(o + 3)) == 0 {
+                i += step
+                continue
+            }
+            const held = px.At(o)
+            r.Set(i32.From(held), r.At(i32.From(held)) + 1)
+            const held2 = px.At(o + 1)
+            g.Set(i32.From(held2), g.At(i32.From(held2)) + 1)
+            const held3 = px.At(o + 2)
+            b.Set(i32.From(held3), b.At(i32.From(held3)) + 1)
+            const y = values.IntOfF64(0.2126 * f64.From(px.At(o)) + 0.7152 * f64.From(px.At(o + 1)) + 0.0722 * f64.From(px.At(o + 2)) + 0.5)
+            const held4 = numeric.ClampInt(y, 0, 255)
+            l.Set(held4, l.At(held4) + 1)
+            if i32.From(px.At(o)) == 0 && i32.From(px.At(o + 1)) == 0 && i32.From(px.At(o + 2)) == 0 {
+                lo += 1
+            }
+            if i32.From(px.At(o)) == 255 || i32.From(px.At(o + 1)) == 255 || i32.From(px.At(o + 2)) == 255 {
+                hi += 1
+            }
+            count += 1
+            i += step
+        }
+        self.SetRed(r.Copy())
+        self.SetGreen(g.Copy())
+        self.SetBlue(b.Copy())
+        self.SetLuma(l.Copy())
+        var m = 1
+        for i2 in range(1, 255, 1) {
+            m = numeric.MaxInt(m, numeric.MaxInt(r.At(i2), numeric.MaxInt(g.At(i2), b.At(i2))))
+        }
+        self.SetPeak(m)
+        self.SetClippedShadows(count > 0 && lo > count / 1000)
+        self.SetClippedHighlights(count > 0 && hi > count / 1000)
+        self.base.QueueDraw()
+    }
+
+    fn LumaBins(self) cells.List<i32> {
+        return self.Luma().Copy()
+    }
+
+    fn ChannelPath(self, cr sit.Canvas, bins cells.List<i32>, w f64, h f64) void {
+        cr.MoveTo(0.0, h)
+        for i in range(0, 256, 1) {
+            const v = numeric.Clamp(numeric.Sqrt(f64.From(bins.At(i)) / f64.From(self.Peak())), 0.0, 1.0)
+            cr.LineTo(f64.From(i) * w / 255.0, h - v * (h - 2.0))
+        }
+        cr.LineTo(w, h)
+        cr.ClosePath()
+    }
+
+    fn Snapshot(self, snapshot sit.Snapshot) void {
+        const w = self.base.GetWidth()
+        const h = self.base.GetHeight()
+        if w <= 0 || h <= 0 return
+        var rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = f64.From(w) Height = f64.From(h) }
+        const rounded = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        const outline = rect
+        const radius = 10.0
+        snapshot.PushRoundedClip(outline.X, outline.Y, outline.Width, outline.Height, radius)
+        var bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed = sit.ParseRgba("rgba(0,0,0,0.30)")
+        match parsed {
+            Some(color): { bg = color }
+            None: {}
+        }
+        discard parsed.IsSome()
+        snapshot.AppendColor(bg, rect.X, rect.Y, rect.Width, rect.Height)
+        const drawn = self.Clone()
+        snapshot.AppendCairo(rect.X, rect.Y, rect.Width, rect.Height, fn(cr sit.Canvas) void capture(w, h, drawn) {
+            cr.SetOperator(sit.CanvasOperator.Add)
+            cr.SetSourceRgba(0.95, 0.25, 0.25, 0.55)
+            drawn.ChannelPath(cr, drawn.Red(), f64.From(w), f64.From(h))
+            cr.Fill()
+            cr.SetSourceRgba(0.3, 0.85, 0.35, 0.55)
+            drawn.ChannelPath(cr, drawn.Green(), f64.From(w), f64.From(h))
+            cr.Fill()
+            cr.SetSourceRgba(0.3, 0.45, 1.0, 0.55)
+            drawn.ChannelPath(cr, drawn.Blue(), f64.From(w), f64.From(h))
+            cr.Fill()
+            cr.SetOperator(sit.CanvasOperator.Over)
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 0.12)
+            for i in range(1, 4, 1) {
+                cr.Rectangle(numeric.Round(f64.From(w * i) / 4.0), 0.0, 1.0, f64.From(h))
+                cr.Fill()
+            }
+            if drawn.ClippedShadows() {
+                cr.SetSourceRgba(0.35, 0.55, 1.0, 0.95)
+                cr.Rectangle(4.0, 4.0, 8.0, 8.0)
+                cr.Fill()
+            }
+            if drawn.ClippedHighlights() {
+                cr.SetSourceRgba(1.0, 0.35, 0.3, 0.95)
+                cr.Rectangle(f64.From(w - 12), 4.0, 8.0, 8.0)
+                cr.Fill()
+            }
+        })
+        snapshot.Pop()
+    }
+}
+
+fn NoHistogramView() HistogramView { HistogramView { base = sit.NoWidget() cell = cells.NullCell<histogramViewData>() } }
+
+fn histogramViewFields() histogramViewData {
+
+    histogramViewData {
+        red = values.IntsFilled(256, 0)
+        green = values.IntsFilled(256, 0)
+        blue = values.IntsFilled(256, 0)
+        luma = values.IntsFilled(256, 0)
+        peak = 1
+        clippedShadows = false
+        clippedHighlights = false
+    }
+}
+
+fn freshHistogramView() HistogramView {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    HistogramView { base = base cell = cells.NewCell(histogramViewFields()) }
+}
+
+fn NewHistogramView() HistogramView {
+    const made = freshHistogramView()
+    wireHistogramView(made)
+    made.base.AddCssClass("photo-histogram")
+    made.base.SetSizeRequest(made.base.GetSizeRequest()[0], 96)
+    made.base.SetHexpand(true)
+    made
+}
+
+struct curveEditorData {
+    dragIndex i32
+    startX f64
+    startY f64
+    settings model.DevelopSettings
+    channel String
+    histogram cells.List<i32>
+    beginChangeEvent cells.Signal<bool>
+    changedEvent cells.Signal<bool>
+    noticeEvent cells.Signal<String>
+}
+
+struct CurveEditor implements cells.Handle<CurveEditor> {
+    base sit.WidgetRef
+    cell cells.Cell<curveEditorData>
+
+    fn Clone(self) CurveEditor { CurveEditor { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other CurveEditor) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn DragIndex(self) i32 { cells.Read(self.cell, fn(data curveEditorData) i32 { data.dragIndex }) }
+
+    fn SetDragIndex(self, value i32) void { self.cell.Edit(fn(&data curveEditorData) void capture(value) { data.dragIndex = value }) }
+
+    fn StartX(self) f64 { cells.Read(self.cell, fn(data curveEditorData) f64 { data.startX }) }
+
+    fn SetStartX(self, value f64) void { self.cell.Edit(fn(&data curveEditorData) void capture(value) { data.startX = value }) }
+
+    fn StartY(self) f64 { cells.Read(self.cell, fn(data curveEditorData) f64 { data.startY }) }
+
+    fn SetStartY(self, value f64) void { self.cell.Edit(fn(&data curveEditorData) void capture(value) { data.startY = value }) }
+
+    fn Settings(self) model.DevelopSettings { cells.Read(self.cell, fn(data curveEditorData) model.DevelopSettings { data.settings.Clone() }) }
+
+    fn SetSettings(self, value model.DevelopSettings) void { self.cell.Edit(fn(&data curveEditorData) void capture(value) { data.settings = value.Clone() }) }
+
+    fn Channel(self) String { cells.Read(self.cell, fn(data curveEditorData) String { strings.Copy(data.channel) }) }
+
+    fn SetChannel(self, value String) void {
+        if self.Channel() == value return
+        self.cell.Edit(fn(&data curveEditorData) void capture(value) { data.channel = strings.Copy(value) })
+        self.EmitNotice("channel")
+    }
+
+    fn Histogram(self) cells.List<i32> { cells.Read(self.cell, fn(data curveEditorData) cells.List<i32> { data.histogram.Clone() }) }
+
+    fn SetHistogram(self, value cells.List<i32>) void {
+        self.cell.Edit(fn(&data curveEditorData) void capture(value) { data.histogram = value.Clone() })
+        self.EmitNotice("histogram")
+    }
+
+    fn OnBeginChange(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitBeginChange(self) void { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Emit(true) }
+
+    fn ForgetBeginChange(self, id u64) void { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Disconnect(id) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data curveEditorData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data curveEditorData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data curveEditorData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn ToView(self, x f64, y f64, &vx f64, &vy f64) void {
+        const w = f64.From(self.base.GetWidth()) - CurveEditorMargin() * 2.0
+        const h = f64.From(self.base.GetHeight()) - CurveEditorMargin() * 2.0
+        vx = CurveEditorMargin() + x * w
+        vy = CurveEditorMargin() + (1.0 - y) * h
+    }
+
+    fn FromView(self, vx f64, vy f64, &x f64, &y f64) void {
+        const w = f64.From(self.base.GetWidth()) - CurveEditorMargin() * 2.0
+        const h = f64.From(self.base.GetHeight()) - CurveEditorMargin() * 2.0
+        x = numeric.Clamp((vx - CurveEditorMargin()) / w, 0.0, 1.0)
+        y = numeric.Clamp(1.0 - (vy - CurveEditorMargin()) / h, 0.0, 1.0)
+    }
+
+    fn Hit(self, vx f64, vy f64) i32 {
+        if self.Settings().IsNull() return -1
+        const c = self.Settings().Curve(self.Channel())
+        var i = 0
+        while i < c.Xs().Size() {
+            var px = 0.0
+            var py = 0.0
+            self.ToView(c.Xs().At(i), c.Ys().At(i), &px, &py)
+            if numeric.Abs(px - vx) < 10.0 && numeric.Abs(py - vy) < 10.0 return i
+            i += 1
+        }
+        return -1
+    }
+
+    fn OnBegin(self, x f64, y f64) void {
+        if self.Settings().IsNull() return
+        self.SetStartX(x)
+        self.SetStartY(y)
+        self.EmitBeginChange()
+        var i = self.Hit(x, y)
+        const c = self.Settings().Curve(self.Channel())
+        if i < 0 {
+            var cx = 0.0
+            var cy = 0.0
+            self.FromView(x, y, &cx, &cy)
+            const lut = c.Lut(256)
+            c.Add(cx, lut.At(values.IntOfF64(cx * 255.0)))
+            i = self.Hit(x, y)
+            if i < 0 {
+                for k in range(0, c.Xs().Size(), 1) {
+                    if numeric.Abs(c.Xs().At(k) - cx) < 1e-9 {
+                        i = k
+                    }
+                }
+            }
+        }
+        self.SetDragIndex(i)
+        self.base.QueueDraw()
+    }
+
+    fn OnUpdate(self, dx f64, dy f64) void {
+        if self.Settings().IsNull() || self.DragIndex() < 0 return
+        const c = self.Settings().Curve(self.Channel())
+        if self.DragIndex() >= c.Xs().Size() return
+        var nx = 0.0
+        var ny = 0.0
+        self.FromView(self.StartX() + dx, self.StartY() + dy, &nx, &ny)
+        const lo = c.Xs().At(self.DragIndex() - 1) + 0.01 if self.DragIndex() > 0 else 0.0
+        const hi = c.Xs().At(self.DragIndex() + 1) - 0.01 if self.DragIndex() < c.Xs().Size() - 1 else 1.0
+        c.Xs().Set(self.DragIndex(), numeric.Clamp(nx, lo, hi))
+        c.Ys().Set(self.DragIndex(), ny)
+        self.EmitChanged()
+        self.base.QueueDraw()
+    }
+
+    fn Snapshot(self, snapshot sit.Snapshot) void {
+        const w = self.base.GetWidth()
+        const h = self.base.GetHeight()
+        if w <= 0 || h <= 0 return
+        var rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = f64.From(w) Height = f64.From(h) }
+        const rounded = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        const outline = rect
+        const radius = 10.0
+        snapshot.PushRoundedClip(outline.X, outline.Y, outline.Width, outline.Height, radius)
+        var bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed = sit.ParseRgba("rgba(0,0,0,0.30)")
+        match parsed {
+            Some(color): { bg = color }
+            None: {}
+        }
+        discard parsed.IsSome()
+        snapshot.AppendColor(bg, rect.X, rect.Y, rect.Width, rect.Height)
+        const drawn = self.Clone()
+        snapshot.AppendCairo(rect.X, rect.Y, rect.Width, rect.Height, fn(cr sit.Canvas) void capture(w, h, drawn) {
+            const iw = f64.From(w) - CurveEditorMargin() * 2.0
+            const ih = f64.From(h) - CurveEditorMargin() * 2.0
+            if !drawn.Histogram().IsNull() && drawn.Histogram().Size() == 256 {
+                var peak = 1
+                for i in range(1, 255, 1) {
+                    peak = numeric.MaxInt(peak, drawn.Histogram().At(i))
+                }
+                cr.SetSourceRgba(1.0, 1.0, 1.0, 0.08)
+                cr.MoveTo(CurveEditorMargin(), CurveEditorMargin() + ih)
+                for i in range(0, 256, 1) {
+                    cr.LineTo(CurveEditorMargin() + f64.From(i) * iw / 255.0, CurveEditorMargin() + ih - numeric.Clamp(numeric.Sqrt(f64.From(drawn.Histogram().At(i)) / f64.From(peak)), 0.0, 1.0) * ih)
+                }
+                cr.LineTo(CurveEditorMargin() + iw, CurveEditorMargin() + ih)
+                cr.ClosePath()
+                cr.Fill()
+            }
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 0.12)
+            cr.SetLineWidth(1.0)
+            for i in range(1, 4, 1) {
+                cr.MoveTo(CurveEditorMargin() + numeric.Round(iw * f64.From(i) / 4.0) + 0.5, CurveEditorMargin())
+                cr.LineTo(CurveEditorMargin() + numeric.Round(iw * f64.From(i) / 4.0) + 0.5, CurveEditorMargin() + ih)
+                cr.MoveTo(CurveEditorMargin(), CurveEditorMargin() + numeric.Round(ih * f64.From(i) / 4.0) + 0.5)
+                cr.LineTo(CurveEditorMargin() + iw, CurveEditorMargin() + numeric.Round(ih * f64.From(i) / 4.0) + 0.5)
+            }
+            cr.Stroke()
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 0.25)
+            cr.MoveTo(CurveEditorMargin(), CurveEditorMargin() + ih)
+            cr.LineTo(CurveEditorMargin() + iw, CurveEditorMargin())
+            cr.Stroke()
+            if !drawn.Settings().IsNull() {
+                const c = drawn.Settings().Curve(drawn.Channel())
+                const lut = drawn.ComposeMaster() if drawn.Channel() == "master" else c.Lut(256)
+                const subject = drawn.Channel()
+                if subject == "red" {
+                    cr.SetSourceRgba(1.0, 0.4, 0.4, 1.0)
+                }
+                if subject == "green" {
+                    cr.SetSourceRgba(0.45, 0.95, 0.5, 1.0)
+                }
+                if subject == "blue" {
+                    cr.SetSourceRgba(0.45, 0.6, 1.0, 1.0)
+                }
+                if subject != "red" && subject != "green" && subject != "blue" {
+                    cr.SetSourceRgba(1.0, 1.0, 1.0, 0.95)
+                }
+                cr.SetLineWidth(2.0)
+                for i in range(0, lut.Size(), 1) {
+                    const x = CurveEditorMargin() + f64.From(i) / f64.From(lut.Size() - 1) * iw
+                    const y = CurveEditorMargin() + values.Single(1.0 - lut.At(i)) * ih
+                    if i == 0 {
+                        cr.MoveTo(x, y)
+                    } else {
+                        cr.LineTo(x, y)
+                    }
+                }
+                cr.Stroke()
+                var i = 0
+                while i < c.Xs().Size() {
+                    var px = 0.0
+                    var py = 0.0
+                    drawn.ToView(c.Xs().At(i), c.Ys().At(i), &px, &py)
+                    cr.Arc(px, py, 6.0 if i == drawn.DragIndex() else 4.5, 0.0, 2.0 * numeric.Pi())
+                    cr.SetSourceRgba(1.0, 1.0, 1.0, 1.0)
+                    cr.FillPreserve()
+                    cr.SetSourceRgba(0.0, 0.0, 0.0, 0.5)
+                    cr.SetLineWidth(1.0)
+                    cr.Stroke()
+                    i += 1
+                }
+            }
+        })
+        snapshot.Pop()
+    }
+
+    fn ComposeMaster(self) samples.Singles {
+        const param = model.ParametricLut(self.Settings())
+        const master = self.Settings().Curve("master").Lut(1024)
+        const outLut = samples.NewSingles(256)
+        for i in range(0, 256, 1) {
+            outLut.Set(i, model.Lookup(master, model.Lookup(param, values.Single(f64.From(i) / 255.0))))
+        }
+        return outLut.Copy()
+    }
+}
+
+fn NoCurveEditor() CurveEditor { CurveEditor { base = sit.NoWidget() cell = cells.NullCell<curveEditorData>() } }
+
+fn curveEditorFields() curveEditorData {
+
+    curveEditorData {
+        dragIndex = -1
+        startX = 0.0
+        startY = 0.0
+        settings = model.NoDevelopSettings()
+        channel = "master"
+        histogram = cells.NullList<i32>()
+        beginChangeEvent = cells.NewSignal<bool>()
+        changedEvent = cells.NewSignal<bool>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshCurveEditor() CurveEditor {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    CurveEditor { base = base cell = cells.NewCell(curveEditorFields()) }
+}
+
+fn NewCurveEditor() CurveEditor {
+    const made = freshCurveEditor()
+    wireCurveEditor(made)
+    made.base.AddCssClass("photo-curve-editor")
+    made.base.SetSizeRequest(made.base.GetSizeRequest()[0], 220)
+    made.base.SetHexpand(true)
+    made.base.SetFocusable(true)
+    const owner = made.Clone()
+    discard made.OnNotify("channel", fn() void capture($owner) {
+        owner.base.QueueDraw()
+    })
+    const owner2 = made.Clone()
+    discard made.OnNotify("histogram", fn() void capture($owner2) {
+        owner2.base.QueueDraw()
+    })
+    const drag = sit.NewGestureDrag()
+    const owner3 = made.Clone()
+    discard drag.OnDragBegin(fn(value1 f64, value2 f64) void capture($owner3) { discard owner3.OnBegin(value1, value2) })
+    const owner4 = made.Clone()
+    discard drag.OnDragUpdate(fn(value1 f64, value2 f64) void capture($owner4) { discard owner4.OnUpdate(value1, value2) })
+    const owner5 = made.Clone()
+    discard drag.OnDragEnd(fn(x f64, y f64) void capture($owner5) {
+        if owner5.DragIndex() >= 0 {
+            owner5.EmitChanged()
+        }
+        owner5.SetDragIndex(-1)
+    })
+    made.base.AddController(drag)
+    const click = sit.NewGestureClick()
+    const owner6 = made.Clone()
+    discard click.OnPressed(fn(n i32, x f64, y f64) void capture($owner6) {
+        if n != 2 || owner6.Settings().IsNull() return
+        const c = owner6.Settings().Curve(owner6.Channel())
+        const i = owner6.Hit(x, y)
+        if i < 0 return
+        owner6.EmitBeginChange()
+        c.RemoveAt(i)
+        owner6.EmitChanged()
+        owner6.base.QueueDraw()
+    })
+    made.base.AddController(click)
+    made
+}
+
+fn CurveEditorMargin() f64 { 8.0 }
+
+struct colorWheelData {
+    dragX f64
+    dragY f64
+    hue f64
+    saturation f64
+    beginChangeEvent cells.Signal<bool>
+    changedEvent cells.Signal<bool>
+    noticeEvent cells.Signal<String>
+}
+
+struct ColorWheel implements cells.Handle<ColorWheel> {
+    base sit.WidgetRef
+    cell cells.Cell<colorWheelData>
+
+    fn Clone(self) ColorWheel { ColorWheel { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other ColorWheel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn DragX(self) f64 { cells.Read(self.cell, fn(data colorWheelData) f64 { data.dragX }) }
+
+    fn SetDragX(self, value f64) void { self.cell.Edit(fn(&data colorWheelData) void capture(value) { data.dragX = value }) }
+
+    fn DragY(self) f64 { cells.Read(self.cell, fn(data colorWheelData) f64 { data.dragY }) }
+
+    fn SetDragY(self, value f64) void { self.cell.Edit(fn(&data colorWheelData) void capture(value) { data.dragY = value }) }
+
+    fn Hue(self) f64 { cells.Read(self.cell, fn(data colorWheelData) f64 { data.hue }) }
+
+    fn SetHue(self, value f64) void {
+        if self.Hue() == value return
+        self.cell.Edit(fn(&data colorWheelData) void capture(value) { data.hue = value })
+        self.EmitNotice("hue")
+    }
+
+    fn Saturation(self) f64 { cells.Read(self.cell, fn(data colorWheelData) f64 { data.saturation }) }
+
+    fn SetSaturation(self, value f64) void {
+        if self.Saturation() == value return
+        self.cell.Edit(fn(&data colorWheelData) void capture(value) { data.saturation = value })
+        self.EmitNotice("saturation")
+    }
+
+    fn OnBeginChange(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitBeginChange(self) void { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Emit(true) }
+
+    fn ForgetBeginChange(self, id u64) void { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Disconnect(id) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data colorWheelData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.beginChangeEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data colorWheelData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data colorWheelData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Pick(self, x f64, y f64) void {
+        const cx = f64.From(self.base.GetWidth()) / 2.0
+        const cy = f64.From(self.base.GetHeight()) / 2.0
+        const r = numeric.Min(cx, cy) - 4.0
+        const dx = x - cx
+        const dy = cy - y
+        const d = numeric.Sqrt(dx * dx + dy * dy)
+        var a = numeric.Atan2(dy, dx) * 180.0 / numeric.Pi()
+        if a < 0.0 {
+            a = a + 360.0
+        }
+        self.SetHue(a)
+        self.SetSaturation(numeric.Clamp(d / r, 0.0, 1.0))
+        self.EmitChanged()
+    }
+
+    fn Snapshot(self, snapshot sit.Snapshot) void {
+        const w = self.base.GetWidth()
+        const h = self.base.GetHeight()
+        if w <= 0 || h <= 0 return
+        var rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = f64.From(w) Height = f64.From(h) }
+        const drawn = self.Clone()
+        snapshot.AppendCairo(rect.X, rect.Y, rect.Width, rect.Height, fn(cr sit.Canvas) void capture(w, h, drawn) {
+            const cx = f64.From(w) / 2.0
+            const cy = f64.From(h) / 2.0
+            const r = numeric.Min(cx, cy) - 4.0
+            for i in range(0, 360, 2) {
+                var rr = 0.0
+                var gg = 0.0
+                var bb = 0.0
+                model.ToneHslToRgb(f64.From(i), 0.75, 0.550000011920929, &rr, &gg, &bb)
+                const pattern = drawing.RadialInk(cx, cy, 0.0, cx, cy, r)
+                pattern.AddStop(0.0, 0.5, 0.5, 0.5, 1.0)
+                pattern.AddStop(1.0, rr, gg, bb, 1.0)
+                pattern.Apply(cr)
+                cr.MoveTo(cx, cy)
+                const a0 = -(f64.From(i) - 1.2) * numeric.Pi() / 180.0
+                const a1 = -(f64.From(i) + 2.2) * numeric.Pi() / 180.0
+                cr.ArcNegative(cx, cy, r, a0, a1)
+                cr.ClosePath()
+                cr.Fill()
+            }
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 0.35)
+            cr.SetLineWidth(1.0)
+            cr.Arc(cx, cy, r, 0.0, 2.0 * numeric.Pi())
+            cr.Stroke()
+            const px = cx + numeric.Cos(drawn.Hue() * numeric.Pi() / 180.0) * drawn.Saturation() * r
+            const py = cy - numeric.Sin(drawn.Hue() * numeric.Pi() / 180.0) * drawn.Saturation() * r
+            cr.Arc(px, py, 6.0, 0.0, 2.0 * numeric.Pi())
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 1.0)
+            cr.SetLineWidth(2.5)
+            cr.StrokePreserve()
+            cr.SetSourceRgba(0.0, 0.0, 0.0, 0.35)
+            cr.SetLineWidth(1.0)
+            cr.Stroke()
+        })
+    }
+}
+
+fn NoColorWheel() ColorWheel { ColorWheel { base = sit.NoWidget() cell = cells.NullCell<colorWheelData>() } }
+
+fn colorWheelFields() colorWheelData {
+
+    colorWheelData {
+        dragX = 0.0
+        dragY = 0.0
+        hue = 0.0
+        saturation = 0.0
+        beginChangeEvent = cells.NewSignal<bool>()
+        changedEvent = cells.NewSignal<bool>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshColorWheel() ColorWheel {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    ColorWheel { base = base cell = cells.NewCell(colorWheelFields()) }
+}
+
+fn NewColorWheel() ColorWheel {
+    const made = freshColorWheel()
+    wireColorWheel(made)
+    made.base.AddCssClass("photo-color-wheel")
+    made.base.SetSizeRequest(120, made.base.GetSizeRequest()[1])
+    made.base.SetSizeRequest(made.base.GetSizeRequest()[0], 120)
+    made.base.SetHalign(sit.Align.Center)
+    const owner = made.Clone()
+    discard made.OnNotify("hue", fn() void capture($owner) {
+        owner.base.QueueDraw()
+    })
+    const owner2 = made.Clone()
+    discard made.OnNotify("saturation", fn() void capture($owner2) {
+        owner2.base.QueueDraw()
+    })
+    const drag = sit.NewGestureDrag()
+    const owner3 = made.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($owner3) {
+        owner3.EmitBeginChange()
+        owner3.SetDragX(x)
+        owner3.SetDragY(y)
+        owner3.Pick(x, y)
+    })
+    const owner4 = made.Clone()
+    discard drag.OnDragUpdate(fn(dx f64, dy f64) void capture($owner4) {
+        owner4.Pick(owner4.DragX() + dx, owner4.DragY() + dy)
+    })
+    const owner5 = made.Clone()
+    discard drag.OnDragEnd(fn(x f64, y f64) void capture($owner5) {
+        owner5.EmitChanged()
+    })
+    made.base.AddController(drag)
+    const click = sit.NewGestureClick()
+    const owner6 = made.Clone()
+    discard click.OnPressed(fn(n i32, x f64, y f64) void capture($owner6) {
+        if n != 2 return
+        owner6.EmitBeginChange()
+        owner6.SetSaturation(0.0)
+        owner6.EmitChanged()
+    })
+    made.base.AddController(click)
+    made
+}
+
+fn wireHistogramView(made HistogramView) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+}
+
+fn wireCurveEditor(made CurveEditor) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+}
+
+fn wireColorWheel(made ColorWheel) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+}

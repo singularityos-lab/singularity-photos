@@ -1,0 +1,154 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.i18n
+import sinty.values
+import sit
+
+struct photosWindowData {
+    sidebarScroll Option<sinty.AppSidebar>
+    contentBox Option<sit.Box>
+    searchHost Option<sit.Box>
+    contentOverlay Option<sit.Overlay>
+    gridScroll Option<sit.ScrolledWindow>
+    sideHost Option<sit.Box>
+    stage sinty.DetailPane
+    mediaBin MediaBin
+    sideAllowed bool
+    sideWanted bool
+    sideClosedByUserEvent cells.Signal<bool>
+}
+
+struct PhotosWindow implements cells.Handle<PhotosWindow> {
+    native Option<sinty.AppWindow>
+    cell cells.Cell<photosWindowData>
+
+    fn Clone(self) PhotosWindow { PhotosWindow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotosWindow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.AppWindow { values.Must(self.native) }
+
+    fn SidebarScroll(self) sinty.AppSidebar { cells.Read(self.cell, fn(data photosWindowData) sinty.AppSidebar { values.Must(data.sidebarScroll) }) }
+
+    fn SetSidebarScroll(self, value sinty.AppSidebar) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.sidebarScroll = .Some(value) }) }
+
+    fn ContentBox(self) sit.Box { cells.Read(self.cell, fn(data photosWindowData) sit.Box { values.Must(data.contentBox) }) }
+
+    fn SetContentBox(self, value sit.Box) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.contentBox = .Some(value) }) }
+
+    fn SearchHost(self) sit.Box { cells.Read(self.cell, fn(data photosWindowData) sit.Box { values.Must(data.searchHost) }) }
+
+    fn SetSearchHost(self, value sit.Box) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.searchHost = .Some(value) }) }
+
+    fn ContentOverlay(self) sit.Overlay { cells.Read(self.cell, fn(data photosWindowData) sit.Overlay { values.Must(data.contentOverlay) }) }
+
+    fn SetContentOverlay(self, value sit.Overlay) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.contentOverlay = .Some(value) }) }
+
+    fn GridScroll(self) sit.ScrolledWindow { cells.Read(self.cell, fn(data photosWindowData) sit.ScrolledWindow { values.Must(data.gridScroll) }) }
+
+    fn SetGridScroll(self, value sit.ScrolledWindow) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.gridScroll = .Some(value) }) }
+
+    fn SideHost(self) sit.Box { cells.Read(self.cell, fn(data photosWindowData) sit.Box { values.Must(data.sideHost) }) }
+
+    fn SetSideHost(self, value sit.Box) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.sideHost = .Some(value) }) }
+
+    fn Stage(self) sinty.DetailPane { cells.Read(self.cell, fn(data photosWindowData) sinty.DetailPane { data.stage }) }
+
+    fn SetStage(self, value sinty.DetailPane) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.stage = value }) }
+
+    fn MediaBin(self) MediaBin { cells.Read(self.cell, fn(data photosWindowData) MediaBin { data.mediaBin.Clone() }) }
+
+    fn SetMediaBin(self, value MediaBin) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.mediaBin = value.Clone() }) }
+
+    fn SideAllowed(self) bool { cells.Read(self.cell, fn(data photosWindowData) bool { data.sideAllowed }) }
+
+    fn SetSideAllowed(self, value bool) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.sideAllowed = value }) }
+
+    fn SideWanted(self) bool { cells.Read(self.cell, fn(data photosWindowData) bool { data.sideWanted }) }
+
+    fn SetSideWanted(self, value bool) void { self.cell.Edit(fn(&data photosWindowData) void capture(value) { data.sideWanted = value }) }
+
+    fn OnSideClosedByUser(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data photosWindowData) cells.Signal<bool> { data.sideClosedByUserEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitSideClosedByUser(self) void { cells.Read(self.cell, fn(data photosWindowData) cells.Signal<bool> { data.sideClosedByUserEvent.Clone() }).Emit(true) }
+
+    fn ForgetSideClosedByUser(self, id u64) void { cells.Read(self.cell, fn(data photosWindowData) cells.Signal<bool> { data.sideClosedByUserEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data photosWindowData) cells.Signal<bool> { data.sideClosedByUserEvent.Clone() }).Disconnect(id)
+    }
+
+    fn AllowSide(self, allowed bool) void {
+        self.SetSideAllowed(allowed)
+        self.Stage().SetRevealPanel(self.SideAllowed() && self.SideWanted())
+    }
+
+    fn WantSide(self, wanted bool) void {
+        self.SetSideWanted(wanted)
+        self.Stage().SetRevealPanel(self.SideAllowed() && self.SideWanted())
+    }
+}
+
+fn NoPhotosWindow() PhotosWindow { PhotosWindow { native = .None cell = cells.NullCell<photosWindowData>() } }
+
+fn photosWindowFields() photosWindowData {
+
+    photosWindowData {
+        sidebarScroll = .None
+        contentBox = .None
+        searchHost = .None
+        contentOverlay = .None
+        gridScroll = .None
+        sideHost = .None
+        stage = sinty.DetailPane { Widget = sit.NoWidget() }
+        mediaBin = NoMediaBin()
+        sideAllowed = true
+        sideWanted = false
+        sideClosedByUserEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshPhotosWindow() PhotosWindow {
+    const base = unported("src_window.vala", "base widget Singularity.Widgets.Window")
+    PhotosWindow { native = .Some(base) cell = cells.NewCell(photosWindowFields()) }
+}
+
+fn NewPhotosWindow(app sit.Application) PhotosWindow {
+    const made = freshPhotosWindow()
+    made.base().Window.SetApplication(app)
+    made.base().SetTitle(i18n.TrIn("singularity-photos", "Photos"))
+    made.base().Window.SetDefaultSize(1100, 700)
+    made.SetSidebarScroll(unported("window:32", "NewAppSidebar wants width i32"))
+    made.base().SetSidebar(made.SidebarScroll().Root)
+    made.base().SetSidebarVisible(true)
+    made.SetContentBox(sit.NewBox(sit.Orientation.Vertical, 0))
+    made.ContentBox().SetHexpand(true)
+    made.ContentBox().SetVexpand(true)
+    made.SetMediaBin(NewMediaBin())
+    made.SetSearchHost(made.MediaBin().FilterHost())
+    made.SetContentOverlay(made.MediaBin().Overlay())
+    made.SetGridScroll(made.MediaBin().Scroller())
+    made.SetStage(sinty.NewDetailPane(made.MediaBin().base()))
+    made.Stage().Widget.SetHexpand(true)
+    made.Stage().Widget.SetVexpand(true)
+    made.Stage().SetPanelWidth(340)
+    made.SetSideHost(sit.NewBox(sit.Orientation.Horizontal, 0))
+    made.Stage().SetPanel(.Some(made.SideHost().AsWidget()))
+    made.Stage().AttachBackBubble(made.Clone())
+    const owner = made.Clone()
+    discard made.Stage().OnPanelClosed(fn() void capture($owner) {
+        if owner.SideWanted() && owner.SideAllowed() {
+            owner.SetSideWanted(false)
+            owner.EmitSideClosedByUser()
+        }
+    })
+    made.ContentBox().Append(made.Stage().Widget)
+    made.base().SetContent(made.ContentBox())
+    made
+}

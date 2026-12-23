@@ -1,0 +1,128 @@
+package photos
+
+import sinty.cells
+import sinty.platform
+import std.text as strings
+
+struct photoItemData {
+    record PhotoRecord
+    file platform.File
+    path String
+    name String
+    modified platform.DateTime
+    fileSize i64
+}
+
+enum photoItemSort {
+    Plain
+    OnlinePhoto(cells.Cell<onlinePhotoData>)
+}
+
+methods photoItemSort {
+    fn Clone(self) photoItemSort {
+        match self {
+            Plain: .Plain
+            OnlinePhoto(held): .OnlinePhoto(held.Clone())
+        }
+    }
+
+    fn asOnlinePhoto(self, node PhotoItem) OnlinePhoto {
+        match self {
+            OnlinePhoto(held): OnlinePhoto { base = node.Clone() cell = held.Clone() }
+            _: NoOnlinePhoto()
+        }
+    }
+
+    fn isOnlinePhoto(self) bool {
+        match self {
+            OnlinePhoto(_held): true
+            _: false
+        }
+    }
+}
+
+struct PhotoItem implements cells.Handle<PhotoItem> {
+    cell cells.Cell<photoItemData>
+    sort photoItemSort
+
+    fn Clone(self) PhotoItem { PhotoItem { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other PhotoItem) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Record(self) PhotoRecord { cells.Read(self.cell, fn(data photoItemData) PhotoRecord { data.record.Clone() }) }
+
+    fn SetRecord(self, value PhotoRecord) void { self.cell.Edit(fn(&data photoItemData) void capture(value) { data.record = value.Clone() }) }
+
+    fn File(self) platform.File { cells.Read(self.cell, fn(data photoItemData) platform.File { data.file.Clone() }) }
+
+    fn SetFile(self, value platform.File) void { self.cell.Edit(fn(&data photoItemData) void capture(value) { data.file = value.Clone() }) }
+
+    fn Path(self) String { cells.Read(self.cell, fn(data photoItemData) String { strings.Copy(data.path) }) }
+
+    fn SetPath(self, value String) void { self.cell.Edit(fn(&data photoItemData) void capture(value) { data.path = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data photoItemData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data photoItemData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Modified(self) platform.DateTime { cells.Read(self.cell, fn(data photoItemData) platform.DateTime { data.modified.Clone() }) }
+
+    fn SetModified(self, value platform.DateTime) void { self.cell.Edit(fn(&data photoItemData) void capture(value) { data.modified = value.Clone() }) }
+
+    fn FileSize(self) i64 { cells.Read(self.cell, fn(data photoItemData) i64 { data.fileSize }) }
+
+    fn SetFileSize(self, value i64) void { self.cell.Edit(fn(&data photoItemData) void capture(value) { data.fileSize = value }) }
+
+    fn Variant(self) String {
+        return self.Record().Variant() if !self.Record().IsNull() else ""
+    }
+
+    fn AsOnlinePhoto(self) OnlinePhoto { self.sort.asOnlinePhoto(self) }
+
+    fn IsOnlinePhoto(self) bool { self.sort.isOnlinePhoto() }
+}
+
+fn NoPhotoItem() PhotoItem { PhotoItem { cell = cells.NullCell<photoItemData>() sort = .Plain } }
+
+fn photoItemFields() photoItemData {
+
+    photoItemData {
+        record = NoPhotoRecord()
+        file = platform.NoFile()
+        path = ""
+        name = ""
+        modified = platform.NoDateTime()
+        fileSize = 0
+    }
+}
+
+fn freshPhotoItem() PhotoItem {
+
+    PhotoItem { cell = cells.NewCell(photoItemFields()) sort = .Plain }
+}
+
+fn NewPhotoItem(f platform.File, info platform.FileInfo) PhotoItem {
+    const made = freshPhotoItem()
+    made.SetFile(f.Clone())
+    made.SetPath(cells.Or(f.GetPath(), ""))
+    made.SetName(info.GetName())
+    made.SetModified(info.GetModificationDateTime())
+    made.SetFileSize(info.GetSize())
+    made
+}
+
+fn NewPhotoItemFromRecord(r PhotoRecord) PhotoItem {
+    const made = freshPhotoItem()
+    made.SetRecord(r.Clone())
+    made.SetFile(r.File())
+    made.SetPath(r.Path())
+    made.SetName(r.Name() + " (" + r.CopyName() + ")" if r.IsVirtualCopy() else r.Name())
+    const found = r.CapturedTime()
+    made.SetModified(found.Clone() if !found.IsNull() else platform.DateTimeFromUnixLocal(r.Mtime()) if r.Mtime() > 0 else platform.NoDateTime())
+    made.SetFileSize(r.Size())
+    made
+}

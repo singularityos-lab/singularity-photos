@@ -1,0 +1,676 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.printing
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct PrintCell {
+    X f64
+    Y f64
+    Width f64
+    Height f64
+    Photo i32
+    Rotate bool
+
+}
+
+fn ZeroPrintCell() PrintCell {
+    PrintCell { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 Photo = 0 Rotate = false }
+}
+
+fn valuePrintCell(from Option<PrintCell>) PrintCell {
+    match from {
+        Some(held): held
+        None: panic("no value")
+    }
+}
+
+struct printPackageData {
+    sizes samples.Doubles
+    id String
+    label String
+}
+
+struct PrintPackage implements cells.Handle<PrintPackage> {
+    cell cells.Cell<printPackageData>
+
+    fn Clone(self) PrintPackage { PrintPackage { cell = self.cell.Clone() } }
+
+    fn Same(self, other PrintPackage) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Sizes(self) samples.Doubles { cells.Read(self.cell, fn(data printPackageData) samples.Doubles { data.sizes.Clone() }) }
+
+    fn SetSizes(self, value samples.Doubles) void { self.cell.Edit(fn(&data printPackageData) void capture(value) { data.sizes = value.Clone() }) }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data printPackageData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data printPackageData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Label(self) String { cells.Read(self.cell, fn(data printPackageData) String { strings.Copy(data.label) }) }
+
+    fn SetLabel(self, value String) void { self.cell.Edit(fn(&data printPackageData) void capture(value) { data.label = strings.Copy(value) }) }
+}
+
+fn NoPrintPackage() PrintPackage { PrintPackage { cell = cells.NullCell<printPackageData>() } }
+
+fn printPackageFields() printPackageData {
+
+    printPackageData {
+        sizes = samples.NoDoubles()
+        id = ""
+        label = ""
+    }
+}
+
+fn freshPrintPackage() PrintPackage {
+
+    PrintPackage { cell = cells.NewCell(printPackageFields()) }
+}
+
+fn NewPrintPackage(id String, label String, sizes samples.Doubles) PrintPackage {
+    const made = freshPrintPackage()
+    made.SetIdValue(strings.Copy(id))
+    made.SetLabel(strings.Copy(label))
+    made.SetSizes(sizes.Copy())
+    made
+}
+
+@threadlocal
+var printPackageAllPackagesKept cells.List<PrintPackage> = cells.NullList<PrintPackage>()
+
+fn PrintPackageAllPackages() cells.List<PrintPackage> { printPackageAllPackagesKept.With(fn(value cells.List<PrintPackage>) cells.List<PrintPackage> { value.Clone() }) }
+
+fn SetPrintPackageAllPackages(fresh cells.List<PrintPackage>) void {
+    printPackageAllPackagesKept.Edit(fn(&value cells.List<PrintPackage>) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn PrintPackageAll() cells.List<PrintPackage> {
+    if PrintPackageAllPackages().IsNull() {
+        const items = cells.Handles<PrintPackage>()
+        items.Add(NewPrintPackage("2x5x7", i18n.TrIn("singularity-photos", "Two 5×7 in"), samples.DoublesOf([5.0, 7.0, 5.0, 7.0])))
+        items.Add(NewPrintPackage("2x4x6", i18n.TrIn("singularity-photos", "Two 4×6 in"), samples.DoublesOf([4.0, 6.0, 4.0, 6.0])))
+        items.Add(NewPrintPackage("4x3.5x5", i18n.TrIn("singularity-photos", "Four 3.5×5 in"), samples.DoublesOf([3.5, 5.0, 3.5, 5.0, 3.5, 5.0, 3.5, 5.0])))
+        items.Add(NewPrintPackage("5x7-4wallet", i18n.TrIn("singularity-photos", "One 5×7 in and Four Wallets"), samples.DoublesOf([5.0, 7.0, 2.5, 3.5, 2.5, 3.5, 2.5, 3.5, 2.5, 3.5])))
+        items.Add(NewPrintPackage("8wallet", i18n.TrIn("singularity-photos", "Eight Wallets"), samples.DoublesOf([2.5, 3.5, 2.5, 3.5, 2.5, 3.5, 2.5, 3.5, 2.5, 3.5, 2.5, 3.5, 2.5, 3.5, 2.5, 3.5])))
+        items.Add(NewPrintPackage("9square", i18n.TrIn("singularity-photos", "Nine 2.5 in Squares"), samples.DoublesOf([2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5])))
+        SetPrintPackageAllPackages(items.Clone())
+    }
+    return PrintPackageAllPackages()
+}
+
+fn PrintPackageFind(id String) PrintPackage {
+    for p in PrintPackageAll().Items() {
+        if p.IdValue() == id return p.Clone()
+    }
+    return PrintPackageAll().At(0)
+}
+
+struct photoPrintSourceData {
+    files cells.List<platform.File>
+    format printing.PageFormat
+    printCache cells.Map<String, drawing.Picture>
+    proofCache cells.Map<String, drawing.Picture>
+    metas cells.Map<i32, model.PhotoMetadata>
+    profileIds cells.List<String>
+    profilePaths cells.List<String>
+    forceProof bool
+    renderingForPrint bool
+}
+
+struct PhotoPrintSource implements cells.Handle<PhotoPrintSource> {
+    base printing.PageSource
+    cell cells.Cell<photoPrintSourceData>
+
+    fn Clone(self) PhotoPrintSource { PhotoPrintSource { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoPrintSource) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Files(self) cells.List<platform.File> { cells.Read(self.cell, fn(data photoPrintSourceData) cells.List<platform.File> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.List<platform.File>) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.files = value.Clone() }) }
+
+    fn Format(self) printing.PageFormat { cells.Read(self.cell, fn(data photoPrintSourceData) printing.PageFormat { data.format.Clone() }) }
+
+    fn SetFormat(self, value printing.PageFormat) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.format = value.Clone() }) }
+
+    fn PrintCache(self) cells.Map<String, drawing.Picture> { cells.Read(self.cell, fn(data photoPrintSourceData) cells.Map<String, drawing.Picture> { data.printCache.Clone() }) }
+
+    fn SetPrintCache(self, value cells.Map<String, drawing.Picture>) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.printCache = value.Clone() }) }
+
+    fn ProofCache(self) cells.Map<String, drawing.Picture> { cells.Read(self.cell, fn(data photoPrintSourceData) cells.Map<String, drawing.Picture> { data.proofCache.Clone() }) }
+
+    fn SetProofCache(self, value cells.Map<String, drawing.Picture>) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.proofCache = value.Clone() }) }
+
+    fn Metas(self) cells.Map<i32, model.PhotoMetadata> { cells.Read(self.cell, fn(data photoPrintSourceData) cells.Map<i32, model.PhotoMetadata> { data.metas.Clone() }) }
+
+    fn SetMetas(self, value cells.Map<i32, model.PhotoMetadata>) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.metas = value.Clone() }) }
+
+    fn ProfileIds(self) cells.List<String> { cells.Read(self.cell, fn(data photoPrintSourceData) cells.List<String> { data.profileIds.Clone() }) }
+
+    fn SetProfileIds(self, value cells.List<String>) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.profileIds = value.Clone() }) }
+
+    fn ProfilePaths(self) cells.List<String> { cells.Read(self.cell, fn(data photoPrintSourceData) cells.List<String> { data.profilePaths.Clone() }) }
+
+    fn SetProfilePaths(self, value cells.List<String>) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.profilePaths = value.Clone() }) }
+
+    fn ForceProof(self) bool { cells.Read(self.cell, fn(data photoPrintSourceData) bool { data.forceProof }) }
+
+    fn SetForceProof(self, value bool) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.forceProof = value }) }
+
+    fn RenderingForPrint(self) bool { cells.Read(self.cell, fn(data photoPrintSourceData) bool { data.renderingForPrint }) }
+
+    fn SetRenderingForPrint(self, value bool) void { self.cell.Edit(fn(&data photoPrintSourceData) void capture(value) { data.renderingForPrint = value }) }
+
+    fn ScanProfiles(self) void {
+        self.ProfileIds().Add("none")
+        self.ProfilePaths().Add("")
+        for dir in PhotoPrintSourceProfileDirs().Items() {
+            self.ScanDir(platform.FileForPath(dir), 0)
+        }
+    }
+
+    fn ScanDir(self, dir platform.File, depth i32) void {
+        if depth > 2 || self.ProfileIds().Size() > 40 return
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.EnumerateChildren(dir, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const e = got.Clone()
+            var info = platform.NoFileInfo()
+            while true {
+                info = e.NextFile()
+                if !(!info.IsNull()) break
+                const child = dir.GetChild(info.GetName())
+                if info.GetFileType() == platform.FileKind.Directory {
+                    self.ScanDir(child, depth + 1)
+                    continue
+                }
+                const n = values.Down(info.GetName())
+                if !strings.EndsWith(n, ".icc") && !strings.EndsWith(n, ".icm") continue
+                if self.ProfilePaths().Contains(cells.OrEmpty(child.GetPath())) continue
+                self.ProfileIds().Add("file:" + cells.OrEmpty(child.GetPath()))
+                self.ProfilePaths().Add(cells.OrEmpty(child.GetPath()))
+            }
+            break
+        }
+    }
+
+    fn BuildOptions(self) void {
+        self.ScanProfiles()
+        const o = printing.NewExtraOptions(i18n.TrIn("singularity-photos", "Photo Layout"), "")
+        discard o.AddChoice("layout", i18n.TrIn("singularity-photos", "Layout"), cells.TextsOf(["single", "contact", "package"]), cells.TextsOf([i18n.TrIn("singularity-photos", "One Photo per Page"), i18n.TrIn("singularity-photos", "Contact Sheet"), i18n.TrIn("singularity-photos", "Picture Package")]), "single")
+        discard o.AddChoice("fit", i18n.TrIn("singularity-photos", "Photo Size"), cells.TextsOf(["fit", "fill"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Fit Whole Photo"), i18n.TrIn("singularity-photos", "Fill the Page")]), "fit")
+        o.ShowWhen("fit", "layout", cells.TextsOf(["single"]))
+        discard o.AddNumber("border", i18n.TrIn("singularity-photos", "Border"), .Some(i18n.TrIn("singularity-photos", "Points of white space around the photo")), 0.0, 144.0, 1.0, 0.0, 0)
+        o.ShowWhen("border", "layout", cells.TextsOf(["single"]))
+        discard o.AddNumber("columns", i18n.TrIn("singularity-photos", "Columns"), .None, 2.0, 12.0, 1.0, 4.0, 0)
+        o.ShowWhen("columns", "layout", cells.TextsOf(["contact"]))
+        var pkgIds = cells.Texts()
+        var pkgLabels = cells.Texts()
+        for p in PrintPackageAll().Items() {
+            pkgIds.Add(p.IdValue())
+            pkgLabels.Add(p.Label())
+        }
+        discard o.AddChoice("package", i18n.TrIn("singularity-photos", "Package"), pkgIds, pkgLabels, pkgIds.At(0))
+        o.ShowWhen("package", "layout", cells.TextsOf(["package"]))
+        discard o.AddChoice("caption", i18n.TrIn("singularity-photos", "Caption"), cells.TextsOf(["none", "filename", "title", "exposure"]), cells.TextsOf([i18n.TrIn("singularity-photos", "None"), i18n.TrIn("singularity-photos", "File Name"), i18n.TrIn("singularity-photos", "Title"), i18n.TrIn("singularity-photos", "Exposure")]), "none")
+        var labels = cells.Texts()
+        for id in self.ProfileIds().Items() {
+            if id == "none" {
+                labels.Add(i18n.TrIn("singularity-photos", "Managed by Printer"))
+                continue
+            }
+            var label = values.BaseName(cells.Substring(id, 5, -1))
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = rasters.IccProfileFromFile(cells.Substring(id, 5, -1)) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                label = got.Description()
+                break
+            }
+            labels.Add(strings.Copy(label))
+        }
+        discard o.AddChoice("profile", i18n.TrIn("singularity-photos", "Printer Profile"), self.ProfileIds().Copy(), labels, "none")
+        discard o.AddChoice("intent", i18n.TrIn("singularity-photos", "Rendering Intent"), cells.TextsOf(["perceptual", "relative"]), cells.TextsOf([i18n.TrIn("singularity-photos", "Perceptual"), i18n.TrIn("singularity-photos", "Relative Colorimetric")]), "perceptual")
+        o.ShowWhen("intent", "profile", self.ProfileIds().Copy().Slice(1, self.ProfileIds().Size()))
+        const proof = o.AddSwitch("proof", i18n.TrIn("singularity-photos", "Soft Proof Preview"), .Some(i18n.TrIn("singularity-photos", "Show how the printer profile renders the colors")), true)
+        proof.SetReflow(false)
+        o.ShowWhen("proof", "profile", self.ProfileIds().Copy().Slice(1, self.ProfileIds().Size()))
+        const gamut = o.AddSwitch("gamut", i18n.TrIn("singularity-photos", "Mark Out-of-Gamut Colors"), .None, false)
+        gamut.SetReflow(false)
+        o.ShowWhen("gamut", "proof", cells.TextsOf(["true"]))
+        const owner = self.Clone()
+        discard o.OnChanged(fn(key String, reflow bool) void capture($owner) {
+            if key == "profile" || key == "intent" || key == "gamut" || key == "proof" {
+                owner.PrintCache().Clear()
+                owner.ProofCache().Clear()
+            }
+        })
+        self.base.SetExtraOptions(o.Clone())
+    }
+
+    fn AddProfile(self, path String) void {
+        if self.ProfilePaths().Contains(path) return
+        self.ProfileIds().Add("file:" + path)
+        self.ProfilePaths().Add(strings.Copy(path))
+        self.BuildOptions()
+    }
+
+    fn Layout(self) String {
+        return self.base.ExtraOptions().GetChoice("layout")
+    }
+
+    fn CaptionHeight(self) f64 {
+        return 0.0 if self.base.ExtraOptions().GetChoice("caption") == "none" else 14.0
+    }
+
+    fn Paginate(self, f printing.PageFormat) Result<i32, values.Fault> {
+        self.SetFormat(f.Clone())
+        self.base.SetPageWidth(f.Width())
+        self.base.SetPageHeight(f.Height())
+        var pages = 0
+        const subject = self.Layout()
+        if subject == "contact" {
+            const per = ContactPerPage(f.ContentWidth(), f.ContentHeight(), values.IntOfF64(self.base.ExtraOptions().GetNumber("columns")), self.CaptionHeight())
+            pages = numeric.MaxInt(1, (self.Files().Size() + per - 1) / per)
+        }
+        if subject != "contact" {
+            pages = self.Files().Size()
+        }
+        self.base.SetDocumentPages(pages)
+        return .Ok(pages)
+    }
+
+    fn CellsFor(self, page i32) cells.List<PrintCell> {
+        const x0 = self.Format().MarginLeft()
+        const y0 = self.Format().MarginTop()
+        const w = self.Format().ContentWidth()
+        const h = self.Format().ContentHeight()
+        const subject = self.Layout()
+        if subject == "contact" {
+            const columns = values.IntOfF64(self.base.ExtraOptions().GetNumber("columns"))
+            const per = ContactPerPage(w, h, columns, self.CaptionHeight())
+            const start = page * per
+            const cellsValue = ContactCells(x0, y0, w, h, columns, numeric.MinInt(per, self.Files().Size() - start), self.CaptionHeight())
+            for i in range(0, cellsValue.Size(), 1) {
+                var changed = cellsValue.At(i)
+                changed.Photo = start + i
+                cellsValue.Set(i, changed)
+            }
+            return cellsValue.Copy()
+        }
+        if subject == "package" {
+            const cellsValue = PackageCells(x0, y0, w, h, PrintPackageFind(self.base.ExtraOptions().GetChoice("package")).Sizes())
+            for i in range(0, cellsValue.Size(), 1) {
+                var changed = cellsValue.At(i)
+                changed.Photo = page
+                cellsValue.Set(i, changed)
+            }
+            return cellsValue.Copy()
+        }
+        const b = self.base.ExtraOptions().GetNumber("border")
+        const cap = self.CaptionHeight()
+        const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+        var made = ZeroPrintCell()
+        made.X = x0 + b
+        made.Y = y0 + b
+        made.Width = numeric.Max(1.0, w - 2.0 * b)
+        made.Height = numeric.Max(1.0, h - 2.0 * b - cap)
+        made.Photo = page
+        made.Rotate = false
+        items.Add(made)
+        return items.Clone()
+    }
+
+    fn PrinterProfile(self) rasters.IccProfile {
+        const id = self.base.ExtraOptions().GetChoice("profile")
+        if !strings.StartsWith(id, "file:") return rasters.NoIccProfile()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = rasters.IccProfileFromFile(cells.Substring(id, 5, -1)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return got.Clone()
+        }
+        match failure {
+            Some(e): {
+                return rasters.NoIccProfile()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Intent(self) rasters.RenderingIntent {
+        return rasters.RenderingIntent.RelativeColorimetric if self.base.ExtraOptions().GetChoice("intent") == "relative" else rasters.RenderingIntent.Perceptual
+    }
+
+    fn WorkingFor(self, photo i32, maxSide i32) rasters.FloatImage {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = OutputRenderRender(self.Files().At(photo), maxSide) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const r = got.Clone()
+            self.Metas().Set(photo, r.Meta())
+            return r.Image().ScaledToFit(maxSide)
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Photos: cannot print " + cells.OrEmpty(self.Files().At(photo).GetPath()) + ": " + e.Message)
+                return rasters.NoFloatImage()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn SurfaceFor(self, photo i32, cell PrintCell, proof bool) drawing.Picture {
+        var maxSide = values.IntOfF64(numeric.Ceil(numeric.Max(cell.Width, cell.Height) / 72.0 * PhotoPrintSourcePrintDpi()))
+        maxSide = numeric.ClampInt(maxSide, 64, 12000)
+        const key = format.I32(photo) + ":" + format.I32(maxSide)
+        const cache = self.ProofCache() if proof else self.PrintCache()
+        if cache.Has(key) return values.ValueOr<drawing.Picture>(cache.Get(key), drawing.NoPicture())
+        const working = self.WorkingFor(photo, maxSide)
+        if working.IsNull() return drawing.NoPicture()
+        const printer = self.PrinterProfile()
+        var encoded = rasters.NoFloatImage()
+        if printer.IsNull() {
+            encoded = model.ToProfile(working, rasters.IccProfileSrgb(), rasters.RenderingIntent.Perceptual)
+        } else {
+            if proof {
+                const t = rasters.NewColorTransformProofing(model.Profile(), rasters.IccProfileSrgb(), printer, self.Intent(), self.base.ExtraOptions().GetBool("gamut"))
+                encoded = working.Copy()
+                t.Apply(encoded)
+            } else {
+                encoded = model.ToProfile(working, printer, self.Intent())
+            }
+        }
+        const surface = PhotoPrintSourceToSurface(encoded)
+        cache.Set(strings.Copy(key), surface.Clone())
+        return surface
+    }
+
+    fn CaptionFor(self, photo i32) String {
+        const m = values.ValueOr<model.PhotoMetadata>(self.Metas().Get(photo), model.NoPhotoMetadata()) if self.Metas().Has(photo) else model.NoPhotoMetadata()
+        const subject = self.base.ExtraOptions().GetChoice("caption")
+        if subject == "filename" return cells.Or(self.Files().At(photo).GetBasename(), "")
+        if subject == "title" {
+            return m.Title() if !m.IsNull() && m.Title() != "" else cells.Or(self.Files().At(photo).GetBasename(), "")
+        }
+        if subject == "exposure" {
+            return m.Summary() if !m.IsNull() else ""
+        }
+        return ""
+    }
+
+    fn IsPreview(self, cr sit.Canvas) bool {
+        if self.ForceProof() return true
+        if self.RenderingForPrint() return false
+        const typeValue = unported("output_print_layout:373", "call Cairo.Surface.get_type on Cairo.Surface")
+        return typeValue.Same(unported("output_print_layout:374", "enum value Cairo.SurfaceType.IMAGE")) || typeValue.Same(unported("output_print_layout:374", "enum value Cairo.SurfaceType.RECORDING"))
+    }
+
+    fn RenderPage(self, cr sit.Canvas, index i32) void {
+        if index < 0 || index >= self.base.DocumentPages() return
+        const proof = self.IsPreview(cr) && self.base.ExtraOptions().GetBool("proof") && !self.PrinterProfile().IsNull()
+        var fill = self.Layout() == "package" || self.Layout() == "single" && self.base.ExtraOptions().GetChoice("fit") == "fill"
+        if self.Layout() == "contact" {
+            fill = false
+        }
+        const cap = self.CaptionHeight()
+        for cell in self.CellsFor(index).Items() {
+            if cell.Photo < 0 || cell.Photo >= self.Files().Size() continue
+            const surface = self.SurfaceFor(cell.Photo, cell, proof)
+            if surface.IsNull() continue
+            var x = 0.0
+            var y = 0.0
+            var w = 0.0
+            var h = 0.0
+            FitRect(f64.From(surface.Width()), f64.From(surface.Height()), cell, fill, &x, &y, &w, &h)
+            cr.Save()
+            cr.Rectangle(cell.X, cell.Y, cell.Width, cell.Height)
+            cr.Clip()
+            cr.Translate(x, y)
+            cr.Scale(w / f64.From(surface.Width()), h / f64.From(surface.Height()))
+            cr.SetSourceSurface(surface.Surface(), 0.0, 0.0)
+            drawing.SourceOf(cr).SetFilter(sit.CanvasFilter.Good)
+            cr.Paint()
+            cr.Restore()
+            if cap > 0.0 && self.Layout() != "package" {
+                const text = self.CaptionFor(cell.Photo)
+                if text != "" {
+                    const pl = drawing.NewTextLayout(cr)
+                    const font = drawing.ParseFontSpec("Sans")
+                    font.SetAbsoluteSize(f64.From((7 if self.Layout() == "contact" else 9) * 1024))
+                    pl.SetFont(font)
+                    pl.SetWidth(values.IntOfF64(cell.Width * f64.From(1024)))
+                    pl.SetEllipsize(sit.EllipsizeMode.Middle)
+                    pl.SetAlignment(sit.LayoutAlignment.Center)
+                    pl.SetText(text)
+                    const top = cell.Y + cell.Height + 2.0 if self.Layout() == "contact" else y + h + 3.0
+                    cr.MoveTo(cell.X, top)
+                    cr.SetSourceRgb(0.2, 0.2, 0.2)
+                    pl.Show(cr)
+                }
+            }
+        }
+    }
+}
+
+fn NoPhotoPrintSource() PhotoPrintSource { PhotoPrintSource { base = printing.NoPageSource() cell = cells.NullCell<photoPrintSourceData>() } }
+
+fn photoPrintSourceFields() photoPrintSourceData {
+
+    photoPrintSourceData {
+        files = cells.NullList<platform.File>()
+        format = printing.NewPageFormat()
+        printCache = cells.TextMap<drawing.Picture>(fn(value drawing.Picture) drawing.Picture { value.Clone() })
+        proofCache = cells.TextMap<drawing.Picture>(fn(value drawing.Picture) drawing.Picture { value.Clone() })
+        metas = cells.IntMap<model.PhotoMetadata>(fn(value model.PhotoMetadata) model.PhotoMetadata { value.Clone() })
+        profileIds = cells.Texts()
+        profilePaths = cells.Texts()
+        forceProof = false
+        renderingForPrint = false
+    }
+}
+
+fn freshPhotoPrintSource() PhotoPrintSource {
+    const cell0 = cells.NewCell(photoPrintSourceFields())
+    PhotoPrintSource { base = printing.FreshPageSource() cell = cell0 }
+}
+
+fn NewPhotoPrintSource(files cells.List<platform.File>) PhotoPrintSource {
+    const made = freshPhotoPrintSource()
+    printing.BuildPageSource(made.base)
+    made.SetFiles(files.Copy())
+    made.base.SetTitle(cells.Or(files.At(0).GetBasename(), i18n.TrIn("singularity-photos", "Photo")) if files.Size() == 1 else i18n.Fill1(i18n.TrIn("singularity-photos", "%d Photos"), format.I32(files.Size())))
+    made.BuildOptions()
+    made
+}
+
+fn PhotoPrintSourcePrintDpi() f64 { 300.0 }
+
+fn PhotoPrintSourceProfileDirs() cells.List<String> {
+    var dirs = cells.TextsOf([values.JoinPath([values.UserDataDirectory(), "icc"]), values.JoinPath([values.HomeDirectory(), ".color", "icc"])])
+    for d in values.SystemDataDirectories().Items() {
+        dirs.Add(values.JoinPath([strings.Copy(d), "color", "icc"]))
+    }
+    return dirs.Copy()
+}
+
+fn PhotoPrintSourceToSurface(encoded rasters.FloatImage) drawing.Picture {
+    const w = encoded.Width()
+    const h = encoded.Height()
+    const surface = drawing.NewPicture(w, h)
+    const px = unported("output_print_layout:308", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface")
+    const stride = unported("output_print_layout:309", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface")
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const s = encoded.Offset(x, y)
+            const a = numeric.Clamp(encoded.Data().At(values.IntOfU64(values.AddU64(s, 3))), 0.0, 1.0)
+            const o = y * stride + x * 4
+            px.Set(o, values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(encoded.Data().At(values.IntOfU64(values.AddU64(s, 2))), 0.0, 1.0) * a) * 255.0) + 0.5)))
+            px.Set(o + 1, values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(encoded.Data().At(values.IntOfU64(values.AddU64(s, 1))), 0.0, 1.0) * a) * 255.0) + 0.5)))
+            px.Set(o + 2, values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(encoded.Data().At(values.IntOfU64(s)), 0.0, 1.0) * a) * 255.0) + 0.5)))
+            px.Set(o + 3, values.ByteOfF64(values.Single(values.Single(a * 255.0) + 0.5)))
+        }
+    }
+    return surface
+}
+
+fn Gap() f64 { 9.0 }
+
+fn ContactCells(x0 f64, y0 f64, w f64, h f64, columns i32, count i32, caption f64) cells.List<PrintCell> {
+    var columns2 = columns
+    var cellsValue = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+    columns2 = numeric.ClampInt(columns2, 1, 20)
+    const cell = (w - Gap() * f64.From(columns2 - 1)) / f64.From(columns2)
+    const rowH = cell + caption
+    const rows = numeric.MaxInt(1, values.IntOfF64(numeric.Floor((h + Gap()) / (rowH + Gap()))))
+    const perPage = columns2 * rows
+    var i = 0
+    while i < numeric.MinInt(count, perPage) {
+        const c = i % columns2
+        const r = i / columns2
+        var made = ZeroPrintCell()
+        made.X = x0 + f64.From(c) * (cell + Gap())
+        made.Y = y0 + f64.From(r) * (rowH + Gap())
+        made.Width = cell
+        made.Height = cell
+        made.Photo = i
+        made.Rotate = false
+        cellsValue.Add(made)
+        i += 1
+    }
+    return cellsValue.Copy()
+}
+
+fn ContactPerPage(w f64, h f64, columns i32, caption f64) i32 {
+    var columns2 = columns
+    columns2 = numeric.ClampInt(columns2, 1, 20)
+    const cell = (w - Gap() * f64.From(columns2 - 1)) / f64.From(columns2)
+    const rows = numeric.MaxInt(1, values.IntOfF64(numeric.Floor((h + Gap()) / (cell + caption + Gap()))))
+    return columns2 * rows
+}
+
+fn PackageCells(x0 f64, y0 f64, w f64, h f64, sizesIn samples.Doubles) cells.List<PrintCell> {
+    const wanted = sizesIn.Size() / 2
+    var best = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+    var scale = 1.0
+    while scale > 0.2 {
+        const scaled = samples.NewDoubles(sizesIn.Size())
+        for i in range(0, sizesIn.Size(), 1) {
+            scaled.Set(i, sizesIn.At(i) * scale)
+        }
+        const tall = Pack(x0, y0, w, h, scaled, false)
+        const wide = Pack(x0, y0, w, h, scaled, true)
+        const pick = wide.Clone() if wide.Size() > tall.Size() else tall.Clone()
+        if pick.Size() > best.Size() {
+            best = pick.Copy()
+        }
+        if best.Size() >= wanted break
+        scale -= 0.02
+    }
+    return best.Copy()
+}
+
+fn Pack(x0 f64, y0 f64, w f64, h f64, sizesIn samples.Doubles, landscape bool) cells.List<PrintCell> {
+    var cellsValue = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+    var shelfY = 0.0
+    var shelfH = 0.0
+    var cursor = 0.0
+    var i = 0
+    while i + 1 < sizesIn.Size() {
+        var a = sizesIn.At(i) * 72.0
+        var b = sizesIn.At(i + 1) * 72.0
+        if landscape {
+            const t = a
+            a = b
+            b = t
+        }
+        var placed = false
+        var attempt = 0
+        while attempt < 2 && !placed {
+            const cw = a if attempt == 0 else b
+            const ch = b if attempt == 0 else a
+            if cw > w + 0.5 || ch > h + 0.5 {
+                attempt += 1
+                continue
+            }
+            if cursor + cw <= w + 0.5 && shelfY + ch <= h + 0.5 && (ch <= shelfH + 0.5 || cursor == 0.0) {
+                var made = ZeroPrintCell()
+                made.X = x0 + cursor
+                made.Y = y0 + shelfY
+                made.Width = cw
+                made.Height = ch
+                made.Photo = 0
+                made.Rotate = false
+                cellsValue.Add(made)
+                cursor += cw + Gap()
+                shelfH = numeric.Max(shelfH, ch)
+                placed = true
+            }
+            attempt += 1
+        }
+        if placed {
+            i += 2
+            continue
+        }
+        const ny = shelfY + shelfH + Gap()
+        var attempt2 = 0
+        while attempt2 < 2 && !placed {
+            const cw = a if attempt2 == 0 else b
+            const ch = b if attempt2 == 0 else a
+            if cw <= w + 0.5 && ny + ch <= h + 0.5 {
+                shelfY = ny
+                shelfH = ch
+                var made = ZeroPrintCell()
+                made.X = x0
+                made.Y = y0 + shelfY
+                made.Width = cw
+                made.Height = ch
+                made.Photo = 0
+                made.Rotate = false
+                cellsValue.Add(made)
+                cursor = cw + Gap()
+                placed = true
+            }
+            attempt2 += 1
+        }
+        i += 2
+    }
+    return cellsValue.Copy()
+}
+
+fn FitRect(iw f64, ih f64, cell PrintCell, fill bool, &x f64, &y f64, &w f64, &h f64) void {
+    const s = numeric.Max(cell.Width / iw, cell.Height / ih) if fill else numeric.Min(cell.Width / iw, cell.Height / ih)
+    w = iw * s
+    h = ih * s
+    x = cell.X + (cell.Width - w) / 2.0
+    y = cell.Y + (cell.Height - h) / 2.0
+}

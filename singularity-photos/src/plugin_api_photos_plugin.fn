@@ -1,0 +1,239 @@
+package photos
+
+import sinty.cells
+import sinty.platform
+import sinty.samples
+import sinty.streams
+import sinty.values
+
+struct exportDestinationData {
+    made bool
+}
+
+enum exportDestinationSort {
+    Plain
+    CopyToFolder(cells.Cell<copyToFolderData>)
+}
+
+methods exportDestinationSort {
+    fn Clone(self) exportDestinationSort {
+        match self {
+            Plain: .Plain
+            CopyToFolder(held): .CopyToFolder(held.Clone())
+        }
+    }
+
+    fn asCopyToFolder(self, node ExportDestination) CopyToFolder {
+        match self {
+            CopyToFolder(held): CopyToFolder { base = node.Clone() cell = held.Clone() }
+            _: NoCopyToFolder()
+        }
+    }
+
+    fn isCopyToFolder(self) bool {
+        match self {
+            CopyToFolder(_held): true
+            _: false
+        }
+    }
+}
+
+struct ExportDestination implements cells.Handle<ExportDestination> {
+    cell cells.Cell<exportDestinationData>
+    sort exportDestinationSort
+
+    fn Clone(self) ExportDestination { ExportDestination { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other ExportDestination) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        if self.IsCopyToFolder() return self.AsCopyToFolder().IdValue()
+        panic("abstract")
+    }
+
+    fn Title(self) String {
+        if self.IsCopyToFolder() return self.AsCopyToFolder().Title()
+        panic("abstract")
+    }
+
+    fn Deliver(self, files cells.List<platform.File>, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        if self.IsCopyToFolder() return self.AsCopyToFolder().Deliver(files, cancellable)
+        panic("abstract")
+    }
+
+    fn AsCopyToFolder(self) CopyToFolder { self.sort.asCopyToFolder(self) }
+
+    fn IsCopyToFolder(self) bool { self.sort.isCopyToFolder() }
+}
+
+fn NoExportDestination() ExportDestination { ExportDestination { cell = cells.NullCell<exportDestinationData>() sort = .Plain } }
+
+fn exportDestinationFields() exportDestinationData {
+
+    exportDestinationData {
+        made = true
+    }
+}
+
+struct imageFilterData {
+    made bool
+}
+
+enum imageFilterSort {
+    Plain
+    WarmFilm(cells.Cell<warmFilmData>)
+}
+
+methods imageFilterSort {
+    fn Clone(self) imageFilterSort {
+        match self {
+            Plain: .Plain
+            WarmFilm(held): .WarmFilm(held.Clone())
+        }
+    }
+
+    fn asWarmFilm(self, node ImageFilter) WarmFilm {
+        match self {
+            WarmFilm(held): WarmFilm { base = node.Clone() cell = held.Clone() }
+            _: NoWarmFilm()
+        }
+    }
+
+    fn isWarmFilm(self) bool {
+        match self {
+            WarmFilm(_held): true
+            _: false
+        }
+    }
+}
+
+struct ImageFilter implements cells.Handle<ImageFilter> {
+    cell cells.Cell<imageFilterData>
+    sort imageFilterSort
+
+    fn Clone(self) ImageFilter { ImageFilter { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other ImageFilter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        if self.IsWarmFilm() return self.AsWarmFilm().IdValue()
+        panic("abstract")
+    }
+
+    fn Title(self) String {
+        if self.IsWarmFilm() return self.AsWarmFilm().Title()
+        panic("abstract")
+    }
+
+    fn Apply(self, rgba samples.Singles, width i32, height i32, amount f64) void {
+        if self.IsWarmFilm() {
+            self.AsWarmFilm().Apply(rgba, width, height, amount)
+            return
+        }
+        panic("abstract")
+    }
+
+    fn AsWarmFilm(self) WarmFilm { self.sort.asWarmFilm(self) }
+
+    fn IsWarmFilm(self) bool { self.sort.isWarmFilm() }
+}
+
+fn NoImageFilter() ImageFilter { ImageFilter { cell = cells.NullCell<imageFilterData>() sort = .Plain } }
+
+fn imageFilterFields() imageFilterData {
+
+    imageFilterData {
+        made = true
+    }
+}
+
+struct metadataProviderData {
+    made bool
+}
+
+enum metadataProviderSort {
+    Plain
+    FileFacts(cells.Cell<fileFactsData>)
+}
+
+methods metadataProviderSort {
+    fn Clone(self) metadataProviderSort {
+        match self {
+            Plain: .Plain
+            FileFacts(held): .FileFacts(held.Clone())
+        }
+    }
+
+    fn asFileFacts(self, node MetadataProvider) FileFacts {
+        match self {
+            FileFacts(held): FileFacts { base = node.Clone() cell = held.Clone() }
+            _: NoFileFacts()
+        }
+    }
+
+    fn isFileFacts(self) bool {
+        match self {
+            FileFacts(_held): true
+            _: false
+        }
+    }
+}
+
+struct MetadataProvider implements cells.Handle<MetadataProvider> {
+    cell cells.Cell<metadataProviderData>
+    sort metadataProviderSort
+
+    fn Clone(self) MetadataProvider { MetadataProvider { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other MetadataProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        if self.IsFileFacts() return self.AsFileFacts().IdValue()
+        panic("abstract")
+    }
+
+    fn Title(self) String {
+        if self.IsFileFacts() return self.AsFileFacts().Title()
+        panic("abstract")
+    }
+
+    fn Fields(self) cells.List<String> {
+        if self.IsFileFacts() return self.AsFileFacts().Fields()
+        panic("abstract")
+    }
+
+    fn FieldTitle(self, field String) String {
+        if self.IsFileFacts() return self.AsFileFacts().FieldTitle(field)
+        panic("abstract")
+    }
+
+    fn Read(self, file platform.File, field String) Option<String> {
+        if self.IsFileFacts() return self.AsFileFacts().Read(file, field)
+        panic("abstract")
+    }
+
+    fn AsFileFacts(self) FileFacts { self.sort.asFileFacts(self) }
+
+    fn IsFileFacts(self) bool { self.sort.isFileFacts() }
+}
+
+fn NoMetadataProvider() MetadataProvider { MetadataProvider { cell = cells.NullCell<metadataProviderData>() sort = .Plain } }
+
+fn metadataProviderFields() metadataProviderData {
+
+    metadataProviderData {
+        made = true
+    }
+}

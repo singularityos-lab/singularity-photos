@@ -1,0 +1,366 @@
+package photos
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.drawing
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.printing
+import sinty.values
+import sit
+import std.bytes
+import std.format
+import std.text as strings
+
+struct bookDialogData {
+    book PhotoBookDocument
+    preview Option<sit.Picture>
+    pageLabel Option<sit.Label>
+    spinner Option<sit.Spinner>
+    current i32
+    renderSerial u32
+    sizeDd IndexChoiceRow
+    templateDd IndexChoiceRow
+    titleRow Option<sinty.EntryRow>
+    captionRow Option<sinty.SwitchRow>
+}
+
+struct BookDialog implements cells.Handle<BookDialog> {
+    native Option<sinty.AppDialog>
+    cell cells.Cell<bookDialogData>
+
+    fn Clone(self) BookDialog { BookDialog { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other BookDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.AppDialog { values.Must(self.native) }
+
+    fn Book(self) PhotoBookDocument { cells.Read(self.cell, fn(data bookDialogData) PhotoBookDocument { data.book.Clone() }) }
+
+    fn SetBook(self, value PhotoBookDocument) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.book = value.Clone() }) }
+
+    fn Preview(self) sit.Picture { cells.Read(self.cell, fn(data bookDialogData) sit.Picture { values.Must(data.preview) }) }
+
+    fn SetPreview(self, value sit.Picture) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.preview = .Some(value) }) }
+
+    fn PageLabel(self) sit.Label { cells.Read(self.cell, fn(data bookDialogData) sit.Label { values.Must(data.pageLabel) }) }
+
+    fn SetPageLabel(self, value sit.Label) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.pageLabel = .Some(value) }) }
+
+    fn Spinner(self) sit.Spinner { cells.Read(self.cell, fn(data bookDialogData) sit.Spinner { values.Must(data.spinner) }) }
+
+    fn SetSpinner(self, value sit.Spinner) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.spinner = .Some(value) }) }
+
+    fn Current(self) i32 { cells.Read(self.cell, fn(data bookDialogData) i32 { data.current }) }
+
+    fn SetCurrent(self, value i32) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.current = value }) }
+
+    fn RenderSerial(self) u32 { cells.Read(self.cell, fn(data bookDialogData) u32 { data.renderSerial }) }
+
+    fn SetRenderSerial(self, value u32) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.renderSerial = value }) }
+
+    fn SizeDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data bookDialogData) IndexChoiceRow { data.sizeDd.Clone() }) }
+
+    fn SetSizeDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.sizeDd = value.Clone() }) }
+
+    fn TemplateDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data bookDialogData) IndexChoiceRow { data.templateDd.Clone() }) }
+
+    fn SetTemplateDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.templateDd = value.Clone() }) }
+
+    fn TitleRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data bookDialogData) sinty.EntryRow { values.Must(data.titleRow) }) }
+
+    fn SetTitleRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.titleRow = .Some(value) }) }
+
+    fn CaptionRow(self) sinty.SwitchRow { cells.Read(self.cell, fn(data bookDialogData) sinty.SwitchRow { values.Must(data.captionRow) }) }
+
+    fn SetCaptionRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data bookDialogData) void capture(value) { data.captionRow = .Some(value) }) }
+
+    fn Build(self) void {
+        const body = sit.NewBox(sit.Orientation.Horizontal, 18)
+        body.SetMarginEnd(18)
+        body.SetMarginStart(body.GetMarginEnd())
+        body.SetMarginTop(6)
+        body.SetVexpand(true)
+        const left = sit.NewBox(sit.Orientation.Vertical, 8)
+        left.SetHexpand(true)
+        const overlay = sit.NewOverlay()
+        overlay.SetVexpand(true)
+        self.SetPreview(sit.NewPicture())
+        self.Preview().SetContentFit(sit.ContentFit.Contain)
+        self.Preview().SetCanShrink(true)
+        overlay.SetChild(self.Preview())
+        self.SetSpinner(sit.NewSpinner())
+        self.Spinner().SetHalign(sit.Align.Center)
+        self.Spinner().SetValign(sit.Align.Center)
+        overlay.AddOverlay(self.Spinner())
+        left.Append(overlay)
+        const nav = sit.NewBox(sit.Orientation.Horizontal, 6)
+        nav.SetHalign(sit.Align.Center)
+        const prev = sit.NewButtonFromIconName("go-previous-symbolic")
+        prev.AddCssClass("flat")
+        prev.SetTooltipText(i18n.TrIn("singularity-photos", "Previous Page"))
+        const owner = self.Clone()
+        discard prev.OnClicked(fn() void capture($owner) {
+            owner.ShowPage(owner.Current() - 1)
+        })
+        self.SetPageLabel(sit.NewLabel(""))
+        self.PageLabel().AddCssClass("numeric")
+        const next = sit.NewButtonFromIconName("go-next-symbolic")
+        next.AddCssClass("flat")
+        next.SetTooltipText(i18n.TrIn("singularity-photos", "Next Page"))
+        const owner2 = self.Clone()
+        discard next.OnClicked(fn() void capture($owner2) {
+            owner2.ShowPage(owner2.Current() + 1)
+        })
+        nav.Append(prev)
+        nav.Append(self.PageLabel())
+        nav.Append(next)
+        left.Append(nav)
+        body.Append(left)
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Book"))
+        const place = group.AsWidget()
+        place.SetSizeRequest(320, place.GetSizeRequest()[1])
+        group.Root.SetValign(sit.Align.Start)
+        var sizeLabels = cells.Texts()
+        for id in PhotoBookDocumentSizes().Items() {
+            sizeLabels.Add(PhotoBookDocumentSizeLabel(id))
+        }
+        var result IndexChoiceRow = NoIndexChoiceRow()
+        const outcome = OutputRowsChoice(i18n.TrIn("singularity-photos", "Size"), sizeLabels, 0, &result)
+        self.SetSizeDd(result.Clone())
+        group.AddRow(outcome.base().AsWidget())
+        var templateLabels = cells.Texts()
+        for id2 in PhotoBookDocumentTemplates().Items() {
+            templateLabels.Add(PhotoBookDocumentTemplateLabel(id2))
+        }
+        var result2 IndexChoiceRow = NoIndexChoiceRow()
+        const outcome2 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Page Layout"), templateLabels, 0, &result2)
+        self.SetTemplateDd(result2.Clone())
+        group.AddRow(outcome2.base().AsWidget())
+        self.SetTitleRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Cover Title"), ""))
+        group.AddRow(self.TitleRow().AsWidget())
+        self.SetCaptionRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "File Names Under Photos"), "", false))
+        group.AddRow(self.CaptionRow().AsWidget())
+        const owner3 = self.Clone()
+        discard self.SizeDd().OnNotify("selected-index", fn() void capture($owner3) {
+            owner3.Relayout()
+        })
+        const owner4 = self.Clone()
+        discard self.TemplateDd().OnNotify("selected-index", fn() void capture($owner4) {
+            owner4.Relayout()
+        })
+        const owner5 = self.Clone()
+        discard self.TitleRow().Row.OnNotify("text", fn() void capture($owner5) {
+            owner5.Relayout()
+        })
+        const owner6 = self.Clone()
+        discard self.CaptionRow().Switch.OnNotify("active", fn() void capture($owner6) {
+            owner6.Relayout()
+        })
+        body.Append(group.AsWidget())
+        self.base().Content.Append(body)
+        const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        bar.SetMarginEnd(18)
+        bar.SetMarginStart(bar.GetMarginEnd())
+        bar.SetMarginBottom(16)
+        bar.SetMarginTop(8)
+        const publish = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Save as Scribus Document"))
+        const owner7 = self.Clone()
+        discard publish.OnClicked(fn() void capture($owner7) {
+            owner7.OpenInPublish()
+        })
+        bar.Append(publish)
+        const spacer = sit.NewBox(sit.Orientation.Horizontal, 0)
+        spacer.SetHexpand(true)
+        bar.Append(spacer)
+        bar.Append(self.base().AddCancelButton(i18n.TrIn("singularity-photos", "Close")))
+        const pdf = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Save as PDF…"))
+        const owner8 = self.Clone()
+        discard pdf.OnClicked(fn() void capture($owner8) {
+            owner8.SavePdf()
+        })
+        bar.Append(pdf)
+        const printValue = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Print…"))
+        printValue.AddCssClass("suggested-action")
+        const owner10 = self.Clone()
+        discard printValue.OnClicked(fn() void capture($owner10) {
+            const owner9 = owner10.Clone()
+            fibers.Start(fn() void capture($owner9) {
+                discard printing.RunSource(.Some(owner9.base().Window), NewPhotoBookSource(owner9.Book()).base, printing.NoJobOptions())
+            })
+        })
+        bar.Append(printValue)
+        self.base().Content.Append(bar)
+    }
+
+    fn Relayout(self) void {
+        self.Book().SetSize(PhotoBookDocumentSizes().At(numeric.ClampInt(values.IntOfU32(self.SizeDd().SelectedIndex()), 0, PhotoBookDocumentSizes().Size() - 1)))
+        self.Book().SetTemplate(PhotoBookDocumentTemplates().At(numeric.ClampInt(values.IntOfU32(self.TemplateDd().SelectedIndex()), 0, PhotoBookDocumentTemplates().Size() - 1)))
+        self.Book().SetTitle(self.TitleRow().Entry.GetText())
+        self.Book().SetCaptions(self.CaptionRow().GetActive())
+        self.Book().Layout()
+        self.ShowPage(self.Current())
+    }
+
+    fn ShowPage(self, index i32) void {
+        if self.Book().PageCount() == 0 return
+        self.SetCurrent(numeric.ClampInt(index, 0, self.Book().PageCount() - 1))
+        self.PageLabel().SetLabel(i18n.Fill2(i18n.TrIn("singularity-photos", "Page %d of %d"), format.I32(self.Current() + 1), format.I32(self.Book().PageCount())))
+        self.SetRenderSerial(values.AddU32(self.RenderSerial(), 1))
+        const serial = self.RenderSerial()
+        self.Spinner().SetSpinning(true)
+        const page = self.Current()
+        const pw = values.NewRealVar(0.0)
+        const ph = values.NewRealVar(0.0)
+        var result f64 = 0.0
+        var result2 f64 = 0.0
+        self.Book().PageSize(&result, &result2)
+        pw.Set(result)
+        ph.Set(result2)
+        const pw2 = pw.Clone()
+        const ph2 = ph.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($pw2, $ph2, $owner, page, serial) {
+            const scale = 900.0 / numeric.Max(pw2.Get(), ph2.Get())
+            const surface = drawing.NewPictureOf(sit.SurfaceFormat.Rgb24, values.IntOfF64(pw2.Get() * scale), values.IntOfF64(ph2.Get() * scale))
+            const cr = surface.Canvas()
+            cr.Scale(scale, scale)
+            owner.Book().RenderPage(cr, page)
+            const px = unported("output_book_dialog:134", "call Cairo.ImageSurface.get_data on Cairo.ImageSurface")
+            const bytes = px.Slice(0, unported("output_book_dialog:135", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface") * surface.Height())
+            const texture = sit.NewMemoryTexture(surface.Width(), surface.Height(), sit.MemoryFormat.B8G8R8X8, bytes.ToBytes(), values.UlongOfI32(unported("output_book_dialog:136", "call Cairo.ImageSurface.get_stride on Cairo.ImageSurface")))
+            if true {
+                if serial != owner.RenderSerial() return
+                owner.Spinner().SetSpinning(false)
+                owner.Preview().SetPaintable(texture)
+            }
+            return
+        })
+    }
+
+    fn SavePdf(self) void {
+        const chooser = sit.NewFileDialog()
+        chooser.SetTitle(i18n.TrIn("singularity-photos", "Save Photo Book"))
+        chooser.SetInitialName((self.Book().Title() if self.Book().Title() != "" else i18n.TrIn("singularity-photos", "Photo Book")) + ".pdf")
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(chooser, $owner) {
+            const outcome = chooser.Save(.Some(owner.Clone()), .None)
+            var f = platform.NoFile()
+            var failure Option<values.Fault> = .None
+            while true {
+                f = outcome
+                break
+            }
+            match failure {
+                Some(e): {
+                    return
+                }
+                None: {}
+            }
+            if f.IsNull() return
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const done = owner.Book().SavePdf(cells.OrEmpty(f.GetPath())) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                discard done
+                OutputRowsToast(owner.base().Window.GetTransientFor(), i18n.Fill1(i18n.TrIn("singularity-photos", "Saved %s"), cells.OrEmpty(f.GetBasename())))
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    OutputRowsToast(owner.base().Window.GetTransientFor(), i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save the book: %s"), e.Message))
+                }
+                None: {}
+            }
+        })
+    }
+
+    fn OpenInPublish(self) void {
+        const chooser = sit.NewFileDialog()
+        chooser.SetTitle(i18n.TrIn("singularity-photos", "Save Book as Scribus Document"))
+        chooser.SetInitialName((self.Book().Title() if self.Book().Title() != "" else i18n.TrIn("singularity-photos", "Photo Book")) + ".sla")
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(chooser, $owner) {
+            const outcome = chooser.Save(.Some(owner.Clone()), .None)
+            var f = platform.NoFile()
+            var failure Option<values.Fault> = .None
+            while true {
+                f = outcome
+                break
+            }
+            match failure {
+                Some(e): {
+                    return
+                }
+                None: {}
+            }
+            if f.IsNull() return
+            var failure2 Option<values.Fault> = .None
+            while true {
+                var path = f.GetPath()
+                if !strings.EndsWith(cells.OrEmpty(path), ".sla") {
+                    path = .Some(cells.OrEmpty(path) + ".sla")
+                }
+                const got = owner.Book().SavePublish(cells.OrEmpty(path)) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                const got = appcore.LaunchUri(unported("output_book_dialog:186", "function GLib.Filename.to_uri")) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    OutputRowsToast(owner.base().Window.GetTransientFor(), i18n.Fill1(i18n.TrIn("singularity-photos", "Can't open the book: %s"), e.Message))
+                }
+                None: {}
+            }
+        })
+    }
+}
+
+fn NoBookDialog() BookDialog { BookDialog { native = .None cell = cells.NullCell<bookDialogData>() } }
+
+fn bookDialogFields() bookDialogData {
+
+    bookDialogData {
+        book = NoPhotoBookDocument()
+        preview = .None
+        pageLabel = .None
+        spinner = .None
+        current = 0
+        renderSerial = 0
+        sizeDd = NoIndexChoiceRow()
+        templateDd = NoIndexChoiceRow()
+        titleRow = .None
+        captionRow = .None
+    }
+}
+
+fn freshBookDialog() BookDialog {
+    const base = sinty.NewApplicationDialog(.None, "", 460, true)
+    BookDialog { native = .Some(base) cell = cells.NewCell(bookDialogFields()) }
+}
+
+fn NewBookDialog(parent sit.Window, files cells.List<platform.File>) BookDialog {
+    const made = freshBookDialog()
+    unported("output_book_dialog:19", "base constructor")
+    made.base().Window.SetTransientFor(parent)
+    made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Photo Book"))
+    made.base().Window.SetDefaultSize(940, 640)
+    made.SetBook(NewPhotoBookDocument(files))
+    made.Build()
+    made.Relayout()
+    made
+}

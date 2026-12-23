@@ -1,0 +1,305 @@
+package photos
+
+import sinty.cells
+import sinty.numeric
+import sinty.platform
+import sinty.samples
+import sinty.values
+
+struct TrackPoint {
+    Time i64
+    Latitude f64
+    Longitude f64
+    Elevation f64
+
+}
+
+fn ZeroTrackPoint() TrackPoint {
+    TrackPoint { Time = 0 Latitude = 0.0 Longitude = 0.0 Elevation = 0.0 }
+}
+
+fn valueTrackPoint(from Option<TrackPoint>) TrackPoint {
+    match from {
+        Some(held): held
+        None: panic("no value")
+    }
+}
+
+struct gpxTrackData {
+    points cells.List<TrackPoint>
+}
+
+struct GpxTrack implements cells.Handle<GpxTrack> {
+    cell cells.Cell<gpxTrackData>
+
+    fn Clone(self) GpxTrack { GpxTrack { cell = self.cell.Clone() } }
+
+    fn Same(self, other GpxTrack) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Points(self) cells.List<TrackPoint> { cells.Read(self.cell, fn(data gpxTrackData) cells.List<TrackPoint> { data.points.Clone() }) }
+
+    fn SetPoints(self, value cells.List<TrackPoint>) void { self.cell.Edit(fn(&data gpxTrackData) void capture(value) { data.points = value.Clone() }) }
+
+    fn Locate(self, time i64, tolerance i64, &latitude f64, &longitude f64) bool {
+        latitude = 0.0
+        longitude = 0.0
+        const n = self.Points().Size()
+        if n == 0 return false
+        if time <= self.Points().At(0).Time {
+            if self.Points().At(0).Time - time > tolerance return false
+            latitude = self.Points().At(0).Latitude
+            longitude = self.Points().At(0).Longitude
+            return true
+        }
+        if time >= self.Points().At(n - 1).Time {
+            if time - self.Points().At(n - 1).Time > tolerance return false
+            latitude = self.Points().At(n - 1).Latitude
+            longitude = self.Points().At(n - 1).Longitude
+            return true
+        }
+        var lo = 0
+        var hi = n - 1
+        while hi - lo > 1 {
+            const mid = (lo + hi) / 2
+            if self.Points().At(mid).Time <= time {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        const a = self.Points().At(lo)
+        const b = self.Points().At(hi)
+        if b.Time - a.Time > tolerance * 2 && time - a.Time > tolerance && b.Time - time > tolerance return false
+        const t = 0.0 if b.Time == a.Time else values.RealOfI64(time - a.Time) / values.RealOfI64(b.Time - a.Time)
+        latitude = a.Latitude + (b.Latitude - a.Latitude) * t
+        longitude = a.Longitude + (b.Longitude - a.Longitude) * t
+        return true
+    }
+
+    fn Tag(self, catalog Catalog, photos cells.List<PhotoRecord>, offsetSeconds i64, tolerance i64) i32 {
+        var tagged = 0
+        catalog.Begin()
+        for r in photos.Items() {
+            if r.Captured() <= 0 continue
+            const local = platform.DateTimeFromUnixLocal(r.Captured())
+            const utc = local.ToUnix() + offsetSeconds
+            var lat = 0.0
+            var lon = 0.0
+            if !self.Locate(utc, tolerance, &lat, &lon) continue
+            r.SetHasGps(true)
+            r.SetLatitude(lat)
+            r.SetLongitude(lon)
+            catalog.Save(r)
+            tagged += 1
+        }
+        catalog.Commit()
+        return tagged
+    }
+}
+
+fn NoGpxTrack() GpxTrack { GpxTrack { cell = cells.NullCell<gpxTrackData>() } }
+
+fn gpxTrackFields() gpxTrackData {
+
+    gpxTrackData {
+        points = cells.NewList<TrackPoint>(fn(value TrackPoint) TrackPoint { value }, fn(left TrackPoint, right TrackPoint) bool { false })
+    }
+}
+
+fn freshGpxTrack() GpxTrack {
+
+    GpxTrack { cell = cells.NewCell(gpxTrackFields()) }
+}
+
+fn NewGpxTrack() GpxTrack {
+    const made = freshGpxTrack()
+    made
+}
+
+fn GpxTrackParse(xml String) Result<GpxTrack, values.Fault> {
+    const track = NewGpxTrack()
+    const got = platform.NewRegex("<(?:trkpt|rtept|wpt)\\b([^>]*)>(.*?)</(?:trkpt|rtept|wpt)>", 4) else fault { return .Err(fault) }
+    const rePt = got.Clone()
+    const got2 = platform.NewRegex("lat\\s*=\\s*[\"']([-0-9.eE+]+)[\"']", 0) else fault { return .Err(fault) }
+    const reLat = got2.Clone()
+    const got3 = platform.NewRegex("lon\\s*=\\s*[\"']([-0-9.eE+]+)[\"']", 0) else fault { return .Err(fault) }
+    const reLon = got3.Clone()
+    const got4 = platform.NewRegex("<time>\\s*([^<]+?)\\s*</time>", 0) else fault { return .Err(fault) }
+    const reTime = got4.Clone()
+    const got5 = platform.NewRegex("<ele>\\s*([^<]+?)\\s*</ele>", 0) else fault { return .Err(fault) }
+    const reEle = got5.Clone()
+    var mi = platform.NoMatchInfo()
+    var pts = cells.NewList<TrackPoint>(fn(value TrackPoint) TrackPoint { value }, fn(left TrackPoint, right TrackPoint) bool { false })
+    const found = rePt.Match(xml)
+    mi = found.Clone()
+    if found.Matches() {
+        while true {
+            const attrs = mi.Fetch(1)
+            const body = mi.Fetch(2)
+            var m2 = platform.NoMatchInfo()
+            const found2 = reLat.Match(cells.OrEmpty(attrs))
+            m2 = found2.Clone()
+            if !found2.Matches() {
+                if !mi.Next() break
+                continue
+            }
+            const lat = values.ParseReal(cells.OrEmpty(m2.Fetch(1)))
+            const found3 = reLon.Match(cells.OrEmpty(attrs))
+            m2 = found3.Clone()
+            if !found3.Matches() {
+                if !mi.Next() break
+                continue
+            }
+            const lon = values.ParseReal(cells.OrEmpty(m2.Fetch(1)))
+            const found4 = reTime.Match(cells.OrEmpty(body))
+            m2 = found4.Clone()
+            if !found4.Matches() {
+                if !mi.Next() break
+                continue
+            }
+            const dt = platform.DateTimeFromIso8601(cells.OrEmpty(m2.Fetch(1)), platform.TimeZoneUtc())
+            if dt.IsNull() {
+                if !mi.Next() break
+                continue
+            }
+            var ele = 0.0
+            const found5 = reEle.Match(cells.OrEmpty(body))
+            m2 = found5.Clone()
+            if found5.Matches() {
+                ele = values.ParseReal(cells.OrEmpty(m2.Fetch(1)))
+            }
+            var made = ZeroTrackPoint()
+            made.Time = dt.ToUnix()
+            made.Latitude = lat
+            made.Longitude = lon
+            made.Elevation = ele
+            pts.Add(made)
+            if !mi.Next() break
+        }
+    }
+    for i in range(1, pts.Size(), 1) {
+        const key = pts.At(i)
+        var j = i - 1
+        while j >= 0 && pts.At(j).Time > key.Time {
+            pts.Set(j + 1, pts.At(j))
+            j -= 1
+        }
+        pts.Set(j + 1, key)
+    }
+    track.SetPoints(pts.Copy())
+    return .Ok(track)
+}
+
+struct centroidData {
+    values samples.Singles
+}
+
+struct Centroid implements cells.Handle<Centroid> {
+    cell cells.Cell<centroidData>
+
+    fn Clone(self) Centroid { Centroid { cell = self.cell.Clone() } }
+
+    fn Same(self, other Centroid) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Values(self) samples.Singles { cells.Read(self.cell, fn(data centroidData) samples.Singles { data.values.Clone() }) }
+
+    fn SetValues(self, value samples.Singles) void { self.cell.Edit(fn(&data centroidData) void capture(value) { data.values = value.Clone() }) }
+}
+
+fn NoCentroid() Centroid { Centroid { cell = cells.NullCell<centroidData>() } }
+
+fn centroidFields() centroidData {
+
+    centroidData {
+        values = samples.NoSingles()
+    }
+}
+
+fn freshCentroid() Centroid {
+
+    Centroid { cell = cells.NewCell(centroidFields()) }
+}
+
+fn NewCentroid() Centroid {
+    const made = freshCentroid()
+    made
+}
+
+fn Distance(a samples.Singles, b samples.Singles) f64 {
+    if a.Size() == 0 || a.Size() != b.Size() return numeric.MaxReal()
+    var s = 0.0
+    for i in range(0, a.Size(), 1) {
+        const d = values.Single(a.At(i) - b.At(i))
+        s += d * d
+    }
+    return numeric.Sqrt(s)
+}
+
+fn Cluster(catalog Catalog, threshold f64) i32 {
+    var assigned = 0
+    const centroids = cells.LongMap<Centroid>(fn(value Centroid) Centroid { value.Clone() })
+    const counts = cells.LongMap<i32>(fn(value i32) i32 { value })
+    const confirmedPeople = cells.LongSet()
+    for f in catalog.Faces().Values().Items() {
+        if f.PersonId() != 0 && f.Confirmed() {
+            discard confirmedPeople.Add(f.PersonId())
+        }
+    }
+    for f2 in catalog.Faces().Values().Items() {
+        if f2.PersonId() == 0 || f2.Descriptor().Size() == 0 continue
+        if confirmedPeople.Has(f2.PersonId()) && !f2.Confirmed() continue
+        if !centroids.Has(f2.PersonId()) {
+            const fresh = NewCentroid()
+            fresh.SetValues(samples.NewSingles(f2.Descriptor().Size()))
+            centroids.Set(f2.PersonId(), fresh.Clone())
+            counts.Set(f2.PersonId(), 0)
+        }
+        const c = values.ValueOr<Centroid>(centroids.Get(f2.PersonId()), NoCentroid()).Values().Copy()
+        if c.Size() != f2.Descriptor().Size() continue
+        for i in range(0, c.Size(), 1) {
+            c.Set(i, values.Single(c.At(i) + f2.Descriptor().At(i)))
+        }
+        counts.Set(f2.PersonId(), values.ValueOr<i32>(counts.Get(f2.PersonId()), 0) + 1)
+    }
+    for key in centroids.Keys().Items() {
+        const entry = centroids.At(key)
+        const n = values.ValueOr<i32>(counts.Get(key), 0)
+        for i in range(0, entry.Values().Size(), 1) {
+            entry.Values().Set(i, values.Single(entry.Values().At(i) / f64.From(n)))
+        }
+    }
+    catalog.Begin()
+    for f3 in catalog.Faces().Values().Copy().Items() {
+        if f3.PersonId() != 0 || f3.Rejected() || f3.Descriptor().Size() == 0 continue
+        var best i64 = 0
+        var bestD = threshold
+        for key2 in centroids.Keys().Items() {
+            const entry2 = centroids.At(key2)
+            const d = Distance(f3.Descriptor(), entry2.Values())
+            if d < bestD {
+                bestD = d
+                best = key2
+            }
+        }
+        if best == 0 {
+            const p = catalog.CreatePerson("")
+            best = p.IdValue()
+            const fresh = NewCentroid()
+            fresh.SetValues(f3.Descriptor().Copy())
+            centroids.Set(best, fresh.Clone())
+            counts.Set(best, 1)
+        }
+        catalog.SetFacePerson(f3, best)
+        assigned += 1
+    }
+    catalog.Commit()
+    return assigned
+}

@@ -1,0 +1,315 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+import texts
+
+/// One tag of an EXIF block.
+struct exifEntry implements col.Cloner<exifEntry> {
+    Tag i32
+    Kind i32
+    Count i32
+    Data num.Octets
+
+    fn Clone(self) exifEntry { exifEntry { Tag = self.Tag Kind = self.Kind Count = self.Count Data = self.Data.Slice(0, self.Data.Len()) } }
+}
+
+/// The tags of one directory of an EXIF block, sorted when they are written.
+struct exifList {
+    items col.Vec<exifEntry>
+
+    fn add(&self, tag i32, kind i32, count i32, $data num.Octets) void {
+        self.items.Push(exifEntry { Tag = tag Kind = kind Count = count Data = data })
+    }
+
+    fn ascii(&self, tag i32, value String) void {
+        if gio.StrStrip(value) == "" return
+        var bytes = octetsOfText(value)
+        bytes.Push(0)
+        const count = bytes.Len()
+        self.add(tag, 2, count, $bytes)
+    }
+
+    fn short(&self, tag i32, value i32) void {
+        var bytes = num.NewOctets(0)
+        pushLe16(&bytes, value)
+        self.add(tag, 3, 1, $bytes)
+    }
+
+    fn long(&self, tag i32, value i64) void {
+        var bytes = num.NewOctets(0)
+        pushLe32(&bytes, value)
+        self.add(tag, 4, 1, $bytes)
+    }
+
+    fn rationals(&self, tag i32, values [f64], signed bool) void {
+        var bytes = num.NewOctets(0)
+        var count = 0
+        for value in values {
+            pushFraction(&bytes, value, signed)
+            count += 1
+        }
+        self.add(tag, if signed { 10 } else { 5 }, count, $bytes)
+    }
+
+    fn size(self) i32 {
+        var bytes = 2 + self.items.Len() * 12 + 4
+        self.items.Each(fn(_index i32, entry exifEntry) void capture(&bytes) {
+            if entry.Data.Len() > 4 { bytes += evenSize(entry.Data.Len()) }
+        })
+        bytes
+    }
+
+    fn sort(&self) void {
+        var at = 1
+        while at < self.items.Len() {
+            var place = at
+            while place > 0 && col.At(self.items, place - 1).Tag > col.At(self.items, place).Tag {
+                const upper = col.At(self.items, place - 1)
+                const lower = col.At(self.items, place)
+                self.items.Put(place - 1, $lower)
+                self.items.Put(place, $upper)
+                place -= 1
+            }
+            at += 1
+        }
+    }
+
+    fn write(&self, &out num.Octets, start i32) void {
+        self.sort()
+        const count = self.items.Len()
+        pushLe16(&out, count)
+        const dataAt = start + 2 + count * 12 + 4
+        var extra = num.NewOctets(0)
+        for index in range(0, count, 1) {
+            const entry = col.At(self.items, index)
+            pushLe16(&out, entry.Tag)
+            pushLe16(&out, entry.Kind)
+            pushLe32(&out, wide(entry.Count))
+            const size = entry.Data.Len()
+            if size > 4 {
+                pushLe32(&out, wide(dataAt + extra.Len()))
+                appendOctets(&extra, entry.Data)
+                if size % 2 == 1 { extra.Push(0) }
+                continue
+            }
+            appendOctets(&out, entry.Data)
+            for _pad in range(size, 4, 1) { out.Push(0) }
+        }
+        pushLe32(&out, 0)
+        appendOctets(&out, extra)
+    }
+}
+
+fn newExifList() exifList { exifList { items = col.NewVec<exifEntry>() } }
+
+fn pushFraction(&out num.Octets, value f64, signed bool) void {
+    if !signed && value > 0.0 && value < 1.0 && num.Abs(1.0 / value - num.Round(1.0 / value)) < 0.000001 {
+        pushLe32(&out, 1)
+        pushLe32(&out, num.Int64(num.Round(1.0 / value)))
+        return
+    }
+    const size = num.Abs(value)
+    var below i64 = 1
+    var scale = 1.0
+    while below < 1000000 && num.Abs(size * scale - num.Floor(size * scale)) > 0.000001 && size * scale * 10.0 < 2147483647.0 {
+        below *= 10
+        scale *= 10.0
+    }
+    pushLe32(&out, num.Int64(num.Round(value * scale)) & 4294967295)
+    pushLe32(&out, below)
+}
+
+fn exifDate(date gio.DateTime) String { dateText(date, "%Y:%m:%d %H:%M:%S") }
+
+fn dateText(date gio.DateTime, pattern String) String {
+    const made = date.Format(pattern) else { return "" }
+    made
+}
+
+/// Splits a coordinate into degrees, minutes and seconds.
+fn degreesOf(value f64) [3]f64 {
+    const size = num.Abs(value)
+    const degrees = num.Floor(size)
+    const minutes = num.Floor((size - degrees) * 60.0)
+    const seconds = num.Round(((size - degrees) * 60.0 - minutes) * 60.0 * 1000.0) / 1000.0
+    [degrees, minutes, seconds]
+}
+
+/// Writes the EXIF block of an exported picture.
+fn ExifTiff(m PhotoMetadata, width i32, height i32, ppi i32, camera bool, location bool, rights bool) num.Octets {
+    var main = newExifList()
+    var exif = newExifList()
+    var gps = newExifList()
+    if camera {
+        main.ascii(271, m.Make)
+        main.ascii(272, m.Model)
+    }
+    main.short(274, 1)
+    main.rationals(282, [num.Real(ppi)], false)
+    main.rationals(283, [num.Real(ppi)], false)
+    main.short(296, 2)
+    main.ascii(305, "Singularity Photos")
+    peek(gio.NewDateTimeNowLocal(), fn(date gio.DateTime) void capture(&main) { main.ascii(306, exifDate(date)) })
+    if rights {
+        main.ascii(315, m.Creator)
+        main.ascii(33432, m.Copyright)
+    }
+    if camera { addCamera(&exif, m) }
+    exif.add(36864, 7, 4, octetsOfText("0232"))
+    peek(m.DateTaken, fn(date gio.DateTime) void capture(&exif) { exif.ascii(36867, exifDate(date)) })
+    exif.long(40962, wide(width))
+    exif.long(40963, wide(height))
+    if location && m.HasGps {
+        gps.add(0, 1, 4, octetsOfInts([2, 3, 0, 0]))
+        gps.ascii(1, if m.Latitude >= 0.0 { "N" } else { "S" })
+        const latitude = degreesOf(m.Latitude)
+        const longitude = degreesOf(m.Longitude)
+        gps.rationals(2, latitude, false)
+        gps.ascii(3, if m.Longitude >= 0.0 { "E" } else { "W" })
+        gps.rationals(4, longitude, false)
+        gps.add(5, 1, 1, octetsOfInts([if m.Altitude < 0.0 { 1 } else { 0 }]))
+        gps.rationals(6, [num.Abs(m.Altitude)], false)
+    }
+    joinExif(&main, &exif, &gps)
+}
+
+fn addCamera(&exif exifList, m PhotoMetadata) void {
+    if m.ExposureTime > 0.0 { exif.rationals(33434, [m.ExposureTime], false) }
+    if m.Aperture > 0.0 { exif.rationals(33437, [m.Aperture], false) }
+    if m.Iso > 0 { exif.short(34855, num.MinInt(m.Iso, 65535)) }
+    if m.ExposureBias != 0.0 { exif.rationals(37380, [m.ExposureBias], true) }
+    exif.short(37385, if m.FlashFired { 1 } else { 0 })
+    if m.FocalLength > 0.0 { exif.rationals(37386, [m.FocalLength], false) }
+    if m.FocalLength35 > 0.0 { exif.short(41989, num.RoundInt(m.FocalLength35)) }
+    exif.ascii(42033, m.Serial)
+    exif.ascii(42036, m.Lens)
+}
+
+fn joinExif(&main exifList, &exif exifList, &gps exifList) num.Octets {
+    const places = if gps.items.Len() > 0 { 2 } else { 1 }
+    const exifAt = 8 + main.size() + places * 12
+    const gpsAt = exifAt + exif.size()
+    main.long(34665, wide(exifAt))
+    if places == 2 { main.long(34853, wide(gpsAt)) }
+    var out = octetsOfInts([73, 73, 42, 0])
+    pushLe32(&out, 8)
+    main.write(&out, 8)
+    exif.write(&out, exifAt)
+    if places == 2 { gps.write(&out, gpsAt) }
+    out
+}
+
+/// Returns an EXIF block as the content of a JPEG segment.
+fn ExifSegment(tiff num.Octets) num.Octets {
+    var out = octetsOfText("Exif")
+    out.Push(0)
+    out.Push(0)
+    appendOctets(&out, tiff)
+    out
+}
+
+/// What an exported picture says of itself: an EXIF block, an XMP packet and a colour profile.
+struct EmbeddedMetadata {
+    ExifTiff num.Octets
+    Xmp String
+    Icc num.Octets
+}
+
+fn NewEmbeddedMetadata() EmbeddedMetadata { EmbeddedMetadata { ExifTiff = num.NewOctets(0) Xmp = "" Icc = num.NewOctets(0) } }
+
+fn setFilled(&x XmpPacket, ns String, prefix String, name String, value String) void {
+    if value != "" { x.SetSimple(ns, prefix, name, value) }
+}
+
+fn setFilledLang(&x XmpPacket, name String, value String) void {
+    if value != "" { x.SetLangAlt(nsDc(), "dc", name, value) }
+}
+
+fn setFilledList(&x XmpPacket, ns String, prefix String, name String, kind String, values texts.List) void {
+    if values.Len() > 0 { x.SetList(ns, prefix, name, kind, values) }
+}
+
+fn oneText(value String) texts.List {
+    var made = texts.NewList()
+    if value != "" { made.Append(text.Copy(value)) }
+    made
+}
+
+/// Builds what is written into an exported picture. The mode is all, all-but-camera-location, copyright or none.
+fn BuildEmbedded(m PhotoMetadata, mode String, width i32, height i32, ppi i32) EmbeddedMetadata {
+    var made = NewEmbeddedMetadata()
+    if mode == "none" return made
+    const all = mode == "all"
+    made.ExifTiff = ExifTiff(m, width, height, ppi, all, all, true)
+    var x = NewXmpPacket()
+    setFilledList(&x, nsDc(), "dc", "creator", "Seq", oneText(m.Creator))
+    setFilledLang(&x, "rights", m.Copyright)
+    setFilled(&x, nsPhotoshop(), "photoshop", "Credit", m.Credit)
+    if all || mode == "all-but-camera-location" {
+        setFilledLang(&x, "title", m.Title)
+        setFilledLang(&x, "description", m.Caption)
+        setFilled(&x, nsPhotoshop(), "photoshop", "Headline", m.Headline)
+        setFilledList(&x, nsDc(), "dc", "subject", "Bag", m.Keywords)
+        setFilledList(&x, nsLr(), "lr", "hierarchicalSubject", "Bag", m.HierarchicalKeywords)
+        if m.Rating != 0 { x.SetSimple(nsXmp(), "xmp", "Rating", IntText(m.Rating)) }
+        setFilled(&x, nsXmp(), "xmp", "Label", m.Label)
+    }
+    if all { embedPlaceAndCamera(&x, m) }
+    if mode != "copyright" {
+        peek(m.DateTaken, fn(date gio.DateTime) void capture(&x) {
+            x.SetSimple(nsExif(), "exif", "DateTimeOriginal", dateText(date, "%Y-%m-%dT%H:%M:%S"))
+        })
+    }
+    if all && m.HasGps {
+        x.SetSimple(nsExif(), "exif", "GPSLatitude", GpsCoordinate(m.Latitude, true))
+        x.SetSimple(nsExif(), "exif", "GPSLongitude", GpsCoordinate(m.Longitude, false))
+    }
+    x.SetSimple(nsXmp(), "xmp", "CreatorTool", "Singularity Photos")
+    made.Xmp = x.Serialize()
+    made
+}
+
+fn embedPlaceAndCamera(&x XmpPacket, m PhotoMetadata) void {
+    setFilled(&x, nsPhotoshop(), "photoshop", "City", m.City)
+    setFilled(&x, nsPhotoshop(), "photoshop", "State", m.State)
+    setFilled(&x, nsPhotoshop(), "photoshop", "Country", m.Country)
+    setFilled(&x, nsIptc(), "Iptc4xmpCore", "CountryCode", m.CountryCode)
+    setFilled(&x, nsIptc(), "Iptc4xmpCore", "Location", m.Location)
+    setFilled(&x, nsTiff(), "tiff", "Make", m.Make)
+    setFilled(&x, nsTiff(), "tiff", "Model", m.Model)
+    setFilled(&x, nsAux(), "aux", "Lens", m.Lens)
+    if m.ExposureTime > 0.0 {
+        const time = if m.ExposureTime < 1.0 { PrintfInt("1/%d", num.RoundInt(1.0 / m.ExposureTime)) } else { PrintfReal("%.17g", m.ExposureTime) }
+        x.SetSimple(nsExif(), "exif", "ExposureTime", time)
+    }
+    if m.Aperture > 0.0 { x.SetSimple(nsExif(), "exif", "FNumber", PrintfInt("%d/10", num.RoundInt(m.Aperture * 10.0))) }
+    if m.Iso > 0 { x.SetList(nsExif(), "exif", "ISOSpeedRatings", "Seq", oneText(IntText(m.Iso))) }
+    if m.FocalLength > 0.0 { x.SetSimple(nsExif(), "exif", "FocalLength", PrintfInt("%d/10", num.RoundInt(m.FocalLength * 10.0))) }
+}
+
+/// Returns an XMP packet as the content of a JPEG segment.
+fn XmpSegment(xmp String) num.Octets {
+    var out = octetsOfText("http://ns.adobe.com/xap/1.0/")
+    out.Push(0)
+    appendOctets(&out, octetsOfText(xmp))
+    out
+}
+
+/// Puts segments after the header of a JPEG file; empty ones and those too long for a segment are left out.
+fn InjectJpeg(jpeg num.Octets, segments col.Vec<num.Octets>) num.Octets {
+    if jpeg.Len() < 4 || jpeg.At(0) != 255 || jpeg.At(1) != 216 return jpeg.Slice(0, jpeg.Len())
+    var start = 2
+    if jpeg.At(2) == 255 && jpeg.At(3) == 224 && jpeg.Len() > 6 { start = 4 + jpeg.At(4) * 256 + jpeg.At(5) }
+    var out = jpeg.Slice(0, start)
+    segments.Each(fn(_index i32, segment num.Octets) void capture(&out) {
+        const size = segment.Len() + 2
+        if size == 2 || size > 65535 return
+        appendOctets(&out, octetsOfInts([255, 225, size / 256, size % 256]))
+        appendOctets(&out, segment)
+    })
+    appendOctets(&out, jpeg.Slice(start, jpeg.Len() - start))
+    out
+}

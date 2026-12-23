@@ -1,0 +1,121 @@
+format foundation.lock/v1
+root photos.model 0.1.0
+target linux
+package dbus 0.1.7 sha256:25269c27c5f76323607590ef1781a14d384abccc4a730af50662b12210677e33 registry foundation
+package dirwatch 0.1.1 sha256:328f2788933a3fd132e2ba1f668ab70f4ef3bf394652afbbde0ec46b57148b87 registry foundation
+package gvariant 0.1.0 sha256:6de2c087fd8ac6aabe8d37d7dd351dd8505e810bab2d8396795822b7928d3902 registry foundation
+package gvdb 0.1.0 sha256:3ead2e71848fea0c353acf650ba47bbcc084c1e0f31e223a825b34e8041bc606 registry foundation
+package keyfile 0.1.0 sha256:adebcc0ca465c69ffb0e6fcbbbf395b716f3866085805a340e6582ceefa28a26 registry foundation
+package linux 0.2.20 sha256:887a0da74bf6ea129168806b16dbd9c2d13f0626cb306fba11c3186c1b7be5ba registry foundation
+package photos.engine 0.1.0 sha256:0e897ffd90eb49084028bf32734856f270e3789843e186c27c9873b611e26ea5 path ../engine
+package reals 0.1.5 sha256:d3367b4b3f477dd2f021b2acf5dca46ae6a6b8dfa79ae07d300cbed926de5551 registry foundation
+package sinty.cells 0.1.0 sha256:fc2eae4baf76e01be8b1dd796690ed2b8344b3a513c69aaa4af1f320a4bdbde1 path ../../libsinty-own/repo/cells
+package sinty.collections 0.1.2 sha256:88bdbf198127a2d81d8f094c2f9847a64dd219dced83d58aefc0b7ada103f95e registry foundation
+package sinty.drawing 0.1.0 sha256:b71b0212036945c24b7be6a0ab323f0e1c4efd29264a00514d3451d6326ad444 path ../../libsinty-own/repo/drawing
+package sinty.fibers 0.1.0 sha256:e531a3a8e0a451733eb8ee28b78a232c2a8f5dc43b26d3bce1e80c7021c05e21 path ../../libsinty-own/repo/fibers
+package sinty.i18n 0.1.6 sha256:cd6e3844209dcfeaba6bf28a55784959575fb885d955b1084669dc585afbebbe path ../../libsinty-own/repo/i18n
+package sinty.imaging 0.1.2 sha256:5570464106507a1151f090c10197a92a28d28640ed7bbcecb85fd3a3aab3ddde path ../../libsinty-own/repo/imaging
+package sinty.iride 0.1.0 sha256:7aba9b49f49afe30cc9bd9a90ac1a45025cb9e1d145fc317c4a359046afb8f97 registry foundation
+package sinty.json 0.1.4 sha256:72c84bfb81a2cfba6cd2f069fd92175659d794d2c9907fa65f4947e1781dd249 path ../../libsinty-own/repo/json
+package sinty.jsondoc 0.1.0 sha256:ef1e2a885c26eca42bda2da79ac696dc80c5cbf657a9835965d89ec3be98f404 path ../../libsinty-own/repo/jsondoc
+package sinty.numeric 0.1.4 sha256:b4f5f65f4086dd9f9505bfbe0623ac03f3bf4d1f3fe36dc3086aebcedcb276c8 path ../../libsinty-own/repo/numeric
+package sinty.platform 0.1.0 sha256:e44971b7a1294550cba0203e0d8ceeb4e46a2bf08a400e91c23de300a9032945 path ../../libsinty-own/repo/platform
+package sinty.rasters 0.1.0 sha256:78e5ebd0705d80b71a5bb5df0a8c345ffe4d0e15fe2a92c353ccef2bf5687612 path ../../libsinty-own/repo/rasters
+package sinty.samples 0.1.0 sha256:c865eedd768538c678bdfeff5fbb286684c3b0321c78d02a02c595b8242c71e4 path ../../libsinty-own/repo/samples
+package sinty.values 0.1.0 sha256:362b9f7d388845e171390a435b25b39624263fb7b1217b5b0d131b113cc73553 path ../../libsinty-own/repo/values
+package sinty.xmldoc 0.1.0 sha256:d05f308b816d45be4977330a6b992c97e6fb563e691e087827a7dfa5f0aeddc7 path ../../libsinty-own/repo/xmldoc
+package sit 1.0.0 sha256:8bf086532cd83d5e87a7621d0c4b5d7753a3a308b398659058aca41e3cad2ac3 path ../../libsinty-own/sit/foundation/sit
+package sit.gio 1.0.0 sha256:7f70e43619bac04bfd487f89e517dbce3ea1b61f463871d8d6dfb4a2694a3142 path ../../libsinty-own/sit/foundation/gio
+package sit.glib 0.1.18 sha256:e29d3cd0dbca3ffbefb05885ba12e85ca0a880a9d28b9ea2beff51fd36a422a2 registry foundation
+package sit.gobject 0.1.10 sha256:c3f414005c9208f8a83c2671124ca4637b25c8c68d4a5a5d1f971ed3d592407a registry foundation
+package sit.layout 0.1.0 sha256:755b738ed473fac85beeff69093ee53ebec8cef7182572b6d2e0eee2c7ef0970 path ../../libsinty-own/sit/foundation/layout
+package texts 0.1.15 sha256:961d67d441c18041d282dbe616d643eba360eaa2ec1671c8c41671858d9e9abe registry foundation
+edge dbus gvariant
+edge dirwatch linux
+edge dirwatch texts
+edge gvariant reals
+edge gvariant texts
+edge gvdb gvariant
+edge gvdb texts
+edge keyfile reals
+edge keyfile texts
+edge linux texts
+edge photos.engine sinty.collections
+edge photos.engine sinty.i18n
+edge photos.engine sinty.imaging
+edge photos.engine sinty.json
+edge photos.engine sinty.numeric
+edge photos.engine sinty.xmldoc
+edge photos.engine sit
+edge photos.engine sit.gio
+edge photos.engine texts
+edge photos.model photos.engine
+edge photos.model sinty.cells
+edge photos.model sinty.collections
+edge photos.model sinty.drawing
+edge photos.model sinty.fibers
+edge photos.model sinty.i18n
+edge photos.model sinty.imaging
+edge photos.model sinty.jsondoc
+edge photos.model sinty.numeric
+edge photos.model sinty.platform
+edge photos.model sinty.rasters
+edge photos.model sinty.samples
+edge photos.model sinty.values
+edge photos.model sit
+edge photos.model sit.gio
+edge photos.model texts
+edge sinty.cells sinty.collections
+edge sinty.cells texts
+edge sinty.drawing sinty.cells
+edge sinty.drawing sinty.imaging
+edge sinty.drawing sinty.numeric
+edge sinty.drawing sinty.values
+edge sinty.drawing sit
+edge sinty.fibers sit
+edge sinty.i18n texts
+edge sinty.imaging sinty.i18n
+edge sinty.imaging sinty.numeric
+edge sinty.imaging sit
+edge sinty.imaging sit.gio
+edge sinty.imaging texts
+edge sinty.json sinty.collections
+edge sinty.jsondoc sinty.cells
+edge sinty.jsondoc sinty.json
+edge sinty.jsondoc sinty.values
+edge sinty.numeric reals
+edge sinty.platform keyfile
+edge sinty.platform sinty.cells
+edge sinty.platform sinty.values
+edge sinty.platform sinty.xmldoc
+edge sinty.platform sit.gio
+edge sinty.platform texts
+edge sinty.rasters sinty.cells
+edge sinty.rasters sinty.imaging
+edge sinty.rasters sinty.numeric
+edge sinty.rasters sinty.platform
+edge sinty.rasters sinty.samples
+edge sinty.rasters sinty.values
+edge sinty.rasters sit
+edge sinty.samples sinty.cells
+edge sinty.values sinty.cells
+edge sit dbus
+edge sit gvariant
+edge sit reals
+edge sit sinty.collections
+edge sit sinty.iride
+edge sit sit.gio
+edge sit sit.layout
+edge sit texts
+edge sit.gio dbus
+edge sit.gio dirwatch
+edge sit.gio gvariant
+edge sit.gio gvdb
+edge sit.gio keyfile
+edge sit.gio linux
+edge sit.gio reals
+edge sit.gio sinty.collections
+edge sit.gio sit.glib
+edge sit.gio sit.gobject
+edge sit.gio texts
+edge sit.gobject sit.glib

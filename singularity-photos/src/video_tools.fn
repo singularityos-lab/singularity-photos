@@ -1,0 +1,347 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.rasters
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct videoInfoData {
+    duration i64
+    width i32
+    height i32
+    hasAudio bool
+    hasVideo bool
+}
+
+struct VideoInfo implements cells.Handle<VideoInfo> {
+    cell cells.Cell<videoInfoData>
+
+    fn Clone(self) VideoInfo { VideoInfo { cell = self.cell.Clone() } }
+
+    fn Same(self, other VideoInfo) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Duration(self) i64 { cells.Read(self.cell, fn(data videoInfoData) i64 { data.duration }) }
+
+    fn SetDuration(self, value i64) void { self.cell.Edit(fn(&data videoInfoData) void capture(value) { data.duration = value }) }
+
+    fn Width(self) i32 { cells.Read(self.cell, fn(data videoInfoData) i32 { data.width }) }
+
+    fn SetWidth(self, value i32) void { self.cell.Edit(fn(&data videoInfoData) void capture(value) { data.width = value }) }
+
+    fn Height(self) i32 { cells.Read(self.cell, fn(data videoInfoData) i32 { data.height }) }
+
+    fn SetHeight(self, value i32) void { self.cell.Edit(fn(&data videoInfoData) void capture(value) { data.height = value }) }
+
+    fn HasAudio(self) bool { cells.Read(self.cell, fn(data videoInfoData) bool { data.hasAudio }) }
+
+    fn SetHasAudio(self, value bool) void { self.cell.Edit(fn(&data videoInfoData) void capture(value) { data.hasAudio = value }) }
+
+    fn HasVideo(self) bool { cells.Read(self.cell, fn(data videoInfoData) bool { data.hasVideo }) }
+
+    fn SetHasVideo(self, value bool) void { self.cell.Edit(fn(&data videoInfoData) void capture(value) { data.hasVideo = value }) }
+}
+
+fn NoVideoInfo() VideoInfo { VideoInfo { cell = cells.NullCell<videoInfoData>() } }
+
+fn videoInfoFields() videoInfoData {
+
+    videoInfoData {
+        duration = 0
+        width = 0
+        height = 0
+        hasAudio = false
+        hasVideo = false
+    }
+}
+
+fn freshVideoInfo() VideoInfo {
+
+    VideoInfo { cell = cells.NewCell(videoInfoFields()) }
+}
+
+fn NewVideoInfo() VideoInfo {
+    const made = freshVideoInfo()
+    made
+}
+
+@threadlocal
+var demotedKept bool = false
+
+fn Demoted() bool { demotedKept.With(fn(value bool) bool { value }) }
+
+fn SetDemoted(fresh bool) void {
+    demotedKept.Edit(fn(&value bool) void capture(fresh) { value = fresh })
+}
+
+fn Ensure() void {
+    if !unported("output_video_tools:18", "function Gst.is_initialized") {
+        var none = cells.NullList<String>()
+        unported("output_video_tools:20", "function Gst.init")
+    }
+    PreferSoftware()
+}
+
+fn PreferSoftware() void {
+    if Demoted() || cells.IsText(values.EnvironmentText("SINGULARITY_PHOTOS_HW_VIDEO"), "1") return
+    SetDemoted(true)
+    const registry = unported("output_video_tools:28", "function Gst.Registry.get")
+    for plugin in cells.TextsOf(["va", "vaapi", "nvcodec", "v4l2codecs", "qsv"]).Items() {
+        for feature in unported("output_video_tools:30", "call Gst.Registry.get_feature_list_by_plugin on Gst.Registry").Items() {
+            unported("output_video_tools:30", "call Gst.PluginFeature.set_rank on Gst.PluginFeature")
+        }
+    }
+}
+
+fn DecodePipeline(file platform.File, maxSide i32, &sink Unported_Gst_App_Sink) Result<Unported_Gst_Pipeline, values.Fault> {
+    Ensure()
+    const caps = ",width=[1," + format.I32(maxSide) + "],height=[1," + format.I32(maxSide) + "],pixel-aspect-ratio=1/1" if maxSide > 0 else ""
+    const pipe = unported("output_video_tools:37", "cast from Gst.Element? to Gst.Pipeline")
+    unported("output_video_tools:39", "call GLib.Object.set on Gst.Element?")
+    sink = unported("output_video_tools:40", "cast from Gst.Element? to Gst.App.Sink")
+    return .Ok(pipe)
+}
+
+fn SampleToImage(sample Unported_Gst_Sample) rasters.FloatImage {
+    const caps = unported("output_video_tools:45", "call Gst.Sample.get_caps on Gst.Sample")
+    const buffer = unported("output_video_tools:46", "call Gst.Sample.get_buffer on Gst.Sample")
+    if caps.IsNone() || buffer.IsNone() return rasters.NoFloatImage()
+    const info = unported("output_video_tools:48", "new Gst.Video.Info (Gst.Video.Info)")
+    if !unported("output_video_tools:49", "call Gst.Video.Info.from_caps on Gst.Video.Info") return rasters.NoFloatImage()
+    var map = unported("", "no empty value for Gst.MapInfo")
+    if !unported("output_video_tools:51", "call Gst.Buffer.map on Gst.Buffer?") return rasters.NoFloatImage()
+    const img = rasters.FloatImageFromRgba8(unported("output_video_tools:52", "member Gst.MapInfo.data of Gst.MapInfo"), unported("output_video_tools:52", "member Gst.Video.Info.width of Gst.Video.Info"), unported("output_video_tools:52", "member Gst.Video.Info.height of Gst.Video.Info"), unported("output_video_tools:52", "index on int"), true, true)
+    unported("output_video_tools:53", "call Gst.Buffer.unmap on Gst.Buffer?")
+    model.FromLinearSrgb(img)
+    return img
+}
+
+fn WaitState(pipe Unported_Gst_Pipeline, &error Option<String>) bool {
+    error = .None
+    var stateValue = unported("", "no empty value for Gst.State")
+    var pending = unported("", "no empty value for Gst.State")
+    const ret = unported("output_video_tools:61", "call Gst.Element.get_state on Gst.Pipeline")
+    if ret.Same(unported("output_video_tools:62", "enum value Gst.StateChangeReturn.FAILURE")) || ret.Same(unported("output_video_tools:62", "enum value Gst.StateChangeReturn.ASYNC")) {
+        const msg = unported("output_video_tools:63", "call Gst.Bus.pop_filtered on Gst.Bus")
+        if !msg.IsNone() {
+            var e = values.NoFault()
+            var debug Option<String> = .None
+            unported("output_video_tools:67", "call Gst.Message.parse_error on Gst.Message?")
+            error = .Some(strings.Copy(e.Message))
+        } else {
+            error = .Some(i18n.TrIn("singularity-photos", "Couldn't open the video"))
+        }
+        return false
+    }
+    return true
+}
+
+fn Poster(file platform.File, seconds f64, maxSide i32) Result<rasters.FloatImage, values.Fault> {
+    var sink Unported_Gst_App_Sink_ = .None
+    var result Unported_Gst_App_Sink = unported("", "no empty value for Gst.App.Sink")
+    const got = DecodePipeline(file, 0, &result) else fault { return .Err(fault) }
+    sink = .Some(result)
+    const pipe = got
+    unported("output_video_tools:80", "call GLib.Object.set on Gst.App.Sink?")
+    unported("output_video_tools:81", "call GLib.Object.set on Gst.App.Sink?")
+    unported("output_video_tools:82", "call Gst.Element.set_state on Gst.Pipeline")
+    var chosen Unported_Gst_Sample_ = .None
+    const target = values.LongOfF64(unported("output_video_tools:84", "operator * on double and Gst.ClockTimeDiff"))
+    while true {
+        const sample = unported("output_video_tools:86", "emission of Gst.App.Sink.try_pull_sample")
+        if sample.IsNull() break
+        chosen = .Some(sample)
+        const buffer = unported("output_video_tools:89", "call Gst.Sample.get_buffer on Gst.Sample")
+        if !buffer.IsNone() && !unported("output_video_tools:90", "member Gst.Buffer.pts of Gst.Buffer?").Same(unported("output_video_tools:90", "constant Gst.CLOCK_TIME_NONE")) && unported("output_video_tools:90", "cast from Gst.ClockTime to int64") >= target break
+    }
+    var error Option<String> = .None
+    const msg = unported("output_video_tools:93", "call Gst.Bus.pop_filtered on Gst.Bus")
+    if !msg.IsNone() {
+        var e = values.NoFault()
+        var debug Option<String> = .None
+        unported("output_video_tools:97", "call Gst.Message.parse_error on Gst.Message?")
+        error = .Some(strings.Copy(e.Message))
+    }
+    const img = SampleToImage(values.Must(chosen)) if !chosen.IsNone() else rasters.NoFloatImage()
+    unported("output_video_tools:101", "call Gst.Element.set_state on Gst.Pipeline")
+    if img.IsNull() {
+        return .Err(values.NewFault("GLib.IOError.FAILED", cells.Or(error, i18n.TrIn("singularity-photos", "The video has no picture"))))
+    }
+    return .Ok(img.ScaledToFit(maxSide) if maxSide > 0 else img.Clone())
+}
+
+fn PosterCache(file platform.File) platform.File {
+    return platform.FileForPath(values.JoinPath([values.UserCacheDirectory(), "singularity-photos", "posters", platform.ComputeForText(platform.ChecksumType.Sha256, file.GetUri()) + ".png"]))
+}
+
+fn CachedPoster(file platform.File, maxSide i32) platform.File {
+    const cache = PosterCache(file)
+    var failure Option<values.Fault> = .None
+    while true {
+        if cache.QueryExists() {
+            const got = platform.QueryInfo(cache, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const ci = got.Clone()
+            const got2 = platform.QueryInfo(file, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const vi = got2.Clone()
+            if ci.GetModificationDateTime().Compare(vi.GetModificationDateTime()) >= 0 return cache
+        }
+        const got = Poster(file, 0.5, maxSide) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const img = got.Clone()
+        discard values.MakeDirectories(cells.OrEmpty(cache.GetParent().GetPath()))
+        const done = values.WriteFile(cells.OrEmpty(cache.GetPath()) + ".part", EncodePng(model.ToSrgbEncoded(img), 8, values.NewOctets(0), values.NewOctets(0), "", 72)) else fault {
+            failure = .Some(fault)
+            break
+        }
+        discard done
+        discard values.RenameFile(cells.OrEmpty(cache.GetPath()) + ".part", cells.OrEmpty(cache.GetPath()))
+        return cache
+    }
+    match failure {
+        Some(e): {
+            return platform.NoFile()
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn Probe(file platform.File) Result<VideoInfo, values.Fault> {
+    Ensure()
+    const pipe = unported("output_video_tools:131", "new Gst.Pipeline (Gst.Pipeline)")
+    const src = unported("output_video_tools:132", "function Gst.ElementFactory.make")
+    if src.IsNone() {
+        return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-photos", "GStreamer is not complete on this system")))
+    }
+    unported("output_video_tools:134", "call GLib.Object.set on Gst.Element?")
+    unported("output_video_tools:135", "call Gst.Bin.add on Gst.Pipeline")
+    const info = NewVideoInfo()
+    unported("output_video_tools:137", "signal Gst.Element.pad_added")
+    unported("output_video_tools:153", "call Gst.Element.set_state on Gst.Pipeline")
+    var error Option<String> = .None
+    const ok = WaitState(pipe, &error)
+    if ok {
+        unported("output_video_tools:156", "call Gst.Element.query_duration on Gst.Pipeline")
+    }
+    unported("output_video_tools:157", "call Gst.Element.set_state on Gst.Pipeline")
+    if !ok {
+        return .Err(values.NewFault("GLib.IOError.FAILED", cells.OrEmpty(error)))
+    }
+    return .Ok(info)
+}
+
+fn ContainerFor(source platform.File) String {
+    const name = values.Down(cells.Or(source.GetBasename(), ""))
+    const available = AvailableContainers()
+    if (strings.EndsWith(name, ".webm") || strings.EndsWith(name, ".mkv")) && available.Contains("webm") return "webm"
+    if available.Contains("mp4") return "mp4"
+    return available.At(0) if available.Size() > 0 else ""
+}
+
+fn TrimTarget(source platform.File, container String) platform.File {
+    const found = source.GetParent()
+    const parent = found.Clone() if !found.IsNull() else platform.FileForPath(values.HomeDirectory())
+    const name = cells.Or(source.GetBasename(), "video")
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    const stem = cells.Substring(name, 0, dot) if dot > 0 else strings.Copy(name)
+    var candidate = parent.GetChild(i18n.Fill1(i18n.TrIn("singularity-photos", "%s (Trimmed)"), stem) + "." + container)
+    var n = 2
+    while candidate.QueryExists() {
+        candidate = parent.GetChild(i18n.Fill2(i18n.TrIn("singularity-photos", "%s (Trimmed %d)"), stem, format.I32(n)) + "." + container)
+        n += 1
+    }
+    return candidate
+}
+
+fn Trim(source platform.File, start i64, end i64, target platform.File, cancellable streams.Cancellable) Result<platform.File, values.Fault> {
+    var start2 = start
+    var end2 = end
+    Ensure()
+    const got = Probe(source) else fault { return .Err(fault) }
+    const info = got.Clone()
+    if !info.HasVideo() {
+        return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", i18n.TrIn("singularity-photos", "This file has no video")))
+    }
+    if info.Duration() > 0 {
+        end2 = values.MinLong(end2, info.Duration())
+    }
+    start2 = values.MaxLong(0, start2)
+    if unported("output_video_tools:186", "operator < on int64 and Gst.ClockTimeDiff") {
+        return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", i18n.TrIn("singularity-photos", "The trimmed video would be too short")))
+    }
+    const container = ContainerFor(source)
+    if container == "" {
+        return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", i18n.TrIn("singularity-photos", "No video encoder is available on this system")))
+    }
+    const found = target.Clone()
+    const outFile = found.Clone() if !found.IsNull() else TrimTarget(source, container)
+    const venc = ("x264enc speed-preset=medium bitrate=12000 ! video/x-h264,profile=high" if Has("x264enc") else "openh264enc bitrate=12000000") if container == "mp4" else ("vp9enc deadline=1 cpu-used=4 target-bitrate=12000000" if Has("vp9enc") else "vp8enc deadline=1 target-bitrate=12000000")
+    const aenc = "voaacenc bitrate=192000" if container == "mp4" else "opusenc bitrate=160000"
+    const mux = "mp4mux faststart=true" if container == "mp4" else "webmmux"
+    const desc = cells.NewWriter()
+    desc.Append("uridecodebin name=src " + mux + " name=mux ! filesink name=out")
+    desc.Append(" src. ! video/x-raw ! queue name=vq ! videoconvert ! videoflip video-direction=auto ! videoconvert ! video/x-raw,format=I420 ! " + venc + " ! queue ! mux.")
+    if info.HasAudio() && (Has("voaacenc") || container != "mp4") {
+        desc.Append(" src. ! audio/x-raw ! queue ! audioconvert ! audioresample ! " + aenc + " ! queue ! mux.")
+    }
+    const pipe = unported("output_video_tools:199", "cast from Gst.Element? to Gst.Pipeline")
+    unported("output_video_tools:200", "call GLib.Object.set on Gst.Element?")
+    const partial = cells.OrEmpty(outFile.GetPath()) + ".part"
+    unported("output_video_tools:202", "call GLib.Object.set on Gst.Element?")
+    unported("output_video_tools:203", "call Gst.Element.set_state on Gst.Pipeline")
+    var error Option<String> = .None
+    if !WaitState(pipe, &error) {
+        unported("output_video_tools:206", "call Gst.Element.set_state on Gst.Pipeline")
+        discard values.RemoveFile(partial)
+        return .Err(values.NewFault("GLib.IOError.FAILED", cells.OrEmpty(error)))
+    }
+    const seek = unported("output_video_tools:210", "new Gst.Event (Gst.Event.seek)")
+    if !unported("output_video_tools:211", "call Gst.Pad.send_event on Gst.Pad?") {
+        unported("output_video_tools:212", "call Gst.Element.set_state on Gst.Pipeline")
+        discard values.RemoveFile(partial)
+        return .Err(values.NewFault("GLib.IOError.FAILED", i18n.TrIn("singularity-photos", "The video cannot be cut at that point")))
+    }
+    unported("output_video_tools:216", "call Gst.Element.set_state on Gst.Pipeline")
+    const bus = unported("output_video_tools:217", "call Gst.Pipeline.get_bus on Gst.Pipeline")
+    var failure Option<String> = .None
+    while true {
+        if !cancellable.IsNull() && cancellable.IsCancelled() {
+            failure = .Some(i18n.TrIn("singularity-photos", "Cancelled"))
+            break
+        }
+        const msg = unported("output_video_tools:224", "call Gst.Bus.timed_pop_filtered on Gst.Bus")
+        if msg.IsNone() continue
+        if unported("output_video_tools:226", "member Gst.Message.type of Gst.Message?").Same(unported("output_video_tools:226", "enum value Gst.MessageType.ERROR")) {
+            var e = values.NoFault()
+            var debug Option<String> = .None
+            unported("output_video_tools:229", "call Gst.Message.parse_error on Gst.Message?")
+            failure = .Some(strings.Copy(e.Message))
+        }
+        break
+    }
+    unported("output_video_tools:234", "call Gst.Element.set_state on Gst.Pipeline")
+    if !failure.IsNone() {
+        discard values.RemoveFile(partial)
+        return .Err(values.NewFault("GLib.IOError.FAILED", cells.OrEmpty(failure)))
+    }
+    if values.RenameFile(partial, cells.OrEmpty(outFile.GetPath())) != 0 {
+        return .Err(values.NewFault("GLib.IOError.FAILED", i18n.Fill1(i18n.TrIn("singularity-photos", "Cannot write %s"), cells.OrEmpty(outFile.GetBasename()))))
+    }
+    return .Ok(outFile)
+}

@@ -1,0 +1,52 @@
+package photos
+
+import sinty.cells
+import sinty.fibers
+import sinty.platform
+import sinty.printing
+import sit
+
+fn ShowDialog(parent sit.Window, files cells.List<platform.File>) void {
+    if files.Size() == 0 return
+    NewExportDialog(parent, files).base().OpenDialog()
+}
+
+fn PhotoPrintRun(parent sit.Window, files cells.List<platform.File>) void {
+    if files.Size() == 0 return
+    const files2 = files.Clone()
+    fibers.Start(fn() void capture(parent, $files2) {
+        discard printing.RunSource(.Some(parent), NewPhotoPrintSource(files2).base, printing.NoJobOptions())
+    })
+}
+
+fn PhotoPublishPresent(parent sit.Window, files cells.List<platform.File>) void {
+    if files.Size() == 0 return
+    NewPublishDialog(parent, files, "").base().OpenDialog()
+}
+
+fn PresentCollection(parent sit.Window, files cells.List<platform.File>, collection String) void {
+    if files.Size() == 0 return
+    NewPublishDialog(parent, files, collection).base().OpenDialog()
+}
+
+fn SlideshowPresent(parent sit.Window, files cells.List<platform.File>) void {
+    if files.Size() == 0 return
+    if !unported("output_output_entry:38", "function Gst.is_initialized") {
+        var none = cells.NullList<String>()
+        unported("output_output_entry:40", "function Gst.init")
+    }
+    NewSlideshowWindow(parent, files).base().Present()
+}
+
+fn PhotoBookPresent(parent sit.Window, files cells.List<platform.File>) void {
+    if files.Size() == 0 return
+    NewBookDialog(parent, files).base().OpenDialog()
+}
+
+fn PhotoSyncPresent(parent sit.Window, libraryFolder platform.File) void {
+    NewSyncDialog(parent, libraryFolder).base().OpenDialog()
+}
+
+fn TetherPresent(parent sit.Window, targetFolder platform.File) void {
+    NewTetherDialog(parent, targetFolder).base().OpenDialog()
+}

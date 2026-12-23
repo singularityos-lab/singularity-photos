@@ -1,0 +1,635 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.platform
+import sinty.rasters
+import sinty.values
+import sit
+import sit.gio
+import std.format
+import texts
+
+struct importDialogData {
+    parent Option<sit.Window>
+    catalog Catalog
+    library platform.File
+    dlg Option<sinty.AppDialog>
+    sourceDd Option<sinty.ChoiceButton>
+    sources cells.List<platform.File>
+    tiles Option<sit.FlowBox>
+    countLabel Option<sit.Label>
+    spinner Option<sit.Spinner>
+    candidates cells.List<ImportCandidate>
+    checks cells.Map<ImportCandidate, sit.CheckButton>
+    modeSwitch ChoiceRow
+    destRow Option<sinty.ActionRow>
+    destination platform.File
+    structureDd IndexChoiceRow
+    renameRow Option<sinty.EntryRow>
+    renamePreview Option<sinty.ActionRow>
+    keywordsRow Option<sinty.EntryRow>
+    creatorRow Option<sinty.EntryRow>
+    copyrightRow Option<sinty.EntryRow>
+    presetDd IndexChoiceRow
+    presetList cells.List<model.DevelopPreset>
+    dupRow Option<sinty.SwitchRow>
+    importBtn Option<sit.Button>
+    scanSerial u32
+    running bool
+    importedEvent cells.Signal<ImportResult>
+}
+
+struct ImportDialog implements cells.Handle<ImportDialog> {
+    cell cells.Cell<importDialogData>
+
+    fn Clone(self) ImportDialog { ImportDialog { cell = self.cell.Clone() } }
+
+    fn Same(self, other ImportDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Parent(self) sit.Window { cells.Read(self.cell, fn(data importDialogData) sit.Window { values.Must(data.parent) }) }
+
+    fn SetParent(self, value sit.Window) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.parent = .Some(value) }) }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data importDialogData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn Library(self) platform.File { cells.Read(self.cell, fn(data importDialogData) platform.File { data.library.Clone() }) }
+
+    fn SetLibrary(self, value platform.File) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.library = value.Clone() }) }
+
+    fn Dlg(self) sinty.AppDialog { cells.Read(self.cell, fn(data importDialogData) sinty.AppDialog { values.Must(data.dlg) }) }
+
+    fn SetDlg(self, value sinty.AppDialog) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.dlg = .Some(value) }) }
+
+    fn SourceDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data importDialogData) sinty.ChoiceButton { values.Must(data.sourceDd) }) }
+
+    fn SetSourceDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.sourceDd = .Some(value) }) }
+
+    fn Sources(self) cells.List<platform.File> { cells.Read(self.cell, fn(data importDialogData) cells.List<platform.File> { data.sources.Clone() }) }
+
+    fn SetSources(self, value cells.List<platform.File>) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.sources = value.Clone() }) }
+
+    fn Tiles(self) sit.FlowBox { cells.Read(self.cell, fn(data importDialogData) sit.FlowBox { values.Must(data.tiles) }) }
+
+    fn SetTiles(self, value sit.FlowBox) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.tiles = .Some(value) }) }
+
+    fn CountLabel(self) sit.Label { cells.Read(self.cell, fn(data importDialogData) sit.Label { values.Must(data.countLabel) }) }
+
+    fn SetCountLabel(self, value sit.Label) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.countLabel = .Some(value) }) }
+
+    fn Spinner(self) sit.Spinner { cells.Read(self.cell, fn(data importDialogData) sit.Spinner { values.Must(data.spinner) }) }
+
+    fn SetSpinner(self, value sit.Spinner) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.spinner = .Some(value) }) }
+
+    fn Candidates(self) cells.List<ImportCandidate> { cells.Read(self.cell, fn(data importDialogData) cells.List<ImportCandidate> { data.candidates.Clone() }) }
+
+    fn SetCandidates(self, value cells.List<ImportCandidate>) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.candidates = value.Clone() }) }
+
+    fn Checks(self) cells.Map<ImportCandidate, sit.CheckButton> { cells.Read(self.cell, fn(data importDialogData) cells.Map<ImportCandidate, sit.CheckButton> { data.checks.Clone() }) }
+
+    fn SetChecks(self, value cells.Map<ImportCandidate, sit.CheckButton>) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.checks = value.Clone() }) }
+
+    fn ModeSwitch(self) ChoiceRow { cells.Read(self.cell, fn(data importDialogData) ChoiceRow { data.modeSwitch.Clone() }) }
+
+    fn SetModeSwitch(self, value ChoiceRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.modeSwitch = value.Clone() }) }
+
+    fn DestRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data importDialogData) sinty.ActionRow { values.Must(data.destRow) }) }
+
+    fn SetDestRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.destRow = .Some(value) }) }
+
+    fn Destination(self) platform.File { cells.Read(self.cell, fn(data importDialogData) platform.File { data.destination.Clone() }) }
+
+    fn SetDestination(self, value platform.File) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.destination = value.Clone() }) }
+
+    fn StructureDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data importDialogData) IndexChoiceRow { data.structureDd.Clone() }) }
+
+    fn SetStructureDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.structureDd = value.Clone() }) }
+
+    fn RenameRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data importDialogData) sinty.EntryRow { values.Must(data.renameRow) }) }
+
+    fn SetRenameRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.renameRow = .Some(value) }) }
+
+    fn RenamePreview(self) sinty.ActionRow { cells.Read(self.cell, fn(data importDialogData) sinty.ActionRow { values.Must(data.renamePreview) }) }
+
+    fn SetRenamePreview(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.renamePreview = .Some(value) }) }
+
+    fn KeywordsRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data importDialogData) sinty.EntryRow { values.Must(data.keywordsRow) }) }
+
+    fn SetKeywordsRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.keywordsRow = .Some(value) }) }
+
+    fn CreatorRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data importDialogData) sinty.EntryRow { values.Must(data.creatorRow) }) }
+
+    fn SetCreatorRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.creatorRow = .Some(value) }) }
+
+    fn CopyrightRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data importDialogData) sinty.EntryRow { values.Must(data.copyrightRow) }) }
+
+    fn SetCopyrightRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.copyrightRow = .Some(value) }) }
+
+    fn PresetDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data importDialogData) IndexChoiceRow { data.presetDd.Clone() }) }
+
+    fn SetPresetDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.presetDd = value.Clone() }) }
+
+    fn PresetList(self) cells.List<model.DevelopPreset> { cells.Read(self.cell, fn(data importDialogData) cells.List<model.DevelopPreset> { data.presetList.Clone() }) }
+
+    fn SetPresetList(self, value cells.List<model.DevelopPreset>) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.presetList = value.Clone() }) }
+
+    fn DupRow(self) sinty.SwitchRow { cells.Read(self.cell, fn(data importDialogData) sinty.SwitchRow { values.Must(data.dupRow) }) }
+
+    fn SetDupRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.dupRow = .Some(value) }) }
+
+    fn ImportBtn(self) sit.Button { cells.Read(self.cell, fn(data importDialogData) sit.Button { values.Must(data.importBtn) }) }
+
+    fn SetImportBtn(self, value sit.Button) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.importBtn = .Some(value) }) }
+
+    fn ScanSerial(self) u32 { cells.Read(self.cell, fn(data importDialogData) u32 { data.scanSerial }) }
+
+    fn SetScanSerial(self, value u32) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.scanSerial = value }) }
+
+    fn Running(self) bool { cells.Read(self.cell, fn(data importDialogData) bool { data.running }) }
+
+    fn SetRunning(self, value bool) void { self.cell.Edit(fn(&data importDialogData) void capture(value) { data.running = value }) }
+
+    fn OnImported(self, $handler fn(ImportResult) void) u64 { cells.Read(self.cell, fn(data importDialogData) cells.Signal<ImportResult> { data.importedEvent.Clone() }).Connect($handler) }
+
+    fn EmitImported(self, result ImportResult) void { cells.Read(self.cell, fn(data importDialogData) cells.Signal<ImportResult> { data.importedEvent.Clone() }).Emit(result) }
+
+    fn ForgetImported(self, id u64) void { cells.Read(self.cell, fn(data importDialogData) cells.Signal<ImportResult> { data.importedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data importDialogData) cells.Signal<ImportResult> { data.importedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Present(self, initial platform.File) void {
+        self.SetDlg(LibraryDialogsMake(self.Parent(), i18n.TrIn("singularity-photos", "Import Photos"), 900))
+        self.Dlg().Window.SetDefaultSize(900, 720)
+        const paned = sit.NewBox(sit.Orientation.Horizontal, 16)
+        paned.SetMarginEnd(18)
+        paned.SetMarginStart(paned.GetMarginEnd())
+        paned.SetMarginTop(6)
+        paned.SetVexpand(true)
+        self.Dlg().Content.Append(paned)
+        const left = sit.NewBox(sit.Orientation.Vertical, 10)
+        left.SetHexpand(true)
+        paned.Append(left)
+        const sourceBar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        self.SetSourceDd(sinty.NewChoiceButtonFromStrings(texts.NewList()))
+        self.SourceDd().Button.SetHexpand(true)
+        const owner = self.Clone()
+        discard self.SourceDd().Button.OnNotify("selected", fn() void capture($owner) {
+            if owner.SourceDd().Selected() < values.UintOfI32(owner.Sources().Size()) {
+                owner.Scan(owner.Sources().At(values.IntOfU32(owner.SourceDd().Selected())))
+            }
+        })
+        sourceBar.Append(self.SourceDd().AsWidget())
+        const choose = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Choose Folder…"))
+        const owner2 = self.Clone()
+        discard choose.OnClicked(fn() void capture($owner2) {
+            owner2.PickSource()
+        })
+        sourceBar.Append(choose)
+        left.Append(sourceBar)
+        const selBar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        self.SetCountLabel(sit.NewLabel(""))
+        self.CountLabel().AddCssClass("dim-label")
+        self.CountLabel().SetHexpand(true)
+        self.CountLabel().SetXalign(0)
+        selBar.Append(self.CountLabel())
+        self.SetSpinner(sit.NewSpinner())
+        selBar.Append(self.Spinner())
+        const all = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Select All"))
+        all.AddCssClass("flat")
+        const owner3 = self.Clone()
+        discard all.OnClicked(fn() void capture($owner3) {
+            owner3.SelectAll(true)
+        })
+        selBar.Append(all)
+        const none = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Select None"))
+        none.AddCssClass("flat")
+        const owner4 = self.Clone()
+        discard none.OnClicked(fn() void capture($owner4) {
+            owner4.SelectAll(false)
+        })
+        selBar.Append(none)
+        left.Append(selBar)
+        self.SetTiles(sit.NewFlowBox())
+        self.Tiles().SetSelectionMode(sit.SelectionMode.None)
+        self.Tiles().SetHomogeneous(true)
+        self.Tiles().SetMinChildrenPerLine(3)
+        self.Tiles().SetMaxChildrenPerLine(8)
+        self.Tiles().SetColumnSpacing(8)
+        self.Tiles().SetRowSpacing(8)
+        const scroll = sit.NewScrolledWindow()
+        const policy = scroll.GetPolicy()
+        scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+        scroll.SetVexpand(true)
+        scroll.SetChild(self.Tiles())
+        left.Append(scroll)
+        const right = sit.NewBox(sit.Orientation.Vertical, 10)
+        right.SetSizeRequest(330, right.GetSizeRequest()[1])
+        const rscroll = sit.NewScrolledWindow()
+        const policy2 = rscroll.GetPolicy()
+        rscroll.SetPolicy(sit.PolicyType.Never, policy2.VscrollbarPolicy)
+        rscroll.SetChild(right)
+        rscroll.SetSizeRequest(340, rscroll.GetSizeRequest()[1])
+        paned.Append(rscroll)
+        const how = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Import As"))
+        self.SetModeSwitch(NewChoiceRow(i18n.TrIn("singularity-photos", "Mode")))
+        self.ModeSwitch().AddOption("copy", i18n.TrIn("singularity-photos", "Copy"))
+        self.ModeSwitch().AddOption("move", i18n.TrIn("singularity-photos", "Move"))
+        self.ModeSwitch().AddOption("add", i18n.TrIn("singularity-photos", "Add in Place"))
+        self.ModeSwitch().SetActive("copy")
+        const owner5 = self.Clone()
+        discard self.ModeSwitch().OnChosen(fn(name String) void capture($owner5) {
+            owner5.UpdateMode()
+        })
+        const modeRow = self.ModeSwitch()
+        how.AddRow(modeRow.base().AsWidget())
+        self.SetDupRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Skip Duplicates"), i18n.TrIn("singularity-photos", "Photos already in the library are left out"), true))
+        how.AddRow(self.DupRow().AsWidget())
+        right.Append(how.AsWidget())
+        const dest = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Destination"))
+        self.SetDestRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Folder"), cells.OrEmpty(self.Destination().GetPath())))
+        const destBtn = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Change…"))
+        destBtn.SetValign(sit.Align.Center)
+        const owner6 = self.Clone()
+        discard destBtn.OnClicked(fn() void capture($owner6) {
+            owner6.PickDestination()
+        })
+        self.DestRow().AddSuffix(destBtn)
+        dest.AddRow(self.DestRow().AsWidget())
+        self.SetStructureDd(NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Organize"), cells.TextsOf([i18n.TrIn("singularity-photos", "By Date"), i18n.TrIn("singularity-photos", "By Month"), i18n.TrIn("singularity-photos", "Into One Folder")]), 0))
+        const structRow = self.StructureDd()
+        dest.AddRow(structRow.base().AsWidget())
+        self.SetRenameRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "File Name"), ""))
+        self.RenameRow().Entry.SetText("{original}")
+        self.RenameRow().Row.SetTooltipText(i18n.TrIn("singularity-photos", "Tokens: {original} {date} {time} {year} {month} {day} {camera} {seq}"))
+        const owner7 = self.Clone()
+        discard self.RenameRow().OnChanged(fn() void capture($owner7) {
+            owner7.UpdatePreview()
+        })
+        dest.AddRow(self.RenameRow().AsWidget())
+        self.SetRenamePreview(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Example"), ""))
+        dest.AddRow(self.RenamePreview().AsWidget())
+        right.Append(dest.AsWidget())
+        const apply = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Apply During Import"))
+        self.SetPresetList(model.DevelopPresetsAll())
+        var names = cells.TextsOf([i18n.TrIn("singularity-photos", "None")])
+        for p in self.PresetList().Items() {
+            names.Add(p.Name())
+        }
+        self.SetPresetDd(NewIndexChoiceRow(i18n.TrIn("singularity-photos", "Develop Preset"), names, 0))
+        const presetRow = self.PresetDd()
+        apply.AddRow(presetRow.base().AsWidget())
+        self.SetKeywordsRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Keywords"), ""))
+        self.KeywordsRow().Row.SetTooltipText(i18n.TrIn("singularity-photos", "Separate with commas, use | for a hierarchy"))
+        apply.AddRow(self.KeywordsRow().AsWidget())
+        self.SetCreatorRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Creator"), ""))
+        apply.AddRow(self.CreatorRow().AsWidget())
+        self.SetCopyrightRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Copyright"), ""))
+        apply.AddRow(self.CopyrightRow().AsWidget())
+        right.Append(apply.AsWidget())
+        const owner8 = self.Clone()
+        self.SetImportBtn(Footer(self.Dlg(), i18n.TrIn("singularity-photos", "Import"), NewAction(fn() void capture($owner8) {
+            owner8.StartImport()
+        }), false, false))
+        self.LoadSources(initial)
+        self.UpdatePreview()
+        self.Dlg().OpenDialog()
+    }
+
+    fn LoadSources(self, initial platform.File) void {
+        self.Sources().Clear()
+        const labels = sit.NewStringList(texts.NewList())
+        for f in PhotoImporterRemovableSources().Items() {
+            self.Sources().Add(f.Clone())
+            const parentDir = f.GetParent()
+            const name = parentDir.GetBasename() if cells.IsText(f.GetBasename(), "DCIM") && !parentDir.IsNull() else f.GetBasename()
+            labels.Append(i18n.Fill1(i18n.TrIn("singularity-photos", "Card or Camera: %s"), cells.OrEmpty(name)))
+        }
+        if !initial.IsNull() {
+            self.Sources().Insert(0, initial.Clone())
+            labels.Splice(0, 0, cells.TextsOf([cells.OrEmpty(initial.GetBasename())]))
+        }
+        if self.Sources().Size() == 0 {
+            const home = platform.FileForPath(values.HomeDirectory())
+            const dl = gio.GetUserSpecialDir(gio.UserDirectory.Download)
+            const f2 = platform.FileForPath(cells.OrEmpty(dl)) if !dl.IsNone() else home.Clone()
+            self.Sources().Add(f2.Clone())
+            labels.Append(cells.OrEmpty(f2.GetBasename()))
+        }
+        self.SourceDd().SetModel(.Some(labels))
+        self.SourceDd().SetSelected(0)
+        self.Scan(self.Sources().At(0))
+    }
+
+    fn PickSource(self) void {
+        const fd = sit.NewFileDialog()
+        fd.SetTitle(i18n.TrIn("singularity-photos", "Import From"))
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(fd, $owner) {
+            const outcome = fd.SelectFolder(.Some(owner.Dlg()), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const f = outcome
+                if f.IsNull() return
+                owner.Sources().Insert(0, f.Clone())
+                const labels = unported("library_import_dialog:195", "cast from GLib.ListModel? to Sit.StringList?")
+                values.Must(labels).Splice(0, 0, cells.TextsOf([cells.OrEmpty(f.GetBasename())]))
+                owner.SourceDd().SetSelected(0)
+                owner.Scan(f)
+                break
+            }
+        })
+    }
+
+    fn PickDestination(self) void {
+        const fd = sit.NewFileDialog()
+        fd.SetTitle(i18n.TrIn("singularity-photos", "Import Into"))
+        fd.SetInitialFolder(self.Destination())
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(fd, $owner) {
+            const outcome = fd.SelectFolder(.Some(owner.Dlg()), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const f = outcome
+                if f.IsNull() return
+                owner.SetDestination(f.Clone())
+                owner.DestRow().SetSubtitle(cells.OrEmpty(f.GetPath()))
+                break
+            }
+        })
+    }
+
+    fn UpdateMode(self) void {
+        const add = self.ModeSwitch().ActiveKey() == "add"
+        self.DestRow().Row.SetSensitive(!add)
+        self.StructureDd().base().AsWidget().SetSensitive(!add)
+        self.RenameRow().Row.SetSensitive(!add)
+    }
+
+    fn UpdatePreview(self) void {
+        const sample = self.Candidates().At(0) if self.Candidates().Size() > 0 else NoImportCandidate()
+        const n = PhotoImporterRenderName(self.RenameRow().Entry.GetText(), sample.File() if !sample.IsNull() else platform.FileForPath("IMG_0001.JPG"), sample.Captured() if !sample.IsNull() else platform.DateTimeNowLocal(), sample.Camera() if !sample.IsNull() else "Camera", 1)
+        self.RenamePreview().SetSubtitle(n)
+    }
+
+    fn UpdateCount(self) void {
+        var sel = 0
+        var dup = 0
+        for c in self.Candidates().Items() {
+            if c.Selected() {
+                sel += 1
+            }
+            if c.Duplicate() {
+                dup += 1
+            }
+        }
+        var text = i18n.Fill2(i18n.TrNIn("singularity-photos", "%d of %d photo selected", "%d of %d photos selected", self.Candidates().Size()), format.I32(sel), format.I32(self.Candidates().Size()))
+        if dup > 0 {
+            text += ", " + i18n.Fill1(i18n.TrNIn("singularity-photos", "%d already imported", "%d already imported", dup), format.I32(dup))
+        }
+        self.CountLabel().SetLabel(text)
+        self.ImportBtn().SetSensitive(sel > 0 && !self.Running())
+        self.ImportBtn().SetLabel(i18n.Fill1(i18n.TrNIn("singularity-photos", "Import %d Photo", "Import %d Photos", sel), format.I32(sel)) if sel > 0 else i18n.TrIn("singularity-photos", "Import"))
+    }
+
+    fn SelectAll(self, on bool) void {
+        const table = self.Checks()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            entry.SetActive(on)
+        }
+    }
+
+    fn Scan(self, source platform.File) void {
+        self.SetScanSerial(values.AddU32(self.ScanSerial(), 1))
+        const serial = self.ScanSerial()
+        self.Candidates().Clear()
+        self.Checks().Clear()
+        var c Option<sit.WidgetRef> = .None
+        while true {
+            c = self.Tiles().GetFirstChild()
+            if !(!c.IsNone()) break
+            self.Tiles().Remove(values.Must(c))
+        }
+        self.Spinner().SetSpinning(true)
+        self.CountLabel().SetLabel(i18n.TrIn("singularity-photos", "Looking for photos…"))
+        self.ImportBtn().SetSensitive(false)
+        const source2 = source.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($source2, serial, $owner) {
+            const found = PhotoImporterScanSource(source2)
+            for cand in found.Items() {
+                cand.SetHash(cells.Or(CatalogFileHash(cells.OrEmpty(cand.File().GetPath())), ""))
+            }
+            if true {
+                if serial != owner.ScanSerial() || owner.Dlg().IsNull() return
+                owner.Spinner().SetSpinning(false)
+                for cand2 in found.Items() {
+                    cand2.SetDuplicate(cand2.Hash() != "" && !owner.Catalog().FindDuplicate(cand2.Hash(), cand2.Size()).IsNull())
+                    cand2.SetSelected(!cand2.Duplicate())
+                    owner.Candidates().Add(cand2.Clone())
+                    owner.Tiles().Append(owner.TileFor(cand2))
+                }
+                owner.UpdateCount()
+                owner.UpdatePreview()
+            }
+            return
+        })
+    }
+
+    fn TileFor(self, cand ImportCandidate) sit.WidgetRef {
+        const box = sit.NewBox(sit.Orientation.Vertical, 4)
+        const overlay = sit.NewOverlay()
+        const pic = sit.NewPicture()
+        pic.SetContentFit(sit.ContentFit.Cover)
+        pic.SetSizeRequest(120, pic.GetSizeRequest()[1])
+        pic.SetSizeRequest(pic.GetSizeRequest()[0], 90)
+        pic.AddCssClass("photo-thumb")
+        pic.SetOverflow(sit.Overflow.Hidden)
+        overlay.SetChild(pic)
+        const check = sit.NewCheckButton()
+        check.SetActive(cand.Selected())
+        check.SetHalign(sit.Align.Start)
+        check.SetValign(sit.Align.Start)
+        check.SetMarginTop(4)
+        check.SetMarginStart(check.GetMarginTop())
+        const cand2 = cand.Clone()
+        const owner = self.Clone()
+        discard check.OnToggled(fn() void capture($cand2, check, $owner) {
+            cand2.SetSelected(check.GetActive())
+            owner.UpdateCount()
+        })
+        self.Checks().Set(cand.Clone(), check)
+        overlay.AddOverlay(check)
+        if cand.Duplicate() {
+            const dup = sit.NewLabel(i18n.TrIn("singularity-photos", "Imported"))
+            dup.AddCssClass("photos-badge")
+            dup.SetHalign(sit.Align.End)
+            dup.SetValign(sit.Align.End)
+            dup.SetMarginBottom(4)
+            dup.SetMarginEnd(dup.GetMarginBottom())
+            overlay.AddOverlay(dup)
+            pic.SetOpacity(0.5)
+        }
+        box.Append(overlay)
+        const name = sit.NewLabel(cells.OrEmpty(cand.File().GetBasename()))
+        name.AddCssClass("caption")
+        name.SetEllipsize(sit.EllipsizeMode.Middle)
+        name.SetMaxWidthChars(14)
+        box.Append(name)
+        const path = cand.File().GetPath()
+        const path2 = cells.CopyOption(path)
+        fibers.Start(fn() void capture($path2, pic) {
+            const background = sinty.EnterBackgroundWork()
+            var tex Option<sit.Texture> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = model.Scaled(cells.OrEmpty(path2), 240, 180) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const pb = got.Clone()
+                tex = .Some(rasters.TextureFromPixbuf(pb))
+                break
+            }
+            background.Finish()
+            if true {
+                if !tex.IsNone() {
+                    pic.SetPaintable(values.Must(tex))
+                }
+            }
+            return
+        })
+        return box.AsWidget()
+    }
+
+    fn StartImport(self) void {
+        if self.Running() return
+        self.SetRunning(true)
+        const importer = NewPhotoImporter(self.Catalog())
+        const o = NewImportOptions()
+        const subject = self.ModeSwitch().ActiveKey()
+        if subject == "move" {
+            o.SetMode(ImportMode.Move)
+        }
+        if subject == "add" {
+            o.SetMode(ImportMode.Add)
+        }
+        if subject != "move" && subject != "add" {
+            o.SetMode(ImportMode.Copy)
+        }
+        o.SetDestination(self.Destination())
+        o.SetStructure(ImportDialogStructures().At(values.IntOfU32(values.ClampU32(self.StructureDd().SelectedIndex(), 0, values.UintOfI32(ImportDialogStructures().Size() - 1)))))
+        o.SetRenameTemplate(cells.Strip(self.RenameRow().Entry.GetText()) if cells.Strip(self.RenameRow().Entry.GetText()) != "" else "{original}")
+        o.SetSkipDuplicates(self.DupRow().GetActive())
+        o.SetKeywords(cells.Split(self.KeywordsRow().Entry.GetText(), ",", 0))
+        o.SetCreator(cells.Strip(self.CreatorRow().Entry.GetText()))
+        o.SetCopyright(cells.Strip(self.CopyrightRow().Entry.GetText()))
+        if self.PresetDd().SelectedIndex() > 0 && self.PresetDd().SelectedIndex() <= values.UintOfI32(self.PresetList().Size()) {
+            o.SetPresetId(self.PresetList().At(values.IntOfU32(self.PresetDd().SelectedIndex()) - 1).IdValue())
+        }
+        const todo = cells.Handles<ImportCandidate>()
+        for c in self.Candidates().Items() {
+            if c.Selected() {
+                todo.Add(c.Clone())
+            }
+        }
+        const total = NewImportResult()
+        const index = values.NewIntVar(0)
+        self.Spinner().SetSpinning(true)
+        self.ImportBtn().SetSensitive(false)
+        self.Catalog().Begin()
+        const index2 = index.Clone()
+        const todo2 = todo.Clone()
+        const owner = self.Clone()
+        const total2 = total.Clone()
+        const o2 = o.Clone()
+        const importer2 = importer.Clone()
+        discard sit.AddIdle(200, fn() bool capture($index2, $todo2, $owner, $total2, $o2, $importer2) {
+            if index2.Get() >= todo2.Size() {
+                owner.Catalog().Commit()
+                owner.SetRunning(false)
+                owner.Spinner().SetSpinning(false)
+                owner.Dlg().CloseDialog()
+                owner.EmitImported(total2)
+                return false
+            }
+            const one = cells.Handles<ImportCandidate>()
+            one.Add(todo2.At(index2.Get()))
+            o2.SetStartSequence(1 + total2.Imported())
+            const r = importer2.Run(one, o2)
+            total2.SetImported(total2.Imported() + r.Imported())
+            total2.SetSkippedDuplicates(total2.SkippedDuplicates() + r.SkippedDuplicates())
+            total2.SetFailed(total2.Failed() + r.Failed())
+            total2.Records().AddAll(r.Records())
+            total2.Errors().AddAll(r.Errors())
+            index2.Set(index2.Get() + 1)
+            owner.CountLabel().SetLabel(i18n.Fill2(i18n.TrIn("singularity-photos", "Importing %d of %d…"), format.I32(index2.Get()), format.I32(todo2.Size())))
+            return true
+        })
+    }
+}
+
+fn NoImportDialog() ImportDialog { ImportDialog { cell = cells.NullCell<importDialogData>() } }
+
+fn importDialogFields() importDialogData {
+
+    importDialogData {
+        parent = .None
+        catalog = NoCatalog()
+        library = platform.NoFile()
+        dlg = .None
+        sourceDd = .None
+        sources = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        tiles = .None
+        countLabel = .None
+        spinner = .None
+        candidates = cells.Handles<ImportCandidate>()
+        checks = cells.NewMap<ImportCandidate, sit.CheckButton>(fn(value ImportCandidate) ImportCandidate { value.Clone() }, fn(left ImportCandidate, right ImportCandidate) bool { left.Same(right) }, fn(value ImportCandidate) u64 { value.Id() }, fn(value sit.CheckButton) sit.CheckButton { value })
+        modeSwitch = NoChoiceRow()
+        destRow = .None
+        destination = platform.NoFile()
+        structureDd = NoIndexChoiceRow()
+        renameRow = .None
+        renamePreview = .None
+        keywordsRow = .None
+        creatorRow = .None
+        copyrightRow = .None
+        presetDd = NoIndexChoiceRow()
+        presetList = cells.NullList<model.DevelopPreset>()
+        dupRow = .None
+        importBtn = .None
+        scanSerial = 0
+        running = false
+        importedEvent = cells.NewSignal<ImportResult>()
+    }
+}
+
+fn freshImportDialog() ImportDialog {
+
+    ImportDialog { cell = cells.NewCell(importDialogFields()) }
+}
+
+fn NewImportDialog(parent sit.Window, catalog Catalog, library platform.File) ImportDialog {
+    const made = freshImportDialog()
+    made.SetParent(parent)
+    made.SetCatalog(catalog.Clone())
+    made.SetLibrary(library.Clone())
+    made.SetDestination(library.Clone())
+    made
+}
+
+@threadlocal
+var importDialogStructuresKept cells.List<String> = cells.TextsOf(["date", "month", "flat"])
+
+fn ImportDialogStructures() cells.List<String> { importDialogStructuresKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }

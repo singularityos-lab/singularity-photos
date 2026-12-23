@@ -1,0 +1,1241 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.collections
+import sinty.collections as col
+import sinty.drawing
+import sinty.fibers
+import sinty.i18n
+import sinty.platform
+import sinty.rasters
+import sinty.services
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct fileReadyData {
+    run fn(platform.File) void
+}
+
+struct FileReady implements cells.Handle<FileReady> {
+    cell cells.Cell<fileReadyData>
+
+    fn Clone(self) FileReady { FileReady { cell = self.cell.Clone() } }
+
+    fn Same(self, other FileReady) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, file platform.File) void { self.cell.With(fn(data fileReadyData) void capture(file) { runFileReady(data.run, file) }) }
+}
+
+fn NoFileReady() FileReady { FileReady { cell = cells.NullCell<fileReadyData>() } }
+
+fn NewFileReady($run fn(platform.File) void) FileReady { FileReady { cell = cells.NewCell<fileReadyData>(fileReadyData { run = run }) } }
+
+fn runFileReady(call fn(platform.File) void, file platform.File) void { call(file) }
+
+struct viewRefData {
+    accountId String
+    album String
+    title String
+}
+
+struct ViewRef implements cells.Handle<ViewRef> {
+    cell cells.Cell<viewRefData>
+
+    fn Clone(self) ViewRef { ViewRef { cell = self.cell.Clone() } }
+
+    fn Same(self, other ViewRef) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn AccountId(self) String { cells.Read(self.cell, fn(data viewRefData) String { strings.Copy(data.accountId) }) }
+
+    fn SetAccountId(self, value String) void { self.cell.Edit(fn(&data viewRefData) void capture(value) { data.accountId = strings.Copy(value) }) }
+
+    fn Album(self) String { cells.Read(self.cell, fn(data viewRefData) String { strings.Copy(data.album) }) }
+
+    fn SetAlbum(self, value String) void { self.cell.Edit(fn(&data viewRefData) void capture(value) { data.album = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data viewRefData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data viewRefData) void capture(value) { data.title = strings.Copy(value) }) }
+}
+
+fn NoViewRef() ViewRef { ViewRef { cell = cells.NullCell<viewRefData>() } }
+
+fn viewRefFields() viewRefData {
+
+    viewRefData {
+        accountId = ""
+        album = ""
+        title = ""
+    }
+}
+
+fn freshViewRef() ViewRef {
+
+    ViewRef { cell = cells.NewCell(viewRefFields()) }
+}
+
+fn NewViewRef() ViewRef {
+    const made = freshViewRef()
+    made
+}
+
+struct onlinePhotosData {
+    window Option<sinty.AppWindow>
+    manager Option<sinty.AccountsManager>
+    sources cells.Map<String, PhotoSource>
+    views cells.Map<String, ViewRef>
+    rows cells.Map<String, sinty.SidebarRow>
+    cache cells.Map<String, cells.List<OnlinePhoto>>
+    albums cells.Map<String, cells.List<PhotoAlbum>>
+    albumsLoading cells.Set<String>
+    inFlight cells.Set<String>
+    cancellable streams.Cancellable
+    pickCancel streams.Cancellable
+    generation u32
+    stateValue String
+    lastError values.Fault
+    pickBubble Option<sit.Button>
+    uploadBubble Option<sit.Button>
+    refreshBubble Option<sit.Button>
+    viewerOpen bool
+    section Option<sit.Box>
+    pageHolder Option<sit.Box>
+    activeView String
+    libraryFolder platform.File
+    viewRequestedEvent cells.Signal<String>
+    reloadRequestedEvent cells.Signal<bool>
+    loadedEvent cells.Signal<bool>
+}
+
+struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
+    cell cells.Cell<onlinePhotosData>
+
+    fn Clone(self) OnlinePhotos { OnlinePhotos { cell = self.cell.Clone() } }
+
+    fn Same(self, other OnlinePhotos) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Window(self) sinty.AppWindow { cells.Read(self.cell, fn(data onlinePhotosData) sinty.AppWindow { values.Must(data.window) }) }
+
+    fn SetWindow(self, value sinty.AppWindow) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.window = .Some(value) }) }
+
+    fn Manager(self) sinty.AccountsManager { cells.Read(self.cell, fn(data onlinePhotosData) sinty.AccountsManager { values.Must(data.manager) }) }
+
+    fn SetManager(self, value sinty.AccountsManager) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.manager = .Some(value) }) }
+
+    fn Sources(self) cells.Map<String, PhotoSource> { cells.Read(self.cell, fn(data onlinePhotosData) cells.Map<String, PhotoSource> { data.sources.Clone() }) }
+
+    fn SetSources(self, value cells.Map<String, PhotoSource>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.sources = value.Clone() }) }
+
+    fn Views(self) cells.Map<String, ViewRef> { cells.Read(self.cell, fn(data onlinePhotosData) cells.Map<String, ViewRef> { data.views.Clone() }) }
+
+    fn SetViews(self, value cells.Map<String, ViewRef>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.views = value.Clone() }) }
+
+    fn Rows(self) cells.Map<String, sinty.SidebarRow> { cells.Read(self.cell, fn(data onlinePhotosData) cells.Map<String, sinty.SidebarRow> { data.rows.Clone() }) }
+
+    fn SetRows(self, value cells.Map<String, sinty.SidebarRow>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.rows = value.Clone() }) }
+
+    fn Cache(self) cells.Map<String, cells.List<OnlinePhoto>> { cells.Read(self.cell, fn(data onlinePhotosData) cells.Map<String, cells.List<OnlinePhoto>> { data.cache.Clone() }) }
+
+    fn SetCache(self, value cells.Map<String, cells.List<OnlinePhoto>>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.cache = value.Clone() }) }
+
+    fn Albums(self) cells.Map<String, cells.List<PhotoAlbum>> { cells.Read(self.cell, fn(data onlinePhotosData) cells.Map<String, cells.List<PhotoAlbum>> { data.albums.Clone() }) }
+
+    fn SetAlbums(self, value cells.Map<String, cells.List<PhotoAlbum>>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.albums = value.Clone() }) }
+
+    fn AlbumsLoading(self) cells.Set<String> { cells.Read(self.cell, fn(data onlinePhotosData) cells.Set<String> { data.albumsLoading.Clone() }) }
+
+    fn SetAlbumsLoading(self, value cells.Set<String>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.albumsLoading = value.Clone() }) }
+
+    fn InFlight(self) cells.Set<String> { cells.Read(self.cell, fn(data onlinePhotosData) cells.Set<String> { data.inFlight.Clone() }) }
+
+    fn SetInFlight(self, value cells.Set<String>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.inFlight = value.Clone() }) }
+
+    fn Cancellable(self) streams.Cancellable { cells.Read(self.cell, fn(data onlinePhotosData) streams.Cancellable { data.cancellable.Clone() }) }
+
+    fn SetCancellable(self, value streams.Cancellable) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.cancellable = value.Clone() }) }
+
+    fn PickCancel(self) streams.Cancellable { cells.Read(self.cell, fn(data onlinePhotosData) streams.Cancellable { data.pickCancel.Clone() }) }
+
+    fn SetPickCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.pickCancel = value.Clone() }) }
+
+    fn Generation(self) u32 { cells.Read(self.cell, fn(data onlinePhotosData) u32 { data.generation }) }
+
+    fn SetGeneration(self, value u32) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.generation = value }) }
+
+    fn State(self) String { cells.Read(self.cell, fn(data onlinePhotosData) String { strings.Copy(data.stateValue) }) }
+
+    fn SetState(self, value String) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.stateValue = strings.Copy(value) }) }
+
+    fn LastError(self) values.Fault { cells.Read(self.cell, fn(data onlinePhotosData) values.Fault { data.lastError.Clone() }) }
+
+    fn SetLastError(self, value values.Fault) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.lastError = value.Clone() }) }
+
+    fn PickBubble(self) Option<sit.Button> { cells.Read(self.cell, fn(data onlinePhotosData) Option<sit.Button> { data.pickBubble }) }
+
+    fn SetPickBubble(self, value Option<sit.Button>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.pickBubble = value }) }
+
+    fn UploadBubble(self) Option<sit.Button> { cells.Read(self.cell, fn(data onlinePhotosData) Option<sit.Button> { data.uploadBubble }) }
+
+    fn SetUploadBubble(self, value Option<sit.Button>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.uploadBubble = value }) }
+
+    fn RefreshBubble(self) Option<sit.Button> { cells.Read(self.cell, fn(data onlinePhotosData) Option<sit.Button> { data.refreshBubble }) }
+
+    fn SetRefreshBubble(self, value Option<sit.Button>) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.refreshBubble = value }) }
+
+    fn ViewerOpen(self) bool { cells.Read(self.cell, fn(data onlinePhotosData) bool { data.viewerOpen }) }
+
+    fn SetViewerOpen(self, value bool) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.viewerOpen = value }) }
+
+    fn Section(self) sit.Box { cells.Read(self.cell, fn(data onlinePhotosData) sit.Box { values.Must(data.section) }) }
+
+    fn SetSection(self, value sit.Box) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.section = .Some(value) }) }
+
+    fn PageHolder(self) sit.Box { cells.Read(self.cell, fn(data onlinePhotosData) sit.Box { values.Must(data.pageHolder) }) }
+
+    fn SetPageHolder(self, value sit.Box) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.pageHolder = .Some(value) }) }
+
+    fn ActiveView(self) String { cells.Read(self.cell, fn(data onlinePhotosData) String { strings.Copy(data.activeView) }) }
+
+    fn SetActiveView(self, value String) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.activeView = strings.Copy(value) }) }
+
+    fn LibraryFolder(self) platform.File { cells.Read(self.cell, fn(data onlinePhotosData) platform.File { data.libraryFolder.Clone() }) }
+
+    fn SetLibraryFolder(self, value platform.File) void { self.cell.Edit(fn(&data onlinePhotosData) void capture(value) { data.libraryFolder = value.Clone() }) }
+
+    fn OnViewRequested(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<String> { data.viewRequestedEvent.Clone() }).Connect($handler) }
+
+    fn EmitViewRequested(self, viewId String) void { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<String> { data.viewRequestedEvent.Clone() }).Emit(viewId) }
+
+    fn ForgetViewRequested(self, id u64) void { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<String> { data.viewRequestedEvent.Clone() }).Disconnect(id) }
+
+    fn OnReloadRequested(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.reloadRequestedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitReloadRequested(self) void { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.reloadRequestedEvent.Clone() }).Emit(true) }
+
+    fn ForgetReloadRequested(self, id u64) void { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.reloadRequestedEvent.Clone() }).Disconnect(id) }
+
+    fn OnLoaded(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.loadedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitLoaded(self) void { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.loadedEvent.Clone() }).Emit(true) }
+
+    fn ForgetLoaded(self, id u64) void { cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.loadedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<String> { data.viewRequestedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.reloadRequestedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data onlinePhotosData) cells.Signal<bool> { data.loadedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn IsLoading(self) bool {
+        return self.State() == "loading" || self.State() == "picking"
+    }
+
+    fn Owns(self, viewValue String) bool {
+        return strings.StartsWith(viewValue, "online:")
+    }
+
+    fn SourceOf(self, viewValue String) PhotoSource {
+        const v = values.ValueOr<ViewRef>(self.Views().Get(viewValue), NoViewRef())
+        if v.IsNull() return NoPhotoSource()
+        return values.ValueOr<PhotoSource>(self.Sources().Get(v.AccountId()), NoPhotoSource())
+    }
+
+    fn LabelFor(self, account sinty.Account, source PhotoSource) String {
+        var same = 0
+        const found = self.Manager().GetAccountsFor(sinty.AccountsCapability.Photos)
+        const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() })
+        for at in range(0, found.Len(), 1) {
+            each.Add(col.At(found, at))
+        }
+        for other in each.Items() {
+            const s = values.ValueOr<PhotoSource>(self.Sources().Get(other.Id()), NoPhotoSource())
+            if !s.IsNull() && s.Title() == source.Title() {
+                same += 1
+            }
+        }
+        return source.Title() + " (" + account.DisplayName() + ")" if same > 1 else source.Title()
+    }
+
+    fn Rebuild(self) void {
+        var child Option<sit.WidgetRef> = .None
+        while true {
+            child = self.Section().GetFirstChild()
+            if !(!child.IsNone()) break
+            self.Section().Remove(values.Must(child))
+        }
+        self.Rows().Clear()
+        self.Views().Clear()
+        const accounts = self.Manager().GetAccountsFor(sinty.AccountsCapability.Photos)
+        for account in accounts.Items() {
+            if !self.Sources().Has(account.Id()) {
+                const s = PhotoSourceForAccount(account)
+                if !s.IsNull() {
+                    self.Sources().Set(account.Id(), s.Clone())
+                }
+            }
+        }
+        for id in self.Sources().Keys().Copy().Items() {
+            var alive = false
+            for account2 in accounts.Items() {
+                if account2.Id() == id {
+                    alive = true
+                }
+            }
+            if !alive {
+                discard self.Sources().Unset(id)
+            }
+        }
+        if self.Sources().Size() > 0 {
+            self.Section().Append(sinty.NewSidebarSectionLabel(i18n.TrIn("singularity-photos", "Online Accounts")))
+        }
+        for account2 in accounts.Items() {
+            const source = values.ValueOr<PhotoSource>(self.Sources().Get(account2.Id()), NoPhotoSource())
+            if source.IsNull() continue
+            const viewValue = "online:" + account2.Id()
+            const root = NewViewRef()
+            root.SetAccountId(account2.Id())
+            root.SetTitle(self.LabelFor(account2, source))
+            self.Views().Set(strings.Copy(viewValue), root.Clone())
+            const row = self.AddRow(viewValue, account2.SymbolicIconName(), root.Title(), 0)
+            row.Button.SetTooltipText(account2.DisplayName() if account2.Healthy() else i18n.Fill1(i18n.TrIn("singularity-photos", "%s, sign in again in Settings"), account2.DisplayName()))
+            if !account2.Healthy() {
+                const box = values.Must(row.Button.GetChild()).AsBox()
+                if !box.IsNone() {
+                    const warn = sit.NewImageFromIconName("dialog-warning-symbolic")
+                    warn.SetPixelSize(16)
+                    warn.AddCssClass("warning")
+                    values.Must(box).Append(warn)
+                }
+            }
+            for fixed in source.FixedViews().Items() {
+                self.AddAlbumRow(account2, fixed, "camera-photo-symbolic")
+            }
+            const list = values.ValueOr<cells.List<PhotoAlbum>>(self.Albums().Get(account2.Id()), cells.NullList<PhotoAlbum>())
+            if !list.IsNull() {
+                for album in list.Items() {
+                    self.AddAlbumRow(account2, album, "folder-pictures-symbolic")
+                }
+            } else {
+                if source.HasAlbums() && account2.Healthy() {
+                    self.LoadAlbums(account2.Id())
+                }
+            }
+        }
+        self.Section().SetVisible(self.Rows().Size() > 0)
+        if self.ActiveView() != "" && !self.Views().Has(self.ActiveView()) {
+            self.SetActiveView("")
+            self.EmitViewRequested("library")
+        } else {
+            if self.ActiveView() != "" {
+                const row = self.Rows().At(self.ActiveView())
+                if !row.IsNull() {
+                    row.SetActive(true)
+                }
+                self.UpdateBubbles()
+            }
+        }
+    }
+
+    fn AddAlbumRow(self, account sinty.Account, album PhotoAlbum, icon String) void {
+        const viewValue = "online:" + account.Id() + ":" + OnlinePhotosShortKey(album.IdValue())
+        const v = NewViewRef()
+        v.SetAccountId(account.Id())
+        v.SetAlbum(album.IdValue())
+        v.SetTitle(album.Title())
+        self.Views().Set(strings.Copy(viewValue), v.Clone())
+        const row = self.AddRow(viewValue, icon, album.Title(), 16)
+        if album.Count() >= 0 {
+            row.Button.SetTooltipText(i18n.Fill1(i18n.TrNIn("singularity-photos", "%d photo", "%d photos", album.Count()), format.I32(album.Count())))
+        }
+    }
+
+    fn AddRow(self, viewValue String, icon String, label String, indent i32) sinty.SidebarRow {
+        const row = sinty.NewSidebarRow(icon, label)
+        row.Button.SetMarginStart(indent)
+        const owner = self.Clone()
+        const viewValue2 = strings.Copy(viewValue)
+        discard row.Button.OnClicked(fn() void capture($owner, $viewValue2) {
+            owner.Select(viewValue2)
+        })
+        row.SetActive(viewValue == self.ActiveView())
+        self.Rows().Set(strings.Copy(viewValue), row)
+        self.Section().Append(row.Button)
+        return row
+    }
+
+    fn LoadAlbums(self, accountId String) void {
+        const source = values.ValueOr<PhotoSource>(self.Sources().Get(accountId), NoPhotoSource())
+        if source.IsNull() || self.AlbumsLoading().Has(accountId) return
+        discard self.AlbumsLoading().Add(strings.Copy(accountId))
+        const source2 = source.Clone()
+        const owner = self.Clone()
+        const accountId2 = strings.Copy(accountId)
+        fibers.Start(fn() void capture($source2, $owner, $accountId2) {
+            const outcome = source2.Albums(streams.NoCancellable())
+            discard owner.AlbumsLoading().Remove(accountId2)
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                owner.Albums().Set(strings.Copy(accountId2), got.Clone())
+                break
+            }
+            match failure {
+                Some(e): {
+                    owner.Albums().Set(strings.Copy(accountId2), cells.Handles<PhotoAlbum>())
+                    values.Debug("photos: albums of " + source2.Account().DisplayName() + ": " + e.Message)
+                }
+                None: {}
+            }
+            owner.Rebuild()
+        })
+    }
+
+    fn Select(self, viewValue String) void {
+        const table = self.Rows()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            entry.SetActive(key == viewValue)
+        }
+        self.SetActiveView(strings.Copy(viewValue))
+        self.UpdateBubbles()
+        self.EmitViewRequested(viewValue)
+    }
+
+    fn ClearActive(self) void {
+        for row in self.Rows().Values().Items() {
+            row.SetActive(false)
+        }
+        self.SetActiveView("")
+        if !self.Cancellable().IsNull() {
+            self.Cancellable().Cancel()
+        }
+        self.SetState("")
+        self.PageHolder().SetVisible(false)
+        self.UpdateBubbles()
+    }
+
+    fn ApplyViewerOpen(self, open bool) void {
+        self.SetViewerOpen(open)
+        self.UpdateBubbles()
+    }
+
+    fn UpdateBubbles(self) void {
+        const source = self.SourceOf(self.ActiveView()) if self.ActiveView() != "" else NoPhotoSource()
+        const v = values.ValueOr<ViewRef>(self.Views().Get(self.ActiveView()), NoViewRef()) if self.ActiveView() != "" else NoViewRef()
+        const on = !source.IsNull() && !self.ViewerOpen()
+        if !self.PickBubble().IsNone() {
+            values.Must(self.PickBubble()).SetVisible(on && source.CanPick() && !v.IsNull() && v.Album() == "")
+        }
+        if !self.UploadBubble().IsNone() {
+            values.Must(self.UploadBubble()).SetVisible(on)
+        }
+        if !self.RefreshBubble().IsNone() {
+            values.Must(self.RefreshBubble()).SetVisible(on)
+        }
+    }
+
+    fn Fill(self, store sit.ListStore, items cells.List<OnlinePhoto>, query String) void {
+        store.RemoveAll()
+        const q = values.Down(query)
+        for p in items.Items() {
+            if q != "" && !strings.Contains(values.Down(p.base.Name()), q) continue
+            store.Append(p.Clone())
+        }
+    }
+
+    fn Load(self, viewValue String, store sit.ListStore, query String) void {
+        if !self.Cancellable().IsNull() {
+            self.Cancellable().Cancel()
+        }
+        self.SetActiveView(strings.Copy(viewValue))
+        self.UpdateBubbles()
+        const source = self.SourceOf(viewValue)
+        const v = values.ValueOr<ViewRef>(self.Views().Get(viewValue), NoViewRef())
+        if source.IsNull() || v.IsNull() {
+            store.RemoveAll()
+            self.SetState("missing")
+            self.ShowState()
+            return
+        }
+        self.SetGeneration(values.AddU32(self.Generation(), 1))
+        const gen = self.Generation()
+        const cached = values.ValueOr<cells.List<OnlinePhoto>>(model.Cache().Get(viewValue), cells.NullList<OnlinePhoto>())
+        if !cached.IsNull() {
+            self.Fill(store, cached, query)
+            self.SetState("")
+            self.ShowState()
+            return
+        }
+        store.RemoveAll()
+        if !source.Account().Healthy() {
+            self.SetState("reauth")
+            self.ShowState()
+            return
+        }
+        self.SetState("loading")
+        self.ShowState()
+        const c = streams.NewCancellable()
+        self.SetCancellable(c.Clone())
+        const source2 = source.Clone()
+        const v2 = v.Clone()
+        const c2 = c.Clone()
+        const owner = self.Clone()
+        const viewValue2 = strings.Copy(viewValue)
+        const query2 = strings.Copy(query)
+        fibers.Start(fn() void capture($source2, $v2, $c2, gen, $owner, $viewValue2, store, $query2) {
+            const outcome = source2.List(v2.Album(), c2)
+            var items = cells.NullList<OnlinePhoto>()
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                items = got.Clone()
+                break
+            }
+            match failure {
+                Some(e): {
+                    if gen != owner.Generation() || e.Matches("Singularity.Accounts.AccountsError.CANCELLED") || e.Matches("GLib.IOError.CANCELLED") return
+                    owner.SetLastError(e.Clone())
+                    owner.SetState(owner.Classify(source2, e))
+                    owner.ShowState()
+                    owner.EmitLoaded()
+                    return
+                }
+                None: {}
+            }
+            if gen != owner.Generation() return
+            items.Sort(fn(value1 OnlinePhoto, value2 OnlinePhoto) i32 { OnlinePhotosNewestFirst(value1, value2) })
+            model.Cache().Set(strings.Copy(viewValue2), items.Clone())
+            owner.Fill(store, items, query2)
+            owner.SetState("")
+            owner.ShowState()
+            owner.EmitLoaded()
+        })
+    }
+
+    fn Classify(self, source PhotoSource, e values.Fault) String {
+        if e.Matches("Singularity.Accounts.AccountsError.NEEDS_REAUTH") || !source.Account().Healthy() return "reauth"
+        if e.Matches("Singularity.Accounts.AccountsError.AUTH_FAILED") {
+            return "scope" if source.CanPick() else "denied"
+        }
+        if e.Matches("Singularity.Accounts.AccountsError.NETWORK") return "offline"
+        return "error"
+    }
+
+    fn Refresh(self) void {
+        const source = self.SourceOf(self.ActiveView())
+        if source.IsNull() return
+        for key in model.Cache().Keys().Copy().Items() {
+            const v = values.ValueOr<ViewRef>(self.Views().Get(key), NoViewRef())
+            if !v.IsNull() && v.AccountId() == source.Account().Id() {
+                discard model.Cache().Unset(key)
+            }
+        }
+        discard self.Albums().Unset(source.Account().Id())
+        self.Rebuild()
+        self.EmitReloadRequested()
+    }
+
+    fn Invalidate(self, source PhotoSource) void {
+        for key in model.Cache().Keys().Copy().Items() {
+            const v = values.ValueOr<ViewRef>(self.Views().Get(key), NoViewRef())
+            if v.IsNull() || v.AccountId() == source.Account().Id() {
+                discard model.Cache().Unset(key)
+            }
+        }
+        if source.HasAlbums() {
+            discard self.Albums().Unset(source.Account().Id())
+            self.Rebuild()
+        }
+    }
+
+    fn UpdatePage(self, empty bool, searching bool) void {
+        if self.ActiveView() == "" {
+            self.PageHolder().SetVisible(false)
+            return
+        }
+        if self.State() == "" && !(empty && !searching) {
+            self.PageHolder().SetVisible(false)
+            return
+        }
+        if self.State() == "" && empty && !searching {
+            self.ShowEmpty()
+            return
+        }
+        self.ShowState()
+    }
+
+    fn SetPage(self, page sit.WidgetRef) void {
+        var old Option<sit.WidgetRef> = .None
+        while true {
+            old = self.PageHolder().GetFirstChild()
+            if !(!old.IsNone()) break
+            self.PageHolder().Remove(values.Must(old))
+        }
+        page.SetHexpand(true)
+        page.SetVexpand(true)
+        self.PageHolder().Append(page)
+        unported("online_online_photos:350", "function Singularity.Motion.cancel")
+        self.PageHolder().SetOpacity(1.0)
+        self.PageHolder().SetVisible(true)
+    }
+
+    fn Pill(self, label String, suggested bool) sit.Button {
+        const btn = sit.NewButtonWithLabel(label)
+        btn.SetHalign(sit.Align.Center)
+        btn.AddCssClass("pill")
+        if suggested {
+            btn.AddCssClass("suggested-action")
+        }
+        return btn
+    }
+
+    fn Status(self, icon String, title String, description String, child Option<sit.WidgetRef>) void {
+        const page = sinty.NewStatusPage("", "", "")
+        page.SetIconName(icon)
+        page.SetTitle(title)
+        page.SetDescription(description)
+        if !child.IsNone() {
+            page.SetChild(child)
+        }
+        self.SetPage(page.AsWidget())
+    }
+
+    fn ShowState(self) void {
+        const source = self.SourceOf(self.ActiveView())
+        if self.State() == "" {
+            const first = self.PageHolder().GetFirstChild()
+            if self.PageHolder().GetVisible() && !first.IsNone() && values.Must(first).HasCssClass("photos-skeleton") {
+                const fade = sinty.Tween(self.PageHolder(), "opacity", 0.0, sinty.Duration.Medium, sinty.Curve.Exit)
+                unported("online_online_photos:379", "signal Singularity.Animation.Playable.done")
+                return
+            }
+            self.PageHolder().SetVisible(false)
+            return
+        }
+        if source.IsNull() {
+            self.Status("singularity-account-generic", i18n.TrIn("singularity-photos", "Online Account Unavailable"), i18n.TrIn("singularity-photos", "Account removed or without photos."), .None)
+            return
+        }
+        const account = source.Account()
+        const subject = self.State()
+        if subject == "loading" {
+            const grid = unported("online_online_photos:397", "function Singularity.Widgets.Skeleton.grid")
+            grid.AddCssClass("photos-skeleton")
+            grid.UpdateProperty(sit.AccessibleProperty.Label, sit.AccessibleString(i18n.Fill1(i18n.TrIn("singularity-photos", "Getting the photos of %s"), account.DisplayName())))
+            self.SetPage(grid.AsWidget())
+            return
+        }
+        if subject == "picking" {
+            const box = sit.NewBox(sit.Orientation.Vertical, 18)
+            box.SetHalign(sit.Align.Center)
+            const spinner = sit.NewSpinner()
+            spinner.SetSpinning(true)
+            spinner.SetSizeRequest(32, spinner.GetSizeRequest()[1])
+            spinner.SetSizeRequest(spinner.GetSizeRequest()[0], 32)
+            box.Append(spinner)
+            const cancel = self.Pill(i18n.TrIn("singularity-photos", "Cancel"), false)
+            const owner = self.Clone()
+            discard cancel.OnClicked(fn() void capture($owner) {
+                if !owner.PickCancel().IsNull() {
+                    owner.PickCancel().Cancel()
+                }
+            })
+            box.Append(cancel)
+            self.Status(account.IconName(), i18n.TrIn("singularity-photos", "Choose in Your Browser"), i18n.TrIn("singularity-photos", "Pick photos on the Google Photos page opened in your browser."), .Some(box.AsWidget()))
+            return
+        }
+        if subject == "reauth" {
+            const open = self.Pill(i18n.TrIn("singularity-photos", "Open Settings"), true)
+            const owner = self.Clone()
+            discard open.OnClicked(fn() void capture($owner) { discard owner.OpenSettings() })
+            self.Status(account.IconName(), i18n.TrIn("singularity-photos", "Sign In Again"), i18n.Fill1(i18n.TrIn("singularity-photos", "%s needs you to sign in again in Settings before its photos can be shown."), account.DisplayName()), .Some(open.AsWidget()))
+            return
+        }
+        if subject == "scope" {
+            const open = self.Pill(i18n.TrIn("singularity-photos", "Open Settings"), true)
+            const owner = self.Clone()
+            discard open.OnClicked(fn() void capture($owner) { discard owner.OpenSettings() })
+            self.Status(account.IconName(), i18n.TrIn("singularity-photos", "Allow Access to Google Photos"), i18n.Fill1(i18n.TrIn("singularity-photos", "Sign in to %s again in Settings and allow Google Photos, so Photos can show and upload pictures."), account.DisplayName()), .Some(open.AsWidget()))
+            return
+        }
+        if subject == "offline" {
+            const retry = self.Pill(i18n.TrIn("singularity-photos", "Try Again"), true)
+            const owner = self.Clone()
+            discard retry.OnClicked(fn() void capture($owner) {
+                owner.Refresh()
+            })
+            self.Status("network-error", i18n.TrIn("singularity-photos", "Can't Reach the Server"), i18n.TrIn("singularity-photos", "Check the connection and try again."), .Some(retry.AsWidget()))
+            return
+        }
+        const retry = self.Pill(i18n.TrIn("singularity-photos", "Try Again"), true)
+        const owner = self.Clone()
+        discard retry.OnClicked(fn() void capture($owner) {
+            owner.Refresh()
+        })
+        self.Status("network-error", i18n.TrIn("singularity-photos", "Can't Load Photos"), strings.Copy(self.LastError().Message) if !self.LastError().IsNull() else i18n.TrIn("singularity-photos", "Something went wrong while talking to the server."), .Some(retry.AsWidget()))
+    }
+
+    fn ShowEmpty(self) void {
+        const source = self.SourceOf(self.ActiveView())
+        const v = values.ValueOr<ViewRef>(self.Views().Get(self.ActiveView()), NoViewRef())
+        if source.IsNull() || v.IsNull() return
+        const page = sinty.NewWelcomePage("", "", "")
+        page.SetSection(true)
+        page.SetAppIconName(source.Account().IconName())
+        if v.Album() != "" {
+            page.SetTitle(i18n.TrIn("singularity-photos", "This Album Is Empty"))
+            page.SetSubtitle(i18n.Fill1(i18n.TrIn("singularity-photos", "%s is empty"), v.Title()))
+        } else {
+            page.SetTitle(source.EmptyTitle())
+            page.SetSubtitle(source.EmptySubtitle())
+        }
+        if source.CanPick() && v.Album() == "" {
+            const owner = self.Clone()
+            page.AddAction(source.Account().IconName(), i18n.TrIn("singularity-photos", "Add from Google Photos…"), i18n.TrIn("singularity-photos", "Pick photos in your browser and keep a copy on this computer"), fn() void capture($owner) {
+                owner.StartPick()
+            })
+        }
+        const owner = self.Clone()
+        page.AddAction("folder-remote", i18n.TrIn("singularity-photos", "Upload Photos…"), i18n.Fill1(i18n.TrIn("singularity-photos", "Send pictures from this computer to %s"), source.Title()), fn() void capture($owner) {
+            owner.ChooseUpload()
+        })
+        const owner2 = self.Clone()
+        page.AddAction("image-x-generic", i18n.TrIn("singularity-photos", "Browse Library"), i18n.TrIn("singularity-photos", "See the photos on this computer"), fn() void capture($owner2) {
+            owner2.EmitViewRequested("library")
+        })
+        self.SetPage(page.AsWidget())
+    }
+
+    fn OpenSettings(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const shell = unported("online_online_photos:478", "function GLib.Bus.get_proxy_sync")
+            unported("online_online_photos:480", "call Singularity.Shell.ShellService.open_settings on Singularity.Shell.ShellService?")
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Toast(i18n.Fill1(i18n.TrIn("singularity-photos", "Settings are not available: %s"), e.Message))
+            }
+            None: {}
+        }
+    }
+
+    fn Toast(self, text String) void {
+        self.Window().AddLiveToast(sinty.NewLiveToast(text))
+    }
+
+    fn StartPick(self) void {
+        const source = self.SourceOf(self.ActiveView())
+        if source.IsNull() || !source.CanPick() || self.State() == "picking" return
+        self.SetPickCancel(streams.NewCancellable())
+        const previous = self.State()
+        self.SetState("picking")
+        self.ShowState()
+        const c = self.PickCancel()
+        const source2 = source.Clone()
+        const c2 = c.Clone()
+        const owner = self.Clone()
+        const previous2 = strings.Copy(previous)
+        fibers.Start(fn() void capture($source2, $c2, $owner, $previous2) {
+            const outcome = source2.Pick(c2)
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const added = got
+                owner.SetState("")
+                owner.Invalidate(source2)
+                owner.Toast(i18n.Fill1(i18n.TrNIn("singularity-photos", "Added %d photo from Google Photos", "Added %d photos from Google Photos", added), format.I32(added)) if added > 0 else i18n.TrIn("singularity-photos", "No new photos were chosen"))
+                owner.EmitReloadRequested()
+                break
+            }
+            match failure {
+                Some(e): {
+                    if e.Matches("Singularity.Accounts.AccountsError.CANCELLED") || e.Matches("GLib.IOError.CANCELLED") {
+                        owner.SetState(strings.Copy(previous2))
+                        owner.EmitReloadRequested()
+                        return
+                    }
+                    owner.SetLastError(e.Clone())
+                    owner.SetState(owner.Classify(source2, e))
+                    owner.ShowState()
+                    owner.EmitLoaded()
+                }
+                None: {}
+            }
+        })
+    }
+
+    fn ChooseUpload(self) void {
+        const source = self.SourceOf(self.ActiveView())
+        if source.IsNull() return
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(i18n.TrIn("singularity-photos", "Upload Photos"))
+        dialog.SetAcceptLabel(i18n.TrIn("singularity-photos", "Upload"))
+        const filter = sit.NewFileFilter()
+        filter.SetName(i18n.TrIn("singularity-photos", "Image Files"))
+        filter.AddMimeType("image/*")
+        const filters = sinty.NewFileFilters()
+        filters.Append(filter)
+        dialog.SetFilters(filters)
+        const owner2 = self.Clone()
+        const source3 = source.Clone()
+        fibers.Start(fn() void capture(dialog, $owner2, $source3) {
+            const outcome = dialog.OpenMultiple(.Some(owner2.Window()), .None)
+            var failure Option<values.Fault> = .None
+            while true {
+                const modelValue Option<sit.ListModel> = .Some(outcome)
+                const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+                var i u32 = 0
+                while i < values.Must(modelValue).GetNItems() {
+                    files.Add(unported("online_online_photos:537", "cast from #sit.ModelItem? to GLib.File"))
+                    i = values.AddU32(i, 1)
+                }
+                if files.Size() > 0 {
+                    const owner = owner2.Clone()
+                    const source2 = source3.Clone()
+                    const files2 = files.Clone()
+                    fibers.Start(fn() void capture($owner, $source2, $files2) {
+                        owner.UploadFiles(source2, files2)
+                    })
+                }
+                break
+            }
+        })
+    }
+
+    fn UploadFiles(self, source PhotoSource, files cells.List<platform.File>) void {
+        var done = 0
+        var failure Option<String> = .None
+        for f in files.Items() {
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const done2 = source.Upload(f, streams.NoCancellable()) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                discard done2
+                done += 1
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    failure = .Some(strings.Copy(e.Message))
+                    if e.Matches("Singularity.Accounts.AccountsError.AUTH_FAILED") && source.CanPick() {
+                        self.SetLastError(e.Clone())
+                        break
+                    }
+                }
+                None: {}
+            }
+        }
+        self.Invalidate(source)
+        if done > 0 {
+            self.Toast(i18n.Fill2(i18n.TrNIn("singularity-photos", "Uploaded %d photo to %s", "Uploaded %d photos to %s", done), format.I32(done), source.Title()))
+        }
+        if !failure.IsNone() {
+            self.Toast(i18n.Fill2(i18n.TrIn("singularity-photos", "Can't upload to %s: %s"), source.Title(), cells.OrEmpty(failure)))
+        }
+        const v = values.ValueOr<ViewRef>(self.Views().Get(self.ActiveView()), NoViewRef()) if self.ActiveView() != "" else NoViewRef()
+        if !v.IsNull() && v.AccountId() == source.Account().Id() {
+            self.EmitReloadRequested()
+        }
+    }
+
+    fn AddUploadItems(self, menu sinty.ContextMenu, file platform.File) void {
+        var first = true
+        const found = self.Manager().GetAccountsFor(sinty.AccountsCapability.Photos)
+        const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() })
+        for at in range(0, found.Len(), 1) {
+            each.Add(col.At(found, at))
+        }
+        for account in each.Items() {
+            const source = values.ValueOr<PhotoSource>(self.Sources().Get(account.Id()), NoPhotoSource())
+            if source.IsNull() continue
+            if first {
+                menu.AddSeparator()
+                first = false
+            }
+            const label = i18n.Fill1(i18n.TrIn("singularity-photos", "Upload to %s"), self.LabelFor(account, source))
+            const file2 = file.Clone()
+            const source3 = source.Clone()
+            const owner2 = self.Clone()
+            menu.AddItem(label, "document-send-symbolic", fn() void capture($file2, $source3, $owner2) {
+                const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+                files.Add(file2.Clone())
+                const owner = owner2.Clone()
+                const source2 = source3.Clone()
+                const files2 = files.Clone()
+                fibers.Start(fn() void capture($owner, $source2, $files2) {
+                    owner.UploadFiles(source2, files2)
+                })
+            })
+        }
+    }
+
+    fn BindThumbnail(self, img sit.Image, spinner Option<sit.Spinner>, photo OnlinePhoto, size i32) void {
+        const key = photo.base.Path()
+        const flight = photo.Source().ThumbFile(photo).GetPath()
+        if self.InFlight().Has(cells.OrEmpty(flight)) {
+            const key2 = strings.Copy(key)
+            const owner = self.Clone()
+            const photo2 = photo.Clone()
+            discard sit.AddTimeout(0, 250, fn() bool capture(img, $key2, $owner, spinner, $photo2, size) {
+                if cells.IsText(sinty.WidgetData(img, "thumb-for-path"), key2) {
+                    owner.BindThumbnail(img, spinner, photo2, size)
+                }
+                return false
+            })
+            return
+        }
+        discard self.InFlight().Add(cells.OrEmpty(flight))
+        const photo2 = photo.Clone()
+        const owner = self.Clone()
+        const flight2 = cells.CopyOption(flight)
+        const key3 = strings.Copy(key)
+        fibers.Start(fn() void capture($photo2, $owner, $flight2, img, $key3, spinner, size) {
+            const outcome = photo2.Source().EnsureThumbnail(photo2, 256, streams.NoCancellable())
+            discard owner.InFlight().Remove(cells.OrEmpty(flight2))
+            var thumb = platform.NoFile()
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                thumb = got.Clone()
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Debug("photos: thumbnail of " + photo2.base.Name() + ": " + e.Message)
+                }
+                None: {}
+            }
+            if !cells.IsText(sinty.WidgetData(img, "thumb-for-path"), key3) return
+            if thumb.IsNull() {
+                img.SetFromIconName("image-x-generic-symbolic")
+                if !spinner.IsNone() {
+                    values.Must(spinner).SetSpinning(false)
+                    values.Must(spinner).SetVisible(false)
+                }
+                return
+            }
+            const path = thumb.GetPath()
+            const px = size
+            const path2 = cells.CopyOption(path)
+            const key2 = strings.Copy(key3)
+            fibers.Start(fn() void capture($path2, px, img, $key2, spinner) {
+                var pb = drawing.NoPicture()
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const got = drawing.OpenPictureFitting(cells.OrEmpty(path2), px, px) else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    pb = got.Clone()
+                    break
+                }
+                if true {
+                    if cells.IsText(sinty.WidgetData(img, "thumb-for-path"), key2) {
+                        if !pb.IsNull() {
+                            img.SetFromPaintable(rasters.TextureFromPixbuf(pb))
+                        } else {
+                            img.SetFromIconName("image-x-generic-symbolic")
+                        }
+                        if !spinner.IsNone() {
+                            values.Must(spinner).SetSpinning(false)
+                            values.Must(spinner).SetVisible(false)
+                        }
+                    }
+                }
+                return
+            })
+        })
+    }
+
+    fn WithFull(self, photo OnlinePhoto, done FileReady) void {
+        const photo2 = photo.Clone()
+        const done2 = done.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($photo2, $done2, $owner) {
+            const outcome = photo2.Source().EnsureFull(photo2, streams.NoCancellable())
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = outcome else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                done2.Call(got)
+                break
+            }
+            match failure {
+                Some(e): {
+                    owner.Toast(i18n.Fill2(i18n.TrIn("singularity-photos", "Can't download %s: %s"), photo2.base.Name(), e.Message))
+                    done2.Call(platform.NoFile())
+                }
+                None: {}
+            }
+        })
+    }
+
+    fn PreviewFile(self, photo OnlinePhoto) platform.File {
+        const f = photo.Source().ThumbFile(photo)
+        return f.Clone() if f.QueryExists() else platform.NoFile()
+    }
+
+    fn ShowContextMenu(self, parentWidget sit.WidgetRef, photo OnlinePhoto, x f64, y f64) void {
+        const menu = sinty.NewContextMenu(parentWidget)
+        const r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
+        r.X = values.IntOfF64(x)
+        r.Y = values.IntOfF64(y)
+        r.Width = 1
+        r.Height = 1
+        menu.Popover.SetPointingTo(.Some(r))
+        const owner = self.Clone()
+        const photo2 = photo.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Open"), "document-open-symbolic", fn() void capture($owner, $photo2) {
+            owner.WithFull(photo2, NewFileReady(fn(f platform.File) void {
+                if f.IsNull() return
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got = appcore.LaunchUri(f.GetUri()) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        values.Warn("Open: " + e.Message)
+                    }
+                    None: {}
+                }
+            }))
+        })
+        const owner2 = self.Clone()
+        const photo3 = photo.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Save to Library"), "folder-download-symbolic", fn() void capture($owner2, $photo3) {
+            owner2.SaveToLibrary(photo3)
+        })
+        menu.AddSeparator()
+        const owner3 = self.Clone()
+        const photo4 = photo.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Copy to Clipboard"), "edit-copy-symbolic", fn() void capture($owner3, $photo4) {
+            owner3.WithFull(photo4, NewFileReady(fn(f platform.File) void {
+                if f.IsNull() return
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got = appcore.ReadTexture(cells.OrEmpty(f.GetPath())) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    values.Must(sit.DisplayGetDefault()).GetClipboard().SetTexture(got)
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        values.Warn("Copy: " + e.Message)
+                    }
+                    None: {}
+                }
+            }))
+        })
+        const owner5 = self.Clone()
+        const photo5 = photo.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Share…"), "singularity-share-symbolic", fn() void capture($owner5, $photo5) {
+            const owner4 = owner5.Clone()
+            owner5.WithFull(photo5, NewFileReady(fn(f platform.File) void capture($owner4) {
+                if !f.IsNull() {
+                    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+                    items.Add(f.Clone())
+                    discard services.ShareFiles(owner4.Window().Window, appcore.PathsOf(items))
+                }
+            }))
+        })
+        if photo.Picked() {
+            menu.AddSeparator()
+            const photo6 = photo.Clone()
+            const owner6 = self.Clone()
+            menu.AddItem(i18n.TrIn("singularity-photos", "Remove from This Computer"), "user-trash-symbolic", fn() void capture($photo6, $owner6) {
+                photo6.Source().Forget(photo6)
+                owner6.Invalidate(photo6.Source())
+                owner6.EmitReloadRequested()
+            })
+        }
+        menu.Popup()
+    }
+
+    fn SaveToLibrary(self, photo OnlinePhoto) void {
+        const owner = self.Clone()
+        const photo2 = photo.Clone()
+        self.WithFull(photo, NewFileReady(fn(f platform.File) void capture($owner, $photo2) {
+            if f.IsNull() || owner.LibraryFolder().IsNull() return
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = platform.MakeDirectoryWithParents(owner.LibraryFolder()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                break
+            }
+            var dest = owner.LibraryFolder().GetChild(photo2.base.Name())
+            var n = 1
+            var stem = photo2.base.Name()
+            var ext = ""
+            const dot = values.LastIndexOf(photo2.base.Name(), ".", 0)
+            if dot > 0 {
+                stem = cells.Substring(photo2.base.Name(), 0, dot)
+                ext = cells.Substring(photo2.base.Name(), dot, -1)
+            }
+            while dest.QueryExists() && n < 100 {
+                dest = owner.LibraryFolder().GetChild(stem + " (" + format.I32(n) + ")" + ext)
+                n += 1
+            }
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got = platform.CopyFile(f, dest, 0) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                owner.Toast(i18n.Fill2(i18n.TrIn("singularity-photos", "Saved %s to %s"), cells.OrEmpty(dest.GetBasename()), cells.OrEmpty(owner.LibraryFolder().GetBasename())))
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    owner.Toast(i18n.Fill2(i18n.TrIn("singularity-photos", "Can't save %s: %s"), photo2.base.Name(), e.Message))
+                }
+                None: {}
+            }
+        }))
+    }
+}
+
+fn NoOnlinePhotos() OnlinePhotos { OnlinePhotos { cell = cells.NullCell<onlinePhotosData>() } }
+
+fn onlinePhotosFields() onlinePhotosData {
+
+    onlinePhotosData {
+        window = .None
+        manager = .None
+        sources = cells.TextMap<PhotoSource>(fn(value PhotoSource) PhotoSource { value.Clone() })
+        views = cells.TextMap<ViewRef>(fn(value ViewRef) ViewRef { value.Clone() })
+        rows = cells.TextMap<sinty.SidebarRow>(fn(value sinty.SidebarRow) sinty.SidebarRow { value })
+        cache = cells.TextMap<cells.List<OnlinePhoto>>(fn(value cells.List<OnlinePhoto>) cells.List<OnlinePhoto> { value.Clone() })
+        albums = cells.TextMap<cells.List<PhotoAlbum>>(fn(value cells.List<PhotoAlbum>) cells.List<PhotoAlbum> { value.Clone() })
+        albumsLoading = cells.TextSet()
+        inFlight = cells.TextSet()
+        cancellable = streams.NoCancellable()
+        pickCancel = streams.NoCancellable()
+        generation = 0
+        stateValue = ""
+        lastError = values.NoFault()
+        pickBubble = .None
+        uploadBubble = .None
+        refreshBubble = .None
+        viewerOpen = false
+        section = .None
+        pageHolder = .None
+        activeView = ""
+        libraryFolder = platform.NoFile()
+        viewRequestedEvent = cells.NewSignal<String>()
+        reloadRequestedEvent = cells.NewSignal<bool>()
+        loadedEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshOnlinePhotos() OnlinePhotos {
+
+    OnlinePhotos { cell = cells.NewCell(onlinePhotosFields()) }
+}
+
+fn NewOnlinePhotos(window sinty.AppWindow, contentOverlay sit.Overlay) OnlinePhotos {
+    const made = freshOnlinePhotos()
+    made.SetWindow(window)
+    made.SetSection(sit.NewBox(sit.Orientation.Vertical, 2))
+    made.Section().SetVisible(false)
+    made.SetPageHolder(sit.NewBox(sit.Orientation.Vertical, 0))
+    made.PageHolder().SetHexpand(true)
+    made.PageHolder().SetVexpand(true)
+    made.PageHolder().SetVisible(false)
+    contentOverlay.AddOverlay(made.PageHolder())
+    const owner = made.Clone()
+    made.SetPickBubble(.Some(window.AddBubbleIcon("list-add-symbolic", i18n.TrIn("singularity-photos", "Add from Google Photos"), fn() void capture($owner) {
+        owner.StartPick()
+    })))
+    const owner2 = made.Clone()
+    made.SetUploadBubble(.Some(window.AddBubbleIcon("document-send-symbolic", i18n.TrIn("singularity-photos", "Upload Photos"), fn() void capture($owner2) {
+        owner2.ChooseUpload()
+    })))
+    const owner3 = made.Clone()
+    made.SetRefreshBubble(.Some(window.AddBubbleIcon("view-refresh-symbolic", i18n.TrIn("singularity-photos", "Refresh"), fn() void capture($owner3) {
+        owner3.Refresh()
+    })))
+    made.UpdateBubbles()
+    made.SetManager(sinty.AccountsManagerDefault())
+    const owner4 = made.Clone()
+    discard made.Manager().OnAccountAdded(fn(valueValue sinty.Account) void capture($owner4) {
+        owner4.Rebuild()
+    })
+    const owner5 = made.Clone()
+    discard made.Manager().OnAccountRemoved(fn(valueValue sinty.Account) void capture($owner5) {
+        owner5.Rebuild()
+    })
+    const owner6 = made.Clone()
+    discard made.Manager().OnAccountChanged(fn(a sinty.Account) void capture($owner6) {
+        discard owner6.Sources().Unset(a.Id())
+        owner6.Rebuild()
+    })
+    const owner7 = made.Clone()
+    discard made.Manager().OnNeedsAttention(fn(valueValue sinty.Account, valueValue2 String) void capture($owner7) {
+        owner7.Rebuild()
+    })
+    const owner8 = made.Clone()
+    discard made.Manager().OnReloaded(fn() void capture($owner8) {
+        owner8.Rebuild()
+    })
+    const owner9 = made.Clone()
+    fibers.Start(fn() void capture($owner9) {
+        unported("online_online_photos:70", "Load wants done fn() void")
+        owner9.Rebuild()
+    })
+    made
+}
+
+fn OnlinePhotosShortKey(text String) String {
+    return cells.Substring(platform.ComputeForText(platform.ChecksumType.Sha1, text), 0, 12)
+}
+
+fn OnlinePhotosNewestFirst(a OnlinePhoto, b OnlinePhoto) i32 {
+    if a.base.Modified().IsNull() && b.base.Modified().IsNull() return values.Collate(a.base.Name(), b.base.Name())
+    if a.base.Modified().IsNull() return 1
+    if b.base.Modified().IsNull() return -1
+    return b.base.Modified().Compare(a.base.Modified())
+}

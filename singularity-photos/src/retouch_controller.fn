@@ -1,0 +1,1773 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+enum RetouchTool {
+    Move
+    MarqueeRect
+    MarqueeEllipse
+    Lasso
+    Polygon
+    MagicWand
+    QuickSelect
+    Brush
+    Eraser
+    MaskBrush
+    Clone
+    Heal
+    Patch
+    Liquify
+    Transform
+    Text
+    Eyedropper
+}
+
+methods RetouchTool {
+    fn Value(self) i32 {
+        match self {
+            Move: 0
+            MarqueeRect: 1
+            MarqueeEllipse: 2
+            Lasso: 3
+            Polygon: 4
+            MagicWand: 5
+            QuickSelect: 6
+            Brush: 7
+            Eraser: 8
+            MaskBrush: 9
+            Clone: 10
+            Heal: 11
+            Patch: 12
+            Liquify: 13
+            Transform: 14
+            Text: 15
+            Eyedropper: 16
+        }
+    }
+
+    fn Icon(self) String {
+        match self {
+            Move: {
+                return "singularity-markup-select-symbolic"
+            }
+            MarqueeRect: {
+                return "singularity-markup-rectangle-symbolic"
+            }
+            MarqueeEllipse: {
+                return "singularity-markup-ellipse-symbolic"
+            }
+            Lasso: {
+                return "singularity-markup-highlighter-symbolic"
+            }
+            Polygon: {
+                return "singularity-markup-line-symbolic"
+            }
+            MagicWand: {
+                return "singularity-photos-enhance-symbolic"
+            }
+            QuickSelect: {
+                return "singularity-markup-highlighter-symbolic"
+            }
+            Brush: {
+                return "singularity-markup-pen-symbolic"
+            }
+            Eraser: {
+                return "singularity-retouch-eraser-symbolic"
+            }
+            MaskBrush: {
+                return "singularity-retouch-mask-symbolic"
+            }
+            Clone: {
+                return "singularity-retouch-clone-symbolic"
+            }
+            Heal: {
+                return "singularity-retouch-heal-symbolic"
+            }
+            Patch: {
+                return "singularity-retouch-patch-symbolic"
+            }
+            Liquify: {
+                return "singularity-retouch-liquify-symbolic"
+            }
+            Transform: {
+                return "singularity-retouch-transform-symbolic"
+            }
+            Text: {
+                return "singularity-markup-text-symbolic"
+            }
+            _: {
+                return "color-select-symbolic"
+            }
+        }
+    }
+
+    fn Label(self) String {
+        match self {
+            Move: {
+                return i18n.TrIn("singularity-photos", "Move (V)")
+            }
+            MarqueeRect: {
+                return i18n.TrIn("singularity-photos", "Rectangle Selection (M)")
+            }
+            MarqueeEllipse: {
+                return i18n.TrIn("singularity-photos", "Ellipse Selection")
+            }
+            Lasso: {
+                return i18n.TrIn("singularity-photos", "Lasso (L)")
+            }
+            Polygon: {
+                return i18n.TrIn("singularity-photos", "Polygonal Lasso")
+            }
+            MagicWand: {
+                return i18n.TrIn("singularity-photos", "Magic Wand (W)")
+            }
+            QuickSelect: {
+                return i18n.TrIn("singularity-photos", "Quick Selection")
+            }
+            Brush: {
+                return i18n.TrIn("singularity-photos", "Brush (B)")
+            }
+            Eraser: {
+                return i18n.TrIn("singularity-photos", "Eraser (E)")
+            }
+            MaskBrush: {
+                return i18n.TrIn("singularity-photos", "Mask Brush")
+            }
+            Clone: {
+                return i18n.TrIn("singularity-photos", "Clone Stamp (S)")
+            }
+            Heal: {
+                return i18n.TrIn("singularity-photos", "Healing Brush (J)")
+            }
+            Patch: {
+                return i18n.TrIn("singularity-photos", "Patch")
+            }
+            Liquify: {
+                return i18n.TrIn("singularity-photos", "Liquify")
+            }
+            Transform: {
+                return i18n.TrIn("singularity-photos", "Transform (T)")
+            }
+            Text: {
+                return i18n.TrIn("singularity-photos", "Text")
+            }
+            _: {
+                return i18n.TrIn("singularity-photos", "Eyedropper (I)")
+            }
+        }
+    }
+
+    fn UsesBrush(self) bool {
+        return self.Value() == RetouchTool.Brush.Value() || self.Value() == RetouchTool.Eraser.Value() || self.Value() == RetouchTool.MaskBrush.Value() || self.Value() == RetouchTool.Clone.Value() || self.Value() == RetouchTool.Heal.Value() || self.Value() == RetouchTool.Liquify.Value() || self.Value() == RetouchTool.QuickSelect.Value()
+    }
+
+    fn PaintsPixels(self) bool {
+        return self.Value() == RetouchTool.Brush.Value() || self.Value() == RetouchTool.Eraser.Value() || self.Value() == RetouchTool.Clone.Value() || self.Value() == RetouchTool.Heal.Value()
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn RetouchToolOf(value i32) RetouchTool {
+    if value == 1 return RetouchTool.MarqueeRect
+    if value == 2 return RetouchTool.MarqueeEllipse
+    if value == 3 return RetouchTool.Lasso
+    if value == 4 return RetouchTool.Polygon
+    if value == 5 return RetouchTool.MagicWand
+    if value == 6 return RetouchTool.QuickSelect
+    if value == 7 return RetouchTool.Brush
+    if value == 8 return RetouchTool.Eraser
+    if value == 9 return RetouchTool.MaskBrush
+    if value == 10 return RetouchTool.Clone
+    if value == 11 return RetouchTool.Heal
+    if value == 12 return RetouchTool.Patch
+    if value == 13 return RetouchTool.Liquify
+    if value == 14 return RetouchTool.Transform
+    if value == 15 return RetouchTool.Text
+    if value == 16 return RetouchTool.Eyedropper
+    RetouchTool.Move
+}
+
+enum TransformMode {
+    Free
+    Perspective
+    Warp
+}
+
+methods TransformMode {
+    fn Value(self) i32 {
+        match self {
+            Free: 0
+            Perspective: 1
+            Warp: 2
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn TransformModeOf(value i32) TransformMode {
+    if value == 1 return TransformMode.Perspective
+    if value == 2 return TransformMode.Warp
+    TransformMode.Free
+}
+
+struct strokeBackupData {
+    layer model.RetouchLayer
+    mask bool
+    width i32
+    height i32
+    tiles cells.Map<i32, rasters.FloatImage>
+    maskTiles cells.Map<i32, values.Octets>
+    bx0 i32
+    by0 i32
+    bx1 i32
+    by1 i32
+}
+
+struct StrokeBackup implements cells.Handle<StrokeBackup> {
+    cell cells.Cell<strokeBackupData>
+
+    fn Clone(self) StrokeBackup { StrokeBackup { cell = self.cell.Clone() } }
+
+    fn Same(self, other StrokeBackup) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Layer(self) model.RetouchLayer { cells.Read(self.cell, fn(data strokeBackupData) model.RetouchLayer { data.layer.Clone() }) }
+
+    fn SetLayer(self, value model.RetouchLayer) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.layer = value.Clone() }) }
+
+    fn Mask(self) bool { cells.Read(self.cell, fn(data strokeBackupData) bool { data.mask }) }
+
+    fn SetMask(self, value bool) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.mask = value }) }
+
+    fn Width(self) i32 { cells.Read(self.cell, fn(data strokeBackupData) i32 { data.width }) }
+
+    fn SetWidth(self, value i32) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.width = value }) }
+
+    fn Height(self) i32 { cells.Read(self.cell, fn(data strokeBackupData) i32 { data.height }) }
+
+    fn SetHeight(self, value i32) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.height = value }) }
+
+    fn Tiles(self) cells.Map<i32, rasters.FloatImage> { cells.Read(self.cell, fn(data strokeBackupData) cells.Map<i32, rasters.FloatImage> { data.tiles.Clone() }) }
+
+    fn SetTiles(self, value cells.Map<i32, rasters.FloatImage>) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.tiles = value.Clone() }) }
+
+    fn MaskTiles(self) cells.Map<i32, values.Octets> { cells.Read(self.cell, fn(data strokeBackupData) cells.Map<i32, values.Octets> { data.maskTiles.Clone() }) }
+
+    fn SetMaskTiles(self, value cells.Map<i32, values.Octets>) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.maskTiles = value.Clone() }) }
+
+    fn Bx0(self) i32 { cells.Read(self.cell, fn(data strokeBackupData) i32 { data.bx0 }) }
+
+    fn SetBx0(self, value i32) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.bx0 = value }) }
+
+    fn By0(self) i32 { cells.Read(self.cell, fn(data strokeBackupData) i32 { data.by0 }) }
+
+    fn SetBy0(self, value i32) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.by0 = value }) }
+
+    fn Bx1(self) i32 { cells.Read(self.cell, fn(data strokeBackupData) i32 { data.bx1 }) }
+
+    fn SetBx1(self, value i32) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.bx1 = value }) }
+
+    fn By1(self) i32 { cells.Read(self.cell, fn(data strokeBackupData) i32 { data.by1 }) }
+
+    fn SetBy1(self, value i32) void { self.cell.Edit(fn(&data strokeBackupData) void capture(value) { data.by1 = value }) }
+
+    fn Touch(self, x0 i32, y0 i32, x1 i32, y1 i32) void {
+        var x02 = x0
+        var y02 = y0
+        var x12 = x1
+        var y12 = y1
+        x02 = numeric.MaxInt(0, x02)
+        y02 = numeric.MaxInt(0, y02)
+        x12 = numeric.MinInt(self.Width() - 1, x12)
+        y12 = numeric.MinInt(self.Height() - 1, y12)
+        if x02 > x12 || y02 > y12 return
+        for ty in range(y02 / StrokeBackupTile(), y12 / StrokeBackupTile() + 1, 1) {
+            for tx in range(x02 / StrokeBackupTile(), x12 / StrokeBackupTile() + 1, 1) {
+                const key = values.AddI32(values.MulI32(ty, 65536), tx)
+                const px = tx * StrokeBackupTile()
+                const py = ty * StrokeBackupTile()
+                const tw = numeric.MinInt(StrokeBackupTile(), self.Width() - px)
+                const th = numeric.MinInt(StrokeBackupTile(), self.Height() - py)
+                self.SetBx0(numeric.MinInt(self.Bx0(), px))
+                self.SetBy0(numeric.MinInt(self.By0(), py))
+                self.SetBx1(numeric.MaxInt(self.Bx1(), px + tw))
+                self.SetBy1(numeric.MaxInt(self.By1(), py + th))
+                if self.Mask() {
+                    if self.MaskTiles().Has(key) continue
+                    const region = model.RetouchDocumentCropPlane(self.Layer().Mask(), self.Width(), px, py, tw, th)
+                    self.MaskTiles().Set(key, region.Copy())
+                } else {
+                    if self.Tiles().Has(key) continue
+                    self.Tiles().Set(key, self.Layer().Pixels().Cropped(px, py, tw, th))
+                }
+            }
+        }
+    }
+
+    fn Commit(self, doc model.RetouchDocument) void {
+        if self.Bx0() > self.Bx1() return
+        const w = self.Bx1() - self.Bx0()
+        const h = self.By1() - self.By0()
+        if self.Mask() {
+            const before = model.RetouchDocumentCropPlane(self.Layer().Mask(), self.Width(), self.Bx0(), self.By0(), w, h)
+            const table = self.MaskTiles()
+            for key in table.Keys().Items() {
+                const entry = table.At(key)
+                const tx = key % 65536
+                const ty = key / 65536
+                const px = tx * StrokeBackupTile()
+                const py = ty * StrokeBackupTile()
+                const tw = numeric.MinInt(StrokeBackupTile(), self.Width() - px)
+                const th = numeric.MinInt(StrokeBackupTile(), self.Height() - py)
+                const raw = entry.Clone()
+                for y in range(0, th, 1) {
+                    for x in range(0, tw, 1) {
+                        var v = 0.0
+                        unported("retouch_retouch_controller:143", "function GLib.Memory.copy")
+                        before.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(py - self.By0() + y), values.UlongOfI32(w)), values.UlongOfI32(px - self.Bx0() + x))), v)
+                    }
+                }
+            }
+            doc.PushMaskStep(self.Layer(), self.Bx0(), self.By0(), w, h, before)
+        } else {
+            const before = self.Layer().Pixels().Cropped(self.Bx0(), self.By0(), w, h)
+            const table = self.Tiles()
+            for key in table.Keys().Items() {
+                const entry = table.At(key)
+                const tx = key % 65536
+                const ty = key / 65536
+                before.Paste(entry, tx * StrokeBackupTile() - self.Bx0(), ty * StrokeBackupTile() - self.By0())
+            }
+            doc.PushPixelStep(self.Layer(), self.Bx0(), self.By0(), before)
+        }
+    }
+}
+
+fn NoStrokeBackup() StrokeBackup { StrokeBackup { cell = cells.NullCell<strokeBackupData>() } }
+
+fn strokeBackupFields() strokeBackupData {
+
+    strokeBackupData {
+        layer = model.NoRetouchLayer()
+        mask = false
+        width = 0
+        height = 0
+        tiles = cells.IntMap<rasters.FloatImage>(fn(value rasters.FloatImage) rasters.FloatImage { value.Clone() })
+        maskTiles = cells.IntMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
+        bx0 = 2147483647
+        by0 = 2147483647
+        bx1 = (-2147483647 - 1)
+        by1 = (-2147483647 - 1)
+    }
+}
+
+fn freshStrokeBackup() StrokeBackup {
+
+    StrokeBackup { cell = cells.NewCell(strokeBackupFields()) }
+}
+
+fn NewStrokeBackup(layer model.RetouchLayer, mask bool, w i32, h i32) StrokeBackup {
+    const made = freshStrokeBackup()
+    made.SetLayer(layer.Clone())
+    made.SetMask(mask)
+    made.SetWidth(w)
+    made.SetHeight(h)
+    made
+}
+
+fn StrokeBackupTile() i32 { 256 }
+
+struct retouchControllerData {
+    fgR f64
+    fgG f64
+    fgB f64
+    hoverX f64
+    hoverY f64
+    startX f64
+    startY f64
+    lastX f64
+    lastY f64
+    pressed bool
+    path samples.Doubles
+    polygonPoints samples.Doubles
+    cloneSourceSet bool
+    cloneSrcX f64
+    cloneSrcY f64
+    cloneDx f64
+    cloneDy f64
+    cloneAlignedStarted bool
+    cloneSource rasters.FloatImage
+    healMask samples.Singles
+    backup StrokeBackup
+    strokeX0 i32
+    strokeY0 i32
+    strokeX1 i32
+    strokeY1 i32
+    liquifyOriginal rasters.FloatImage
+    liquifyLayer model.RetouchLayer
+    transformLayer model.RetouchLayer
+    transformSource rasters.FloatImage
+    transformSrcX i32
+    transformSrcY i32
+    control samples.Doubles
+    gridCols i32
+    gridRows i32
+    dragPoint i32
+    dragMove bool
+    dragRotate bool
+    controlStart samples.Doubles
+    pressState u32
+    moveBaseX i32
+    moveBaseY i32
+    movedX i32
+    movedY i32
+    doc model.RetouchDocument
+    canvas RetouchCanvas
+    tool RetouchTool
+    active model.RetouchLayer
+    editMask bool
+    brushSize f64
+    hardness f64
+    brushOpacity f64
+    tolerance f64
+    contiguous bool
+    sampleAll bool
+    selectionOp SelectionOp
+    liquifyBrush LiquifyBrush
+    transformMode TransformMode
+    maskReveal bool
+    liquify RetouchLiquify
+    transforming bool
+    messageEvent cells.Signal<String>
+    stateChangedEvent cells.Signal<bool>
+    layerCreatedEvent cells.Signal<model.RetouchLayer>
+    colorPickedEvent cells.Signal<bool>
+    noticeEvent cells.Signal<String>
+}
+
+struct RetouchController implements cells.Handle<RetouchController> {
+    cell cells.Cell<retouchControllerData>
+
+    fn Clone(self) RetouchController { RetouchController { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchController) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn FgR(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.fgR }) }
+
+    fn SetFgR(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.fgR = value }) }
+
+    fn FgG(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.fgG }) }
+
+    fn SetFgG(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.fgG = value }) }
+
+    fn FgB(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.fgB }) }
+
+    fn SetFgB(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.fgB = value }) }
+
+    fn HoverX(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.hoverX }) }
+
+    fn SetHoverX(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.hoverX = value }) }
+
+    fn HoverY(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.hoverY }) }
+
+    fn SetHoverY(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.hoverY = value }) }
+
+    fn StartX(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.startX }) }
+
+    fn SetStartX(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.startX = value }) }
+
+    fn StartY(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.startY }) }
+
+    fn SetStartY(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.startY = value }) }
+
+    fn LastX(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.lastX }) }
+
+    fn SetLastX(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.lastX = value }) }
+
+    fn LastY(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.lastY }) }
+
+    fn SetLastY(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.lastY = value }) }
+
+    fn Pressed(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.pressed }) }
+
+    fn SetPressed(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.pressed = value }) }
+
+    fn Path(self) samples.Doubles { cells.Read(self.cell, fn(data retouchControllerData) samples.Doubles { data.path.Clone() }) }
+
+    fn SetPath(self, value samples.Doubles) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.path = value.Clone() }) }
+
+    fn PolygonPoints(self) samples.Doubles { cells.Read(self.cell, fn(data retouchControllerData) samples.Doubles { data.polygonPoints.Clone() }) }
+
+    fn SetPolygonPoints(self, value samples.Doubles) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.polygonPoints = value.Clone() }) }
+
+    fn CloneSourceSet(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.cloneSourceSet }) }
+
+    fn SetCloneSourceSet(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.cloneSourceSet = value }) }
+
+    fn CloneSrcX(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.cloneSrcX }) }
+
+    fn SetCloneSrcX(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.cloneSrcX = value }) }
+
+    fn CloneSrcY(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.cloneSrcY }) }
+
+    fn SetCloneSrcY(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.cloneSrcY = value }) }
+
+    fn CloneDx(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.cloneDx }) }
+
+    fn SetCloneDx(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.cloneDx = value }) }
+
+    fn CloneDy(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.cloneDy }) }
+
+    fn SetCloneDy(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.cloneDy = value }) }
+
+    fn CloneAlignedStarted(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.cloneAlignedStarted }) }
+
+    fn SetCloneAlignedStarted(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.cloneAlignedStarted = value }) }
+
+    fn CloneSource(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchControllerData) rasters.FloatImage { data.cloneSource.Clone() }) }
+
+    fn SetCloneSource(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.cloneSource = value.Clone() }) }
+
+    fn HealMask(self) samples.Singles { cells.Read(self.cell, fn(data retouchControllerData) samples.Singles { data.healMask.Clone() }) }
+
+    fn SetHealMask(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.healMask = value.Clone() }) }
+
+    fn Backup(self) StrokeBackup { cells.Read(self.cell, fn(data retouchControllerData) StrokeBackup { data.backup.Clone() }) }
+
+    fn SetBackup(self, value StrokeBackup) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.backup = value.Clone() }) }
+
+    fn StrokeX0(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.strokeX0 }) }
+
+    fn SetStrokeX0(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.strokeX0 = value }) }
+
+    fn StrokeY0(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.strokeY0 }) }
+
+    fn SetStrokeY0(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.strokeY0 = value }) }
+
+    fn StrokeX1(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.strokeX1 }) }
+
+    fn SetStrokeX1(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.strokeX1 = value }) }
+
+    fn StrokeY1(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.strokeY1 }) }
+
+    fn SetStrokeY1(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.strokeY1 = value }) }
+
+    fn LiquifyOriginal(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchControllerData) rasters.FloatImage { data.liquifyOriginal.Clone() }) }
+
+    fn SetLiquifyOriginal(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.liquifyOriginal = value.Clone() }) }
+
+    fn LiquifyLayer(self) model.RetouchLayer { cells.Read(self.cell, fn(data retouchControllerData) model.RetouchLayer { data.liquifyLayer.Clone() }) }
+
+    fn SetLiquifyLayer(self, value model.RetouchLayer) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.liquifyLayer = value.Clone() }) }
+
+    fn TransformLayer(self) model.RetouchLayer { cells.Read(self.cell, fn(data retouchControllerData) model.RetouchLayer { data.transformLayer.Clone() }) }
+
+    fn SetTransformLayer(self, value model.RetouchLayer) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.transformLayer = value.Clone() }) }
+
+    fn TransformSource(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchControllerData) rasters.FloatImage { data.transformSource.Clone() }) }
+
+    fn SetTransformSource(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.transformSource = value.Clone() }) }
+
+    fn TransformSrcX(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.transformSrcX }) }
+
+    fn SetTransformSrcX(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.transformSrcX = value }) }
+
+    fn TransformSrcY(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.transformSrcY }) }
+
+    fn SetTransformSrcY(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.transformSrcY = value }) }
+
+    fn Control(self) samples.Doubles { cells.Read(self.cell, fn(data retouchControllerData) samples.Doubles { data.control.Clone() }) }
+
+    fn SetControl(self, value samples.Doubles) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.control = value.Clone() }) }
+
+    fn GridCols(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.gridCols }) }
+
+    fn SetGridCols(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.gridCols = value }) }
+
+    fn GridRows(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.gridRows }) }
+
+    fn SetGridRows(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.gridRows = value }) }
+
+    fn DragPoint(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.dragPoint }) }
+
+    fn SetDragPoint(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.dragPoint = value }) }
+
+    fn DragMove(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.dragMove }) }
+
+    fn SetDragMove(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.dragMove = value }) }
+
+    fn DragRotate(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.dragRotate }) }
+
+    fn SetDragRotate(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.dragRotate = value }) }
+
+    fn ControlStart(self) samples.Doubles { cells.Read(self.cell, fn(data retouchControllerData) samples.Doubles { data.controlStart.Clone() }) }
+
+    fn SetControlStart(self, value samples.Doubles) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.controlStart = value.Clone() }) }
+
+    fn PressState(self) u32 { cells.Read(self.cell, fn(data retouchControllerData) u32 { data.pressState }) }
+
+    fn SetPressState(self, value u32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.pressState = value }) }
+
+    fn MoveBaseX(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.moveBaseX }) }
+
+    fn SetMoveBaseX(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.moveBaseX = value }) }
+
+    fn MoveBaseY(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.moveBaseY }) }
+
+    fn SetMoveBaseY(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.moveBaseY = value }) }
+
+    fn MovedX(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.movedX }) }
+
+    fn SetMovedX(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.movedX = value }) }
+
+    fn MovedY(self) i32 { cells.Read(self.cell, fn(data retouchControllerData) i32 { data.movedY }) }
+
+    fn SetMovedY(self, value i32) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.movedY = value }) }
+
+    fn Doc(self) model.RetouchDocument { cells.Read(self.cell, fn(data retouchControllerData) model.RetouchDocument { data.doc.Clone() }) }
+
+    fn SetDoc(self, value model.RetouchDocument) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.doc = value.Clone() }) }
+
+    fn Canvas(self) RetouchCanvas { cells.Read(self.cell, fn(data retouchControllerData) RetouchCanvas { data.canvas.Clone() }) }
+
+    fn SetCanvas(self, value RetouchCanvas) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.canvas = value.Clone() }) }
+
+    fn Tool(self) RetouchTool { cells.Read(self.cell, fn(data retouchControllerData) RetouchTool { data.tool }) }
+
+    fn SetTool(self, value RetouchTool) void {
+        if self.Tool() == value return
+        self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.tool = value })
+        self.EmitNotice("tool")
+    }
+
+    fn Active(self) model.RetouchLayer { cells.Read(self.cell, fn(data retouchControllerData) model.RetouchLayer { data.active.Clone() }) }
+
+    fn SetActive(self, value model.RetouchLayer) void {
+        self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.active = value.Clone() })
+        self.EmitNotice("active")
+    }
+
+    fn EditMask(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.editMask }) }
+
+    fn SetEditMask(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.editMask = value }) }
+
+    fn BrushSize(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.brushSize }) }
+
+    fn SetBrushSize(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.brushSize = value }) }
+
+    fn Hardness(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.hardness }) }
+
+    fn SetHardness(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.hardness = value }) }
+
+    fn BrushOpacity(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.brushOpacity }) }
+
+    fn SetBrushOpacity(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.brushOpacity = value }) }
+
+    fn Tolerance(self) f64 { cells.Read(self.cell, fn(data retouchControllerData) f64 { data.tolerance }) }
+
+    fn SetTolerance(self, value f64) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.tolerance = value }) }
+
+    fn Contiguous(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.contiguous }) }
+
+    fn SetContiguous(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.contiguous = value }) }
+
+    fn SampleAll(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.sampleAll }) }
+
+    fn SetSampleAll(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.sampleAll = value }) }
+
+    fn SelectionOp(self) SelectionOp { cells.Read(self.cell, fn(data retouchControllerData) SelectionOp { data.selectionOp }) }
+
+    fn SetSelectionOp(self, value SelectionOp) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.selectionOp = value }) }
+
+    fn LiquifyBrush(self) LiquifyBrush { cells.Read(self.cell, fn(data retouchControllerData) LiquifyBrush { data.liquifyBrush }) }
+
+    fn SetLiquifyBrush(self, value LiquifyBrush) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.liquifyBrush = value }) }
+
+    fn TransformMode(self) TransformMode { cells.Read(self.cell, fn(data retouchControllerData) TransformMode { data.transformMode }) }
+
+    fn SetTransformMode(self, value TransformMode) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.transformMode = value }) }
+
+    fn MaskReveal(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.maskReveal }) }
+
+    fn SetMaskReveal(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.maskReveal = value }) }
+
+    fn Liquify(self) RetouchLiquify { cells.Read(self.cell, fn(data retouchControllerData) RetouchLiquify { data.liquify.Clone() }) }
+
+    fn SetLiquify(self, value RetouchLiquify) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.liquify = value.Clone() }) }
+
+    fn Transforming(self) bool { cells.Read(self.cell, fn(data retouchControllerData) bool { data.transforming }) }
+
+    fn SetTransforming(self, value bool) void { self.cell.Edit(fn(&data retouchControllerData) void capture(value) { data.transforming = value }) }
+
+    fn OnMessage(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.messageEvent.Clone() }).Connect($handler) }
+
+    fn EmitMessage(self, text String) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.messageEvent.Clone() }).Emit(text) }
+
+    fn ForgetMessage(self, id u64) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id) }
+
+    fn OnStateChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.stateChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitStateChanged(self) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.stateChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetStateChanged(self, id u64) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.stateChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnLayerCreated(self, $handler fn(model.RetouchLayer) void) u64 { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<model.RetouchLayer> { data.layerCreatedEvent.Clone() }).Connect($handler) }
+
+    fn EmitLayerCreated(self, layer model.RetouchLayer) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<model.RetouchLayer> { data.layerCreatedEvent.Clone() }).Emit(layer) }
+
+    fn ForgetLayerCreated(self, id u64) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<model.RetouchLayer> { data.layerCreatedEvent.Clone() }).Disconnect(id) }
+
+    fn OnColorPicked(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.colorPickedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitColorPicked(self) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.colorPickedEvent.Clone() }).Emit(true) }
+
+    fn ForgetColorPicked(self, id u64) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.colorPickedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.stateChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<model.RetouchLayer> { data.layerCreatedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<bool> { data.colorPickedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchControllerData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn PixelTarget(self) model.RetouchLayer {
+        if self.Active().IsNull() || self.Active().Locked() return model.NoRetouchLayer()
+        if self.Active().Kind() != model.RetouchLayerKind.Raster || self.Active().Pixels().IsNull() return model.NoRetouchLayer()
+        return self.Active()
+    }
+
+    fn OpFor(self, stateValue u32) SelectionOp {
+        const shift = (stateValue & sit.ModifierTypeShiftMask()) != 0
+        const alt = (stateValue & sit.ModifierTypeAltMask()) != 0
+        if shift && alt return SelectionOp.Intersect
+        if shift return SelectionOp.Add
+        if alt return SelectionOp.Subtract
+        return self.SelectionOp()
+    }
+
+    fn OnPress(self, x f64, y f64, button u32, stateValue u32) void {
+        if self.Doc().IsNull() return
+        self.SetPressState(stateValue)
+        self.SetPressed(true)
+        self.SetLastX(x)
+        self.SetStartX(self.LastX())
+        self.SetLastY(y)
+        self.SetStartY(self.LastY())
+        self.SetPath(samples.DoublesOf([x, y]))
+        const ctrl = (stateValue & sit.ModifierTypeControlMask()) != 0
+        const alt = (stateValue & sit.ModifierTypeAltMask()) != 0
+        if self.Transforming() {
+            self.TransformPress(x, y, stateValue)
+            return
+        }
+        const subject = self.Tool()
+        if subject == RetouchTool.Move {
+            if !self.Active().IsNull() && !self.Active().Locked() && (self.Active().Kind() == model.RetouchLayerKind.Raster || self.Active().Kind() == model.RetouchLayerKind.Embedded || self.Active().Kind() == model.RetouchLayerKind.Text) {
+                self.Doc().RecordStructure(i18n.TrIn("singularity-photos", "Move"))
+            }
+        }
+        if subject == RetouchTool.MagicWand {
+            self.Doc().RecordSelection(i18n.TrIn("singularity-photos", "Magic Wand"))
+            const shape = MagicWand(self.Doc().Composite() if self.SampleAll() || self.Active().IsNull() else self.Doc().RenderLayerPixels(self.Active()), values.IntOfF64(x), values.IntOfF64(y), self.Tolerance(), self.Contiguous())
+            self.ApplySelection(shape, self.OpFor(stateValue))
+            self.SetPressed(false)
+        }
+        if subject == RetouchTool.Polygon {
+            var pts = self.PolygonPoints().Copy()
+            if pts.Size() >= 6 {
+                var fx = 0.0
+                var fy = 0.0
+                var px2 = 0.0
+                var py2 = 0.0
+                self.Canvas().ToView(pts.At(0), pts.At(1), &fx, &fy)
+                self.Canvas().ToView(x, y, &px2, &py2)
+                if numeric.Abs(fx - px2) < 8.0 && numeric.Abs(fy - py2) < 8.0 {
+                    self.ClosePolygon(stateValue)
+                    self.SetPressed(false)
+                    return
+                }
+            }
+            pts.Add(x)
+            pts.Add(y)
+            self.SetPolygonPoints(pts.Copy())
+            self.SetPressed(false)
+            self.Canvas().base.QueueDraw()
+        }
+        if subject == RetouchTool.Eyedropper {
+            self.PickColor(x, y)
+        }
+        if subject == RetouchTool.Text {
+            self.CreateTextAt(values.IntOfF64(x), values.IntOfF64(y))
+            self.SetPressed(false)
+        }
+        if subject == RetouchTool.Clone || subject == RetouchTool.Heal {
+            if ctrl || alt {
+                self.SetCloneSourceSet(true)
+                self.SetCloneSrcX(x)
+                self.SetCloneSrcY(y)
+                self.SetCloneAlignedStarted(false)
+                self.SetPressed(false)
+                self.EmitMessage(i18n.TrIn("singularity-photos", "Source set"))
+                self.Canvas().base.QueueDraw()
+                return
+            }
+            self.BeginPaint(x, y)
+        }
+        if subject == RetouchTool.Brush || subject == RetouchTool.Eraser || subject == RetouchTool.MaskBrush {
+            self.BeginPaint(x, y)
+        }
+        if subject == RetouchTool.Liquify {
+            if self.Liquify().IsNull() {
+                self.BeginLiquify()
+            }
+        }
+    }
+
+    fn OnDrag(self, x f64, y f64, stateValue u32) void {
+        if !self.Pressed() || self.Doc().IsNull() return
+        const px = self.LastX()
+        const py = self.LastY()
+        self.SetLastX(x)
+        self.SetLastY(y)
+        if self.Transforming() {
+            self.TransformDrag(x, y, stateValue)
+            return
+        }
+        const subject = self.Tool()
+        if subject == RetouchTool.Move {
+            while true {
+                if self.Active().IsNull() || self.Active().Locked() break
+                const nx = values.IntOfF64(numeric.Round(x - self.StartX()))
+                const ny = values.IntOfF64(numeric.Round(y - self.StartY()))
+                self.MoveActive(nx, ny)
+                break
+            }
+        }
+        if subject == RetouchTool.MarqueeRect || subject == RetouchTool.MarqueeEllipse || subject == RetouchTool.Patch {
+            self.Canvas().base.QueueDraw()
+        }
+        if subject == RetouchTool.Lasso || subject == RetouchTool.QuickSelect {
+            var p = self.Path().Copy()
+            p.Add(x)
+            p.Add(y)
+            self.SetPath(p.Copy())
+            self.Canvas().base.QueueDraw()
+        }
+        if subject == RetouchTool.Brush || subject == RetouchTool.Eraser || subject == RetouchTool.MaskBrush || subject == RetouchTool.Clone || subject == RetouchTool.Heal {
+            self.PaintSegment(px, py, x, y)
+        }
+        if subject == RetouchTool.Liquify {
+            self.LiquifySegment(px, py, x, y)
+        }
+    }
+
+    fn MoveActive(self, nx i32, ny i32) void {
+        const ddx = nx - self.MovedX()
+        const ddy = ny - self.MovedY()
+        if ddx == 0 && ddy == 0 return
+        self.SetMovedX(nx)
+        self.SetMovedY(ny)
+        if self.Active().Kind() == model.RetouchLayerKind.Text && !self.Active().Text().IsNull() {
+            const t = self.Active().Text().Copy()
+            t.SetX(t.X() + ddx)
+            t.SetY(t.Y() + ddy)
+            self.Active().SetText(t.Clone())
+        } else {
+            self.Active().SetX(self.Active().X() + ddx)
+            self.Active().SetY(self.Active().Y() + ddy)
+        }
+        self.Doc().Recomposite()
+    }
+
+    fn OnRelease(self, x f64, y f64, stateValue u32) void {
+        if !self.Pressed() || self.Doc().IsNull() return
+        self.SetPressed(false)
+        if self.Transforming() {
+            self.TransformRelease()
+            return
+        }
+        const subject = self.Tool()
+        if subject == RetouchTool.Move {
+            self.SetMovedX(0)
+            self.SetMovedY(0)
+        }
+        if subject == RetouchTool.MarqueeRect || subject == RetouchTool.MarqueeEllipse {
+            while true {
+                self.Doc().RecordSelection(i18n.TrIn("singularity-photos", "Selection"))
+                if numeric.Abs(x - self.StartX()) < 1.0 && numeric.Abs(y - self.StartY()) < 1.0 {
+                    if self.OpFor(self.PressState()) == SelectionOp.Replace {
+                        self.Doc().SetSelection(samples.NoSingles())
+                    }
+                    self.Doc().Recomposite()
+                    break
+                }
+                const shape = Rect(self.Doc().Width(), self.Doc().Height(), self.StartX(), self.StartY(), x - self.StartX(), y - self.StartY()) if self.Tool() == RetouchTool.MarqueeRect else Ellipse(self.Doc().Width(), self.Doc().Height(), self.StartX(), self.StartY(), x - self.StartX(), y - self.StartY())
+                self.ApplySelection(shape, self.OpFor(self.PressState()))
+                break
+            }
+        }
+        if subject == RetouchTool.Lasso {
+            if self.Path().Size() >= 6 {
+                self.Doc().RecordSelection(i18n.TrIn("singularity-photos", "Lasso"))
+                self.ApplySelection(Polygon(self.Doc().Width(), self.Doc().Height(), self.Path()), self.OpFor(self.PressState()))
+            }
+        }
+        if subject == RetouchTool.QuickSelect {
+            self.Doc().RecordSelection(i18n.TrIn("singularity-photos", "Quick Selection"))
+            const subtract = (self.PressState() & sit.ModifierTypeAltMask()) != 0
+            self.Doc().SetSelection(QuickSelect(self.Doc().Composite(), self.Doc().Selection(), self.Path(), self.BrushSize() / 2.0, subtract))
+            if IsEmpty(self.Doc().Selection()) {
+                self.Doc().SetSelection(samples.NoSingles())
+            }
+            self.Doc().Recomposite()
+        }
+        if subject == RetouchTool.Patch {
+            self.FinishPatch(x, y)
+        }
+        if subject == RetouchTool.Brush || subject == RetouchTool.Eraser || subject == RetouchTool.MaskBrush || subject == RetouchTool.Clone || subject == RetouchTool.Heal {
+            self.EndPaint()
+        }
+        self.SetPath(samples.NewDoubles(0))
+        self.EmitStateChanged()
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn ApplySelection(self, shape samples.Singles, op SelectionOp) void {
+        self.Doc().SetSelection(Combine(self.Doc().Selection(), shape, op))
+        if IsEmpty(self.Doc().Selection()) {
+            self.Doc().SetSelection(samples.NoSingles())
+        }
+        self.Canvas().Invalidate()
+        self.EmitStateChanged()
+    }
+
+    fn ClosePolygon(self, stateValue u32) void {
+        if self.PolygonPoints().Size() >= 6 {
+            self.Doc().RecordSelection(i18n.TrIn("singularity-photos", "Polygonal Lasso"))
+            self.ApplySelection(Polygon(self.Doc().Width(), self.Doc().Height(), self.PolygonPoints()), self.OpFor(stateValue))
+        }
+        self.SetPolygonPoints(samples.NewDoubles(0))
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn CancelPolygon(self) void {
+        self.SetPolygonPoints(samples.NewDoubles(0))
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn PickColor(self, x f64, y f64) void {
+        const ix = values.IntOfF64(x)
+        const iy = values.IntOfF64(y)
+        if ix < 0 || iy < 0 || ix >= self.Doc().Width() || iy >= self.Doc().Height() return
+        const i = self.Doc().Composite().Offset(ix, iy)
+        var result f64 = 0.0
+        var result2 f64 = 0.0
+        var result3 f64 = 0.0
+        model.PixelToEncoded(self.Doc().Composite().Data().At(values.IntOfU64(i)), self.Doc().Composite().Data().At(values.IntOfU64(values.AddU64(i, 1))), self.Doc().Composite().Data().At(values.IntOfU64(values.AddU64(i, 2))), &result, &result2, &result3)
+        self.SetFgR(result)
+        self.SetFgG(result2)
+        self.SetFgB(result3)
+        self.EmitColorPicked()
+    }
+
+    fn SetColor(self, r f64, g f64, b f64) void {
+        self.SetFgR(r)
+        self.SetFgG(g)
+        self.SetFgB(b)
+    }
+
+    fn CreateTextAt(self, x i32, y i32) void {
+        self.Doc().RecordStructure(i18n.TrIn("singularity-photos", "Text"))
+        const layer = model.NewRetouchLayer(i18n.TrIn("singularity-photos", "Text"), model.RetouchLayerKind.Text)
+        layer.SetText(model.NewRetouchText())
+        layer.Text().SetText(i18n.TrIn("singularity-photos", "Caption"))
+        layer.Text().SetX(x)
+        layer.Text().SetY(y)
+        layer.Text().SetR(self.FgR())
+        layer.Text().SetG(self.FgG())
+        layer.Text().SetB(self.FgB())
+        const size = numeric.MaxInt(12, self.Doc().Height() / 24)
+        layer.Text().SetFont("Sans Bold " + format.I32(size))
+        self.Doc().AddLayer(layer, self.Active())
+        self.Doc().EmitStructureChanged()
+        self.Doc().Recomposite()
+        self.EmitLayerCreated(layer)
+    }
+
+    fn BeginPaint(self, x f64, y f64) void {
+        if self.Tool() == RetouchTool.MaskBrush {
+            if self.Active().IsNull() {
+                self.EmitMessage(i18n.TrIn("singularity-photos", "Select a layer to paint its mask"))
+                self.SetPressed(false)
+                return
+            }
+            if self.Active().Mask().IsNull() {
+                self.Doc().RecordStructure(i18n.TrIn("singularity-photos", "Add Mask"))
+                self.Active().SetMask(self.Doc().FullPlane(1.0))
+            }
+            self.SetBackup(NewStrokeBackup(self.Active(), true, self.Doc().Width(), self.Doc().Height()))
+        } else {
+            const target = self.PixelTarget()
+            if target.IsNull() {
+                self.EmitMessage(i18n.TrIn("singularity-photos", "Select an unlocked pixel layer to paint on"))
+                self.SetPressed(false)
+                return
+            }
+            if (self.Tool() == RetouchTool.Clone || self.Tool() == RetouchTool.Heal) && !self.CloneSourceSet() && self.Tool() == RetouchTool.Clone {
+                self.EmitMessage(i18n.TrIn("singularity-photos", "Ctrl+click to set the clone source"))
+                self.SetPressed(false)
+                return
+            }
+            self.SetBackup(NewStrokeBackup(target, false, target.Pixels().Width(), target.Pixels().Height()))
+            if self.Tool() == RetouchTool.Clone || self.Tool() == RetouchTool.Heal {
+                if self.CloneSourceSet() {
+                    if !self.CloneAlignedStarted() {
+                        self.SetCloneDx(self.CloneSrcX() - x)
+                        self.SetCloneDy(self.CloneSrcY() - y)
+                        self.SetCloneAlignedStarted(true)
+                    }
+                    self.SetCloneSource(self.Doc().Composite().Copy() if self.SampleAll() else self.Doc().RenderLayerPixels(target))
+                }
+                self.SetHealMask(samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(target.Pixels().Width()), values.UlongOfI32(target.Pixels().Height())))))
+            }
+        }
+        self.SetStrokeX0(2147483647)
+        self.SetStrokeY0(2147483647)
+        self.SetStrokeX1((-2147483647 - 1))
+        self.SetStrokeY1((-2147483647 - 1))
+        self.Dab(x, y)
+    }
+
+    fn Dab(self, x f64, y f64) void {
+        const r = self.BrushSize() / 2.0
+        const x0 = values.IntOfF64(numeric.Floor(x - r)) - 1
+        const y0 = values.IntOfF64(numeric.Floor(y - r)) - 1
+        const x1 = values.IntOfF64(numeric.Ceil(x + r)) + 1
+        const y1 = values.IntOfF64(numeric.Ceil(y + r)) + 1
+        self.SetStrokeX0(numeric.MinInt(self.StrokeX0(), x0))
+        self.SetStrokeY0(numeric.MinInt(self.StrokeY0(), y0))
+        self.SetStrokeX1(numeric.MaxInt(self.StrokeX1(), x1))
+        self.SetStrokeY1(numeric.MaxInt(self.StrokeY1(), y1))
+        if self.Backup().IsNull() return
+        const layer = self.Backup().Layer()
+        const opacity = values.Single(self.BrushOpacity())
+        if self.Tool() == RetouchTool.MaskBrush {
+            self.Backup().Touch(x0, y0, x1, y1)
+            MaskDab(layer.Mask(), self.Doc().Width(), self.Doc().Height(), x, y, r, self.Hardness(), 1.0 if self.MaskReveal() else 0.0, values.Single(opacity * 0.3499999940395355))
+        } else {
+            self.Backup().Touch(x0 - layer.X(), y0 - layer.Y(), x1 - layer.X(), y1 - layer.Y())
+            if self.Tool() == RetouchTool.Brush || self.Tool() == RetouchTool.Eraser {
+                var wr = 0.0
+                var wg = 0.0
+                var wb = 0.0
+                model.PixelToWorking(self.FgR(), self.FgG(), self.FgB(), &wr, &wg, &wb)
+                PaintDab(layer.Pixels(), layer.X(), layer.Y(), x, y, r, self.Hardness(), wr, wg, wb, values.Single(opacity * 0.3499999940395355), self.Doc().Selection(), self.Doc().Width(), self.Tool() == RetouchTool.Eraser)
+            } else {
+                if !self.CloneSource().IsNull() {
+                    CloneDab(layer.Pixels(), layer.X(), layer.Y(), self.CloneSource(), x, y, self.CloneDx(), self.CloneDy(), r, self.Hardness(), opacity, self.Doc().Selection(), self.Doc().Width(), self.HealMask())
+                } else {
+                    if !self.HealMask().IsNull() {
+                        const rr = values.IntOfF64(numeric.Ceil(r))
+                        var yy = values.IntOfF64(y) - rr
+                        while yy <= values.IntOfF64(y) + rr {
+                            const ly = yy - layer.Y()
+                            if ly < 0 || ly >= layer.Pixels().Height() {
+                                yy += 1
+                                continue
+                            }
+                            var xx = values.IntOfF64(x) - rr
+                            while xx <= values.IntOfF64(x) + rr {
+                                const lx = xx - layer.X()
+                                if lx < 0 || lx >= layer.Pixels().Width() {
+                                    xx += 1
+                                    continue
+                                }
+                                const d = numeric.Sqrt((f64.From(xx) + 0.5 - x) * (f64.From(xx) + 0.5 - x) + (f64.From(yy) + 0.5 - y) * (f64.From(yy) + 0.5 - y))
+                                if d <= r {
+                                    self.HealMask().Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(ly), values.UlongOfI32(layer.Pixels().Width())), values.UlongOfI32(lx))), 1.0)
+                                }
+                                xx += 1
+                            }
+                            yy += 1
+                        }
+                    }
+                }
+            }
+        }
+        self.Doc().UpdateRect(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    fn PaintSegment(self, ax f64, ay f64, bx f64, by f64) void {
+        if self.Backup().IsNull() return
+        const owner = self.Clone()
+        Stroke(ax, ay, bx, by, self.BrushSize() * 0.15, NewDabFunc(fn(x f64, y f64) void capture($owner) {
+            owner.Dab(x, y)
+        }))
+    }
+
+    fn EndPaint(self) void {
+        if self.Backup().IsNull() return
+        const layer = self.Backup().Layer()
+        if self.Tool() == RetouchTool.Heal && !self.HealMask().IsNull() {
+            var any = false
+            var i u64 = 0
+            while i < values.UlongOfI32(self.HealMask().Size()) {
+                if self.HealMask().At(values.IntOfU64(i)) > 0.019999999552965164 {
+                    self.HealMask().Set(values.IntOfU64(i), 1.0)
+                    any = true
+                } else {
+                    self.HealMask().Set(values.IntOfU64(i), 0.0)
+                }
+                i = values.AddU64(i, 1)
+            }
+            if any {
+                self.Backup().Touch(self.StrokeX0() - layer.X(), self.StrokeY0() - layer.Y(), self.StrokeX1() - layer.X(), self.StrokeY1() - layer.Y())
+                if !self.CloneSource().IsNull() {
+                    model.HealRegion(layer.Pixels(), self.HealMask(), values.IntOfF64(numeric.Round(self.CloneDx())), values.IntOfF64(numeric.Round(self.CloneDy())))
+                } else {
+                    model.FillRegion(layer.Pixels(), self.HealMask())
+                }
+            }
+        }
+        self.Backup().Commit(self.Doc())
+        self.SetBackup(NoStrokeBackup())
+        self.SetCloneSource(rasters.NoFloatImage())
+        self.SetHealMask(samples.NoSingles())
+        self.Doc().UpdateRect(self.StrokeX0() - 2, self.StrokeY0() - 2, self.StrokeX1() - self.StrokeX0() + 4, self.StrokeY1() - self.StrokeY0() + 4)
+        self.EmitStateChanged()
+    }
+
+    fn FinishPatch(self, x f64, y f64) void {
+        if self.Doc().Selection().IsNull() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Select the area to patch first"))
+            return
+        }
+        const target = self.PixelTarget()
+        if target.IsNull() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Select an unlocked pixel layer"))
+            return
+        }
+        const dx = values.IntOfF64(numeric.Round(x - self.StartX()))
+        const dy = values.IntOfF64(numeric.Round(y - self.StartY()))
+        if dx == 0 && dy == 0 return
+        var bx = 0
+        var by = 0
+        var bw = 0
+        var bh = 0
+        if !Bounds(self.Doc().Selection(), self.Doc().Width(), self.Doc().Height(), &bx, &by, &bw, &bh) return
+        const b = NewStrokeBackup(target, false, target.Pixels().Width(), target.Pixels().Height())
+        b.Touch(0, 0, target.Pixels().Width() - 1, target.Pixels().Height() - 1)
+        Patch(self.Doc(), target, self.Doc().Selection(), dx, dy)
+        b.Commit(self.Doc())
+        self.Doc().UpdateRect(bx - 4, by - 4, bw + 8, bh + 8)
+    }
+
+    fn BeginLiquify(self) void {
+        const target = self.PixelTarget()
+        if target.IsNull() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Select an unlocked pixel layer to liquify"))
+            return
+        }
+        self.SetLiquifyLayer(target.Clone())
+        self.SetLiquifyOriginal(target.Pixels())
+        self.SetLiquify(NewRetouchLiquify(target.Pixels()))
+        self.EmitStateChanged()
+    }
+
+    fn LiquifySegment(self, ax f64, ay f64, bx f64, by f64) void {
+        if self.Liquify().IsNull() return
+        const lx = f64.From(self.LiquifyLayer().X())
+        const ly = f64.From(self.LiquifyLayer().Y())
+        const owner = self.Clone()
+        Stroke(ax, ay, bx, by, self.BrushSize() * 0.2, NewDabFunc(fn(x f64, y f64) void capture(bx, ax, by, ay, $owner, lx, ly) {
+            const mx = bx - ax
+            const my = by - ay
+            const len = numeric.Sqrt(mx * mx + my * my)
+            const sx = mx / len * owner.BrushSize() * 0.05 if len > 0.0 else 0.0
+            const sy = my / len * owner.BrushSize() * 0.05 if len > 0.0 else 0.0
+            owner.Liquify().ApplyBrush(owner.LiquifyBrush(), x - lx, y - ly, sx, sy, owner.BrushSize() / 2.0, owner.BrushOpacity())
+        }))
+        self.LiquifyLayer().SetPixels(self.Liquify().Render())
+        self.Doc().Recomposite()
+    }
+
+    fn ApplyLiquify(self) void {
+        if self.Liquify().IsNull() return
+        const result = self.LiquifyLayer().Pixels()
+        self.LiquifyLayer().SetPixels(self.LiquifyOriginal())
+        self.Doc().RecordStructure(i18n.TrIn("singularity-photos", "Liquify"))
+        self.LiquifyLayer().SetPixels(result.Clone())
+        self.SetLiquify(NoRetouchLiquify())
+        self.SetLiquifyOriginal(rasters.NoFloatImage())
+        self.SetLiquifyLayer(model.NoRetouchLayer())
+        self.Doc().Recomposite()
+        self.EmitStateChanged()
+    }
+
+    fn CancelLiquify(self) void {
+        if self.Liquify().IsNull() return
+        self.LiquifyLayer().SetPixels(self.LiquifyOriginal())
+        self.SetLiquify(NoRetouchLiquify())
+        self.SetLiquifyOriginal(rasters.NoFloatImage())
+        self.SetLiquifyLayer(model.NoRetouchLayer())
+        self.Doc().Recomposite()
+        self.EmitStateChanged()
+    }
+
+    fn ResetLiquify(self) void {
+        if self.Liquify().IsNull() return
+        self.Liquify().Reset()
+        self.LiquifyLayer().SetPixels(self.LiquifyOriginal())
+        self.Doc().Recomposite()
+    }
+
+    fn BeginTransform(self) void {
+        var target = self.PixelTarget()
+        if target.IsNull() && !self.Active().IsNull() && self.Active().Kind() == model.RetouchLayerKind.Embedded && !self.Active().Locked() {
+            target = self.Active()
+        }
+        if target.IsNull() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Select an unlocked pixel layer to transform"))
+            return
+        }
+        self.SetTransformLayer(target.Clone())
+        self.SetTransformSource(self.Doc().LayerSource(target))
+        self.SetTransformSrcX(target.X())
+        self.SetTransformSrcY(target.Y())
+        self.SetupGrid()
+        self.SetTransforming(true)
+        self.EmitStateChanged()
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn SetupGrid(self) void {
+        if self.TransformSource().IsNull() return
+        self.SetGridCols(3 if self.TransformMode() == TransformMode.Warp else 1)
+        self.SetGridRows(self.GridCols())
+        var pts = samples.NewDoubles(0)
+        const w = f64.From(self.TransformSource().Width())
+        const h = f64.From(self.TransformSource().Height())
+        var j = 0
+        while j <= self.GridRows() {
+            var i = 0
+            while i <= self.GridCols() {
+                pts.Add(f64.From(self.TransformSrcX()) + w * f64.From(i) / f64.From(self.GridCols()))
+                pts.Add(f64.From(self.TransformSrcY()) + h * f64.From(j) / f64.From(self.GridRows()))
+                i += 1
+            }
+            j += 1
+        }
+        self.SetControl(pts.Copy())
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn HitControl(self, x f64, y f64) i32 {
+        var i = 0
+        while i < self.Control().Size() / 2 {
+            var vx = 0.0
+            var vy = 0.0
+            var px = 0.0
+            var py = 0.0
+            self.Canvas().ToView(self.Control().At(i * 2), self.Control().At(i * 2 + 1), &vx, &vy)
+            self.Canvas().ToView(x, y, &px, &py)
+            if numeric.Abs(vx - px) < 10.0 && numeric.Abs(vy - py) < 10.0 return i
+            i += 1
+        }
+        return -1
+    }
+
+    fn InsideQuad(self, x f64, y f64) bool {
+        const quad = self.CornerPoints()
+        var inside = false
+        var i = 0
+        var j = 3
+        while i < 4 {
+            const xi = quad.At(i * 2)
+            const yi = quad.At(i * 2 + 1)
+            const xj = quad.At(j * 2)
+            const yj = quad.At(j * 2 + 1)
+            if yi > y != yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+                inside = !inside
+            }
+            const before = i
+            i += 1
+            j = before
+        }
+        return inside
+    }
+
+    fn CornerPoints(self) samples.Doubles {
+        const stride = self.GridCols() + 1
+        const idx = cells.IntsOf([0, self.GridCols(), self.GridRows() * stride + self.GridCols(), self.GridRows() * stride])
+        var q = samples.NewDoubles(0)
+        for i in idx.Items() {
+            q.Add(self.Control().At(i * 2))
+            q.Add(self.Control().At(i * 2 + 1))
+        }
+        return q.Copy()
+    }
+
+    fn TransformPress(self, x f64, y f64, stateValue u32) void {
+        self.SetDragPoint(self.HitControl(x, y))
+        self.SetControlStart(self.Control().Copy())
+        self.SetDragMove(self.DragPoint() < 0 && self.InsideQuad(x, y))
+        self.SetDragRotate(self.DragPoint() < 0 && !self.DragMove() && self.TransformMode() == TransformMode.Free)
+    }
+
+    fn TransformDrag(self, x f64, y f64, stateValue u32) void {
+        const dx = x - self.StartX()
+        const dy = y - self.StartY()
+        const pts = self.ControlStart().Copy()
+        const n = pts.Size() / 2
+        if self.DragMove() {
+            for i in range(0, n, 1) {
+                pts.Set(i * 2, pts.At(i * 2) + dx)
+                pts.Set(i * 2 + 1, pts.At(i * 2 + 1) + dy)
+            }
+        } else {
+            if self.DragRotate() {
+                var cx = 0.0
+                var cy = 0.0
+                for i in range(0, n, 1) {
+                    cx += pts.At(i * 2)
+                    cy += pts.At(i * 2 + 1)
+                }
+                cx = cx / f64.From(n)
+                cy = cy / f64.From(n)
+                var a = numeric.Atan2(y - cy, x - cx) - numeric.Atan2(self.StartY() - cy, self.StartX() - cx)
+                if (stateValue & sit.ModifierTypeShiftMask()) != 0 {
+                    a = numeric.Round(a / (numeric.Pi() / 12.0)) * (numeric.Pi() / 12.0)
+                }
+                for i in range(0, n, 1) {
+                    const px = pts.At(i * 2) - cx
+                    const py = pts.At(i * 2 + 1) - cy
+                    pts.Set(i * 2, cx + px * numeric.Cos(a) - py * numeric.Sin(a))
+                    pts.Set(i * 2 + 1, cy + px * numeric.Sin(a) + py * numeric.Cos(a))
+                }
+            } else {
+                if self.DragPoint() >= 0 {
+                    if self.TransformMode() == TransformMode.Free && self.GridCols() == 1 {
+                        const opposite = 3 - self.DragPoint()
+                        const ox = pts.At(opposite * 2)
+                        const oy = pts.At(opposite * 2 + 1)
+                        const sx0 = pts.At(self.DragPoint() * 2) - ox
+                        const sy0 = pts.At(self.DragPoint() * 2 + 1) - oy
+                        var sx = (x - ox) / sx0 if numeric.Abs(sx0) > 1e-6 else 1.0
+                        var sy = (y - oy) / sy0 if numeric.Abs(sy0) > 1e-6 else 1.0
+                        if (stateValue & sit.ModifierTypeShiftMask()) != 0 {
+                            const s = sx if numeric.Abs(sx) > numeric.Abs(sy) else sy
+                            sx = s
+                            sy = s
+                        }
+                        for i in range(0, n, 1) {
+                            pts.Set(i * 2, ox + (pts.At(i * 2) - ox) * sx)
+                            pts.Set(i * 2 + 1, oy + (pts.At(i * 2 + 1) - oy) * sy)
+                        }
+                    } else {
+                        pts.Set(self.DragPoint() * 2, pts.At(self.DragPoint() * 2) + dx)
+                        pts.Set(self.DragPoint() * 2 + 1, pts.At(self.DragPoint() * 2 + 1) + dy)
+                    }
+                }
+            }
+        }
+        self.SetControl(pts.Copy())
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn TransformRelease(self) void {
+        self.SetDragPoint(-1)
+        self.SetDragMove(false)
+        self.SetDragRotate(false)
+        self.PreviewTransform()
+    }
+
+    fn RenderTransform(self, &ox i32, &oy i32) rasters.FloatImage {
+        const sub = 24
+        var mesh = samples.NoDoubles()
+        if self.GridCols() == 1 {
+            const quad = samples.DoublesOf([self.Control().At(0), self.Control().At(1), self.Control().At(2), self.Control().At(3), self.Control().At(6), self.Control().At(7), self.Control().At(4), self.Control().At(5)])
+            mesh = MeshFromQuad(quad, sub)
+        } else {
+            mesh = MeshFromGrid(self.Control(), self.GridCols(), self.GridRows(), sub)
+        }
+        var minx = numeric.MaxReal()
+        var miny = numeric.MaxReal()
+        var maxx = -numeric.MaxReal()
+        var maxy = -numeric.MaxReal()
+        for i in range(0, mesh.Size() / 2, 1) {
+            minx = numeric.Min(minx, mesh.At(i * 2))
+            miny = numeric.Min(miny, mesh.At(i * 2 + 1))
+            maxx = numeric.Max(maxx, mesh.At(i * 2))
+            maxy = numeric.Max(maxy, mesh.At(i * 2 + 1))
+        }
+        ox = values.IntOfF64(numeric.Floor(numeric.Max(minx, f64.From(-self.Doc().Width()))))
+        oy = values.IntOfF64(numeric.Floor(numeric.Max(miny, f64.From(-self.Doc().Height()))))
+        const w = numeric.MinInt(values.IntOfF64(numeric.Ceil(maxx)) - ox, self.Doc().Width() * 3)
+        const h = numeric.MinInt(values.IntOfF64(numeric.Ceil(maxy)) - oy, self.Doc().Height() * 3)
+        for i in range(0, mesh.Size() / 2, 1) {
+            mesh.Set(i * 2, mesh.At(i * 2) - f64.From((ox + 0)))
+            mesh.Set(i * 2 + 1, mesh.At(i * 2 + 1) - f64.From((oy + 0)))
+        }
+        return RetouchMeshRender(self.TransformSource(), mesh, sub, numeric.MaxInt(1, w), numeric.MaxInt(1, h))
+    }
+
+    fn PreviewTransform(self) void {
+        if !self.Transforming() return
+        var ox = 0
+        var oy = 0
+        const img = self.RenderTransform(&ox, &oy)
+        self.TransformLayer().SetPixels(img.Clone())
+        self.TransformLayer().SetX(ox)
+        self.TransformLayer().SetY(oy)
+        if self.TransformLayer().Kind() == model.RetouchLayerKind.Embedded {
+            self.Doc().InvalidateLayer(self.TransformLayer())
+        }
+        self.Doc().Recomposite()
+    }
+
+    fn ApplyTransform(self) void {
+        if !self.Transforming() return
+        var ox = 0
+        var oy = 0
+        const img = self.RenderTransform(&ox, &oy)
+        self.TransformLayer().SetPixels(self.TransformSource())
+        self.TransformLayer().SetX(self.TransformSrcX())
+        self.TransformLayer().SetY(self.TransformSrcY())
+        self.Doc().RecordStructure(i18n.TrIn("singularity-photos", "Transform"))
+        if self.TransformLayer().Kind() == model.RetouchLayerKind.Embedded {
+            self.TransformLayer().SetKind(model.RetouchLayerKind.Raster)
+            self.TransformLayer().SetSourceUri("")
+            self.Doc().InvalidateLayer(self.TransformLayer())
+        }
+        self.TransformLayer().SetPixels(img.Clone())
+        self.TransformLayer().SetX(ox)
+        self.TransformLayer().SetY(oy)
+        self.SetTransforming(false)
+        self.SetTransformLayer(model.NoRetouchLayer())
+        self.SetTransformSource(rasters.NoFloatImage())
+        self.Doc().Recomposite()
+        self.EmitStateChanged()
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn CancelTransform(self) void {
+        if !self.Transforming() return
+        if self.TransformLayer().Kind() == model.RetouchLayerKind.Raster {
+            self.TransformLayer().SetPixels(self.TransformSource())
+        }
+        self.TransformLayer().SetX(self.TransformSrcX())
+        self.TransformLayer().SetY(self.TransformSrcY())
+        if self.TransformLayer().Kind() == model.RetouchLayerKind.Embedded {
+            self.Doc().InvalidateLayer(self.TransformLayer())
+        }
+        self.SetTransforming(false)
+        self.SetTransformLayer(model.NoRetouchLayer())
+        self.SetTransformSource(rasters.NoFloatImage())
+        self.Doc().Recomposite()
+        self.EmitStateChanged()
+        self.Canvas().base.QueueDraw()
+    }
+
+    fn ViewPoint(self, x f64, y f64, &vx f64, &vy f64) void {
+        self.Canvas().ToView(x, y, &vx, &vy)
+    }
+
+    fn DrawOverlay(self, cr sit.Canvas) void {
+        if self.Doc().IsNull() return
+        cr.SetLineWidth(1.5)
+        if self.Transforming() && self.Control().Size() > 0 {
+            const stride = self.GridCols() + 1
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 0.9)
+            var j = 0
+            while j <= self.GridRows() {
+                var i = 0
+                while i <= self.GridCols() {
+                    var vx = 0.0
+                    var vy = 0.0
+                    self.ViewPoint(self.Control().At((j * stride + i) * 2), self.Control().At((j * stride + i) * 2 + 1), &vx, &vy)
+                    if i > 0 {
+                        var px = 0.0
+                        var py = 0.0
+                        self.ViewPoint(self.Control().At((j * stride + i - 1) * 2), self.Control().At((j * stride + i - 1) * 2 + 1), &px, &py)
+                        cr.MoveTo(px, py)
+                        cr.LineTo(vx, vy)
+                    }
+                    if j > 0 {
+                        var px = 0.0
+                        var py = 0.0
+                        self.ViewPoint(self.Control().At(((j - 1) * stride + i) * 2), self.Control().At(((j - 1) * stride + i) * 2 + 1), &px, &py)
+                        cr.MoveTo(px, py)
+                        cr.LineTo(vx, vy)
+                    }
+                    i += 1
+                }
+                j += 1
+            }
+            cr.Stroke()
+            var i = 0
+            while i < self.Control().Size() / 2 {
+                var vx = 0.0
+                var vy = 0.0
+                self.ViewPoint(self.Control().At(i * 2), self.Control().At(i * 2 + 1), &vx, &vy)
+                cr.Rectangle(vx - 5.0, vy - 5.0, 10.0, 10.0)
+                cr.SetSourceRgba(1.0, 1.0, 1.0, 1.0)
+                cr.FillPreserve()
+                cr.SetSourceRgba(0.0, 0.0, 0.0, 0.8)
+                cr.Stroke()
+                i += 1
+            }
+            return
+        }
+        if self.Pressed() && (self.Tool() == RetouchTool.MarqueeRect || self.Tool() == RetouchTool.MarqueeEllipse) {
+            var ax = 0.0
+            var ay = 0.0
+            var bx = 0.0
+            var by = 0.0
+            self.ViewPoint(self.StartX(), self.StartY(), &ax, &ay)
+            self.ViewPoint(self.LastX(), self.LastY(), &bx, &by)
+            cr.Save()
+            if self.Tool() == RetouchTool.MarqueeEllipse {
+                cr.Translate((ax + bx) / 2.0, (ay + by) / 2.0)
+                cr.Scale(numeric.Max(0.5, numeric.Abs(bx - ax) / 2.0), numeric.Max(0.5, numeric.Abs(by - ay) / 2.0))
+                cr.Arc(0.0, 0.0, 1.0, 0.0, 2.0 * numeric.Pi())
+                cr.Restore()
+            } else {
+                cr.Restore()
+                cr.Rectangle(numeric.Min(ax, bx), numeric.Min(ay, by), numeric.Abs(bx - ax), numeric.Abs(by - ay))
+            }
+            self.Dashed(cr)
+        }
+        if self.Pressed() && self.Tool() == RetouchTool.Patch && !self.Doc().Selection().IsNull() {
+            var ax = 0.0
+            var ay = 0.0
+            var bx = 0.0
+            var by = 0.0
+            self.ViewPoint(self.StartX(), self.StartY(), &ax, &ay)
+            self.ViewPoint(self.LastX(), self.LastY(), &bx, &by)
+            cr.MoveTo(ax, ay)
+            cr.LineTo(bx, by)
+            self.Dashed(cr)
+        }
+        if (self.Tool() == RetouchTool.Lasso || self.Tool() == RetouchTool.QuickSelect) && self.Path().Size() >= 4 && self.Pressed() {
+            var i = 0
+            while i < self.Path().Size() / 2 {
+                var vx = 0.0
+                var vy = 0.0
+                self.ViewPoint(self.Path().At(i * 2), self.Path().At(i * 2 + 1), &vx, &vy)
+                if i == 0 {
+                    cr.MoveTo(vx, vy)
+                } else {
+                    cr.LineTo(vx, vy)
+                }
+                i += 1
+            }
+            if self.Tool() == RetouchTool.Lasso {
+                cr.ClosePath()
+            }
+            self.Dashed(cr)
+        }
+        if self.Tool() == RetouchTool.Polygon && self.PolygonPoints().Size() >= 2 {
+            var i = 0
+            while i < self.PolygonPoints().Size() / 2 {
+                var vx = 0.0
+                var vy = 0.0
+                self.ViewPoint(self.PolygonPoints().At(i * 2), self.PolygonPoints().At(i * 2 + 1), &vx, &vy)
+                if i == 0 {
+                    cr.MoveTo(vx, vy)
+                } else {
+                    cr.LineTo(vx, vy)
+                }
+                i += 1
+            }
+            if self.HoverX() >= 0.0 {
+                var hx = 0.0
+                var hy = 0.0
+                self.ViewPoint(self.HoverX(), self.HoverY(), &hx, &hy)
+                cr.LineTo(hx, hy)
+            }
+            self.Dashed(cr)
+        }
+        if self.Tool().UsesBrush() && self.HoverX() >= 0.0 {
+            var vx = 0.0
+            var vy = 0.0
+            self.ViewPoint(self.HoverX(), self.HoverY(), &vx, &vy)
+            const r = self.BrushSize() / 2.0 * self.Canvas().Zoom()
+            cr.Arc(vx, vy, r, 0.0, 2.0 * numeric.Pi())
+            cr.SetSourceRgba(0.0, 0.0, 0.0, 0.7)
+            cr.SetLineWidth(2.5)
+            cr.StrokePreserve()
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 0.9)
+            cr.SetLineWidth(1.0)
+            cr.Stroke()
+            if self.Hardness() < 0.95 {
+                cr.Arc(vx, vy, r * self.Hardness(), 0.0, 2.0 * numeric.Pi())
+                cr.SetSourceRgba(1.0, 1.0, 1.0, 0.4)
+                cr.Stroke()
+            }
+        }
+        if (self.Tool() == RetouchTool.Clone || self.Tool() == RetouchTool.Heal) && self.CloneSourceSet() {
+            var sx = self.CloneSrcX()
+            var sy = self.CloneSrcY()
+            if self.CloneAlignedStarted() && self.HoverX() >= 0.0 {
+                sx = self.HoverX() + self.CloneDx()
+                sy = self.HoverY() + self.CloneDy()
+            }
+            var vx = 0.0
+            var vy = 0.0
+            self.ViewPoint(sx, sy, &vx, &vy)
+            cr.MoveTo(vx - 8.0, vy)
+            cr.LineTo(vx + 8.0, vy)
+            cr.MoveTo(vx, vy - 8.0)
+            cr.LineTo(vx, vy + 8.0)
+            cr.SetSourceRgba(0.0, 0.0, 0.0, 0.8)
+            cr.SetLineWidth(3.0)
+            cr.StrokePreserve()
+            cr.SetSourceRgba(1.0, 1.0, 1.0, 1.0)
+            cr.SetLineWidth(1.2)
+            cr.Stroke()
+        }
+    }
+
+    fn Dashed(self, cr sit.Canvas) void {
+        cr.SetSourceRgba(0.0, 0.0, 0.0, 0.9)
+        cr.SetLineWidth(1.2)
+        drawing.SetDash(cr, samples.DoublesOf([4.0, 4.0]), 0.0)
+        cr.StrokePreserve()
+        cr.SetSourceRgba(1.0, 1.0, 1.0, 0.9)
+        drawing.SetDash(cr, samples.DoublesOf([4.0, 4.0]), 4.0)
+        cr.Stroke()
+        cr.SetSolid()
+    }
+}
+
+fn NoRetouchController() RetouchController { RetouchController { cell = cells.NullCell<retouchControllerData>() } }
+
+fn retouchControllerFields() retouchControllerData {
+
+    retouchControllerData {
+        fgR = 1.0
+        fgG = 1.0
+        fgB = 1.0
+        hoverX = -1.0
+        hoverY = -1.0
+        startX = 0.0
+        startY = 0.0
+        lastX = 0.0
+        lastY = 0.0
+        pressed = false
+        path = samples.NewDoubles(0)
+        polygonPoints = samples.NewDoubles(0)
+        cloneSourceSet = false
+        cloneSrcX = 0.0
+        cloneSrcY = 0.0
+        cloneDx = 0.0
+        cloneDy = 0.0
+        cloneAlignedStarted = false
+        cloneSource = rasters.NoFloatImage()
+        healMask = samples.NoSingles()
+        backup = NoStrokeBackup()
+        strokeX0 = 0
+        strokeY0 = 0
+        strokeX1 = 0
+        strokeY1 = 0
+        liquifyOriginal = rasters.NoFloatImage()
+        liquifyLayer = model.NoRetouchLayer()
+        transformLayer = model.NoRetouchLayer()
+        transformSource = rasters.NoFloatImage()
+        transformSrcX = 0
+        transformSrcY = 0
+        control = samples.NewDoubles(0)
+        gridCols = 1
+        gridRows = 1
+        dragPoint = -1
+        dragMove = false
+        dragRotate = false
+        controlStart = samples.NewDoubles(0)
+        pressState = 0
+        moveBaseX = 0
+        moveBaseY = 0
+        movedX = 0
+        movedY = 0
+        doc = model.NoRetouchDocument()
+        canvas = NoRetouchCanvas()
+        tool = RetouchTool.Move
+        active = model.NoRetouchLayer()
+        editMask = false
+        brushSize = 40.0
+        hardness = 0.5
+        brushOpacity = 1.0
+        tolerance = 0.12
+        contiguous = true
+        sampleAll = false
+        selectionOp = SelectionOp.Replace
+        liquifyBrush = LiquifyBrush.Forward
+        transformMode = TransformMode.Free
+        maskReveal = false
+        liquify = NoRetouchLiquify()
+        transforming = false
+        messageEvent = cells.NewSignal<String>()
+        stateChangedEvent = cells.NewSignal<bool>()
+        layerCreatedEvent = cells.NewSignal<model.RetouchLayer>()
+        colorPickedEvent = cells.NewSignal<bool>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshRetouchController() RetouchController {
+
+    RetouchController { cell = cells.NewCell(retouchControllerFields()) }
+}
+
+fn NewRetouchController(canvas RetouchCanvas) RetouchController {
+    const made = freshRetouchController()
+    made.SetCanvas(canvas.Clone())
+    const owner = made.Clone()
+    discard canvas.OnPointerPressed(fn(value1 f64, value2 f64, value3 u32, value4 u32) void capture($owner) { discard owner.OnPress(value1, value2, value3, value4) })
+    const owner2 = made.Clone()
+    discard canvas.OnPointerDragged(fn(value1 f64, value2 f64, value3 u32) void capture($owner2) { discard owner2.OnDrag(value1, value2, value3) })
+    const owner3 = made.Clone()
+    discard canvas.OnPointerReleased(fn(value1 f64, value2 f64, value3 u32) void capture($owner3) { discard owner3.OnRelease(value1, value2, value3) })
+    const owner4 = made.Clone()
+    const canvas2 = canvas.Clone()
+    discard canvas.OnPointerMoved(fn(x f64, y f64) void capture($owner4, $canvas2) {
+        owner4.SetHoverX(x)
+        owner4.SetHoverY(y)
+        if owner4.Tool().UsesBrush() || owner4.Tool() == RetouchTool.Polygon || owner4.Transforming() {
+            canvas2.base.QueueDraw()
+        }
+    })
+    const owner5 = made.Clone()
+    discard canvas.OnDrawOverlay(fn(value1 sit.Canvas) void capture($owner5) { discard owner5.DrawOverlay(value1) })
+    unported("retouch_retouch_controller:236", "signal GLib.Object.notify")
+    made
+}

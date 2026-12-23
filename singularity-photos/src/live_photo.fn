@@ -1,0 +1,117 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.platform
+import sinty.values
+import std.text as strings
+
+@threadlocal
+var videoExtensionsKept cells.List<String> = cells.TextsOf(["mov", "mp4", "m4v", "3gp", "webm", "mkv"])
+
+fn VideoExtensions() cells.List<String> { videoExtensionsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn IsVideoName(name String) bool {
+    return VideoExtensions().Contains(model.Extension(name))
+}
+
+fn CompanionVideo(photo platform.File) platform.File {
+    const parent = photo.GetParent()
+    const name = cells.Or(photo.GetBasename(), "")
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    if parent.IsNull() || dot <= 0 return platform.NoFile()
+    const stem = cells.Substring(name, 0, dot)
+    for ext in VideoExtensions().Items() {
+        for candidate in cells.TextsOf([stem + "." + ext, stem + "." + values.Up(ext)]).Items() {
+            const f = parent.GetChild(candidate)
+            if f.QueryExists() return f.Clone()
+        }
+    }
+    return platform.NoFile()
+}
+
+fn EmbeddedVideoOffset(data values.Octets) i64 {
+    if data.Size() < 16 || i32.From(data.At(0)) != 0xFF || i32.From(data.At(1)) != 0xD8 return -1
+    var i = 4
+    while i + 12 < data.Size() {
+        if i32.From(data.At(i)) != 102 || i32.From(data.At(i + 1)) != 116 || i32.From(data.At(i + 2)) != 121 || i32.From(data.At(i + 3)) != 112 {
+            i += 1
+            continue
+        }
+        const start = i - 4
+        const size = (((u32.From(data.At(start)) << 24) | (u32.From(data.At(start + 1)) << 16)) | (u32.From(data.At(start + 2)) << 8)) | u32.From(data.At(start + 3))
+        if size < 8 || size > 256 {
+            i += 1
+            continue
+        }
+        const brand = cells.CharText(u32.From(data.At(i + 4))) + cells.CharText(u32.From(data.At(i + 5))) + cells.CharText(u32.From(data.At(i + 6))) + cells.CharText(u32.From(data.At(i + 7)))
+        if cells.TextsOf(["isom", "mp41", "mp42", "qt  ", "avc1", "iso4", "iso5", "iso6", "heic", "M4V "]).Contains(brand) || strings.StartsWith(brand, "iso") || strings.StartsWith(brand, "mp4") {
+            var afterEoi = false
+            var k = start - 2
+            while k >= 2 && k >= start - 64 {
+                if i32.From(data.At(k)) == 0xFF && i32.From(data.At(k + 1)) == 0xD9 {
+                    afterEoi = true
+                    break
+                }
+                k -= 1
+            }
+            if afterEoi || start > data.Size() / 4 return i64.From(start)
+        }
+        i += 1
+    }
+    return -1
+}
+
+fn CacheFile(photo platform.File) platform.File {
+    return platform.FileForPath(values.JoinPath([values.UserCacheDirectory(), "singularity-photos", "motion", platform.ComputeForText(platform.ChecksumType.Sha256, photo.GetUri()) + ".mp4"]))
+}
+
+fn MotionPhotoVideo(photo platform.File) platform.File {
+    const name = values.Down(cells.Or(photo.GetBasename(), ""))
+    if !strings.EndsWith(name, ".jpg") && !strings.EndsWith(name, ".jpeg") return platform.NoFile()
+    const cached = CacheFile(photo)
+    var failure Option<values.Fault> = .None
+    while true {
+        if cached.QueryExists() {
+            const got = platform.QueryInfo(cached, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const ci = got.Clone()
+            const got2 = platform.QueryInfo(photo, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const pi = got2.Clone()
+            if ci.GetModificationDateTime().Compare(pi.GetModificationDateTime()) >= 0 return cached
+        }
+        var data = values.NoOctets()
+        const got = values.ReadFile(cells.OrEmpty(photo.GetPath())) else fault {
+            failure = .Some(fault)
+            break
+        }
+        data = got.Clone()
+        const at = EmbeddedVideoOffset(data)
+        if at < 0 return platform.NoFile()
+        discard values.MakeDirectories(cells.OrEmpty(cached.GetParent().GetPath()))
+        const done = values.WriteFile(cells.OrEmpty(cached.GetPath()), data.Slice(values.IntOfI64(at), data.Size())) else fault {
+            failure = .Some(fault)
+            break
+        }
+        discard done
+        return cached
+    }
+    match failure {
+        Some(e): {
+            return platform.NoFile()
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn PlayableFor(photo platform.File) platform.File {
+    if IsVideoName(cells.Or(photo.GetBasename(), "")) return photo.Clone()
+    const found = CompanionVideo(photo)
+    return found.Clone() if !found.IsNull() else MotionPhotoVideo(photo)
+}

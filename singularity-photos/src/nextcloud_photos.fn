@@ -1,0 +1,365 @@
+package photos
+
+import sinty
+import sinty.accountweb
+import sinty.appcore
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct nextcloudPhotosSourceData {
+    server String
+    webdav String
+    photos String
+    dav accountweb.DavClient
+}
+
+struct NextcloudPhotosSource implements cells.Handle<NextcloudPhotosSource> {
+    base PhotoSource
+    cell cells.Cell<nextcloudPhotosSourceData>
+
+    fn Clone(self) NextcloudPhotosSource { NextcloudPhotosSource { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other NextcloudPhotosSource) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Server(self) String { cells.Read(self.cell, fn(data nextcloudPhotosSourceData) String { strings.Copy(data.server) }) }
+
+    fn SetServer(self, value String) void { self.cell.Edit(fn(&data nextcloudPhotosSourceData) void capture(value) { data.server = strings.Copy(value) }) }
+
+    fn Webdav(self) String { cells.Read(self.cell, fn(data nextcloudPhotosSourceData) String { strings.Copy(data.webdav) }) }
+
+    fn SetWebdav(self, value String) void { self.cell.Edit(fn(&data nextcloudPhotosSourceData) void capture(value) { data.webdav = strings.Copy(value) }) }
+
+    fn Photos(self) String { cells.Read(self.cell, fn(data nextcloudPhotosSourceData) String { strings.Copy(data.photos) }) }
+
+    fn SetPhotos(self, value String) void { self.cell.Edit(fn(&data nextcloudPhotosSourceData) void capture(value) { data.photos = strings.Copy(value) }) }
+
+    fn Dav(self) accountweb.DavClient { cells.Read(self.cell, fn(data nextcloudPhotosSourceData) accountweb.DavClient { data.dav.Clone() }) }
+
+    fn SetDav(self, value accountweb.DavClient) void { self.cell.Edit(fn(&data nextcloudPhotosSourceData) void capture(value) { data.dav = value.Clone() }) }
+
+    fn Title(self) String {
+        return i18n.TrIn("singularity-photos", "Nextcloud")
+    }
+
+    fn EmptyTitle(self) String {
+        return i18n.TrIn("singularity-photos", "No Photos on Nextcloud")
+    }
+
+    fn EmptySubtitle(self) String {
+        return i18n.TrIn("singularity-photos", "No pictures in Nextcloud")
+    }
+
+    fn HasAlbums(self) bool {
+        return true
+    }
+
+    fn DavRoot(self) String {
+        const at = cells.IndexOf(self.Webdav(), "/remote.php/dav/", 0)
+        return cells.Substring(self.Webdav(), 0, at) + "/remote.php/dav/" if at >= 0 else self.Server() + "/remote.php/dav/"
+    }
+
+    fn ScopeHref(self) String {
+        const at = cells.IndexOf(self.Webdav(), "/remote.php/dav/", 0)
+        const path = cells.Substring(self.Webdav(), at + cells.Length("/remote.php/dav"), -1) if at >= 0 else "/files/" + self.base.Account().Identity() + "/"
+        return cells.Substring(path, 0, cells.Length(path) - 1) if strings.EndsWith(path, "/") else strings.Copy(path)
+    }
+
+    fn FilesPath(self) String {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = appcore.ParseUri(self.Webdav()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return got.GetPath()
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.UriError") {
+                    const e = raised.Clone()
+                    return ""
+                } else {
+                }
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn PhotoOf(self, r accountweb.DavResponse, inAlbum bool) OnlinePhoto {
+        if r.IsType(accountweb.NsDav(), "collection") return NoOnlinePhoto()
+        const typeValue = r.Text(accountweb.NsDav(), "getcontenttype")
+        var name = r.Text(accountweb.NsDav(), "displayname")
+        const last = cells.Or(platform.UriUnescape(accountweb.DavClientLastSegment(r.Href()), ""), accountweb.DavClientLastSegment(r.Href()))
+        const fileid = r.Text(accountweb.NsOwncloud(), "fileid")
+        if name == "" {
+            name = strings.Copy(last)
+            if inAlbum && fileid != "" && strings.StartsWith(name, fileid + "-") {
+                name = cells.Substring(name, cells.Length(fileid) + 1, -1)
+            }
+        }
+        if !PhotoSourceIsImageType(typeValue, name) return NoOnlinePhoto()
+        var whenValue = platform.NoDateTime()
+        const modified = r.Text(accountweb.NsDav(), "getlastmodified")
+        if modified != "" {
+            whenValue = accountweb.ParseHttpDate(modified)
+        }
+        const size = r.Text(accountweb.NsDav(), "getcontentlength")
+        const url = accountweb.HttpClientResolve(self.Server() + "/", r.Href())
+        const p = NewOnlinePhoto(self.base, url, name, whenValue, numeric.ParseInt64(size) if size != "" else 0, self.base.FullFile(url, name))
+        p.SetContentType(strings.Copy(typeValue))
+        p.SetMediaUrl(strings.Copy(url))
+        if fileid != "" {
+            p.SetThumbUrl(self.Server() + "/index.php/core/preview?fileId=" + fileid + "&x=256&y=256&a=1")
+        } else {
+            const prefix = self.FilesPath()
+            const path = r.Href()
+            if prefix != "" && strings.StartsWith(path, prefix) {
+                const rel = cells.Or(platform.UriUnescape(cells.Substring(path, cells.Length(prefix), -1), ""), cells.Substring(path, cells.Length(prefix), -1))
+                p.SetThumbUrl(self.Server() + "/index.php/core/preview.png?file=" + platform.UriEscape("/" + rel, "/", false) + "&x=256&y=256&a=1")
+            }
+        }
+        return p
+    }
+
+    fn List(self, viewValue String, cancellable streams.Cancellable) Result<cells.List<OnlinePhoto>, values.Fault> {
+        const result = cells.Handles<OnlinePhoto>()
+        if viewValue != "" {
+            const got = self.Dav().Propfind(viewValue, "1", NextcloudPhotosSourceItemProps(), cancellable) else fault { return .Err(fault) }
+            const ms = got.Clone()
+            for r in ms.Responses().Items() {
+                const p = self.PhotoOf(r, true)
+                if !p.IsNull() {
+                    result.Add(p.Clone())
+                }
+            }
+            return .Ok(result)
+        }
+        const headers = cells.TextTable()
+        headers.Set("Depth", "infinity")
+        const body = unported("online_nextcloud_photos:108", "format that is not a literal")
+        const got = self.base.Http().SendOk("SEARCH", self.DavRoot(), .Some("text/xml; charset=utf-8"), values.OctetsOfText(body), headers, cancellable) else fault { return .Err(fault) }
+        const response = got.Clone()
+        const got2 = accountweb.MultistatusParse(response.Text()) else fault { return .Err(fault) }
+        const ms = got2.Clone()
+        for r in ms.Responses().Items() {
+            const p = self.PhotoOf(r, false)
+            if !p.IsNull() {
+                result.Add(p.Clone())
+            }
+        }
+        return .Ok(result)
+    }
+
+    fn Albums(self, cancellable streams.Cancellable) Result<cells.List<PhotoAlbum>, values.Fault> {
+        const result = cells.Handles<PhotoAlbum>()
+        var ms = accountweb.NoMultistatus()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Dav().Propfind(self.Photos() + "albums/", "1", NextcloudPhotosSourceAlbumProps(), cancellable) else fault {
+                failure = .Some(fault)
+                break
+            }
+            ms = got.Clone()
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("Singularity.Accounts.AccountsError.NOT_FOUND") {
+                    const e = raised.Clone()
+                    return .Ok(result)
+                } else {
+                    if raised.Matches("Singularity.Accounts.AccountsError.PROTOCOL") {
+                        const e = raised.Clone()
+                        return .Ok(result)
+                    } else {
+                        return .Err(raised.Clone())
+                    }
+                }
+            }
+            None: {}
+        }
+        var selfPath = ""
+        var failure2 Option<values.Fault> = .None
+        while true {
+            const got = appcore.ParseUri(self.Photos() + "albums/") else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            selfPath = got.GetPath()
+            break
+        }
+        match failure2 {
+            Some(raised): {
+                if raised.Matches("GLib.UriError") {
+                } else {
+                    return .Err(raised.Clone())
+                }
+            }
+            None: {}
+        }
+        for r in ms.Responses().Items() {
+            if !r.IsType(accountweb.NsDav(), "collection") continue
+            const href = r.Href() if strings.EndsWith(r.Href(), "/") else r.Href() + "/"
+            if href == selfPath continue
+            const a = NewPhotoAlbum()
+            a.SetIdValue(accountweb.HttpClientResolve(self.Server() + "/", href))
+            a.SetTitle(r.Text(accountweb.NsDav(), "displayname"))
+            if a.Title() == "" {
+                a.SetTitle(cells.Or(platform.UriUnescape(accountweb.DavClientLastSegment(href), ""), accountweb.DavClientLastSegment(href)))
+            }
+            const n = r.Text(NextcloudPhotosSourceNsNextcloud(), "nbItems")
+            a.SetCount(numeric.ParseInt(n) if n != "" else -1)
+            result.Add(a.Clone())
+        }
+        result.Sort(fn(x PhotoAlbum, y PhotoAlbum) i32 {
+            values.Collate(x.Title(), y.Title())
+        })
+        return .Ok(result)
+    }
+
+    fn Upload(self, local platform.File, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const folder = self.Webdav() + "Photos/"
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Dav().Propfind(folder, "0", NextcloudPhotosSourceItemProps(), cancellable) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("Singularity.Accounts.AccountsError.NOT_FOUND") {
+                    const e = raised.Clone()
+                    const done = self.Dav().Mkcol(folder, cancellable) else fault { return .Err(fault) }
+                    discard done
+                } else {
+                    return .Err(raised.Clone())
+                }
+            }
+            None: {}
+        }
+        var data = values.NoOctets()
+        const got = appcore.LoadContentsAsync(local) else fault { return .Err(fault) }
+        data = got
+        var name = local.GetBasename()
+        var stem = cells.CopyOption(name)
+        var ext = ""
+        const dot = values.LastIndexOf(cells.OrEmpty(name), ".", 0)
+        if dot > 0 {
+            stem = .Some(cells.Substring(cells.OrEmpty(name), 0, dot))
+            ext = cells.Substring(cells.OrEmpty(name), dot, -1)
+        }
+        for n in range(1, 100, 1) {
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got2 = self.Dav().Put(folder + platform.UriEscape(cells.OrEmpty(name), "", false), PhotoSourceContentTypeOf(local), data.Copy(), .None, true, cancellable) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                return .Ok(true)
+            }
+            match failure2 {
+                Some(raised): {
+                    if raised.Matches("Singularity.Accounts.AccountsError.CONFLICT") {
+                        const e = raised.Clone()
+                        name = .Some(cells.OrEmpty(stem) + " (" + format.I32(n) + ")" + ext)
+                    } else {
+                        return .Err(raised.Clone())
+                    }
+                }
+                None: {}
+            }
+        }
+        return .Err(values.NewFault("Singularity.Accounts.AccountsError.CONFLICT", i18n.Fill1(i18n.TrIn("singularity-photos", "%s already exists"), cells.OrEmpty(local.GetBasename()))))
+    }
+
+    fn FetchThumbnail(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        if photo.ThumbUrl() == "" {
+            const got = self.FetchMedia(photo, cancellable) else fault { return .Err(fault) }
+            return .Ok(got.Clone())
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.base.GetAuthorized(photo.ThumbUrl(), cancellable) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return .Ok(got.Clone())
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("Singularity.Accounts.AccountsError.NOT_FOUND") {
+                    const e = raised.Clone()
+                    const got = self.FetchMedia(photo, cancellable) else fault { return .Err(fault) }
+                    return .Ok(got.Clone())
+                } else {
+                    return .Err(raised.Clone())
+                }
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn FetchMedia(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.base.GetAuthorized(photo.MediaUrl(), cancellable) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+}
+
+fn NoNextcloudPhotosSource() NextcloudPhotosSource { NextcloudPhotosSource { base = NoPhotoSource() cell = cells.NullCell<nextcloudPhotosSourceData>() } }
+
+fn nextcloudPhotosSourceFields() nextcloudPhotosSourceData {
+
+    nextcloudPhotosSourceData {
+        server = ""
+        webdav = ""
+        photos = ""
+        dav = accountweb.NoDavClient()
+    }
+}
+
+fn freshNextcloudPhotosSource() NextcloudPhotosSource {
+    const cell0 = cells.NewCell(nextcloudPhotosSourceFields())
+    NextcloudPhotosSource { base = PhotoSource { cell = cells.NewCell(photoSourceFields()) sort = .NextcloudPhotosSource(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewNextcloudPhotosSource(account sinty.Account) NextcloudPhotosSource {
+    const made = freshNextcloudPhotosSource()
+    made.base.SetAccount(account)
+    made.base.SetHttp(accountweb.NewHttpClient(made.base.Account(), sinty.AccountsCapability.Photos))
+    made.base.SetPlain(appcore.NewHttpSession())
+    made.base.Plain().SetUserAgent("Singularity/1.0")
+    made.base.Plain().SetTimeout(60)
+    made.SetDav(accountweb.NewDavClient(made.base.Http()))
+    made.SetServer(account.Server())
+    while strings.EndsWith(made.Server(), "/") {
+        made.SetServer(cells.Substring(made.Server(), 0, cells.Length(made.Server()) - 1))
+    }
+    const root = cells.Or(account.GetEndpoint("webdav"), made.Server() + "/remote.php/dav/files/" + account.Identity() + "/")
+    made.SetWebdav(strings.Copy(root) if strings.EndsWith(root, "/") else root + "/")
+    const userSeg = accountweb.DavClientLastSegment(made.Webdav())
+    const p = cells.Or(account.GetEndpoint("photos"), made.Server() + "/remote.php/dav/photos/" + userSeg + "/")
+    made.SetPhotos(strings.Copy(p) if strings.EndsWith(p, "/") else p + "/")
+    made
+}
+
+fn NextcloudPhotosSourceNsNextcloud() String { "http://nextcloud.org/ns" }
+
+fn NextcloudPhotosSourceItemProps() String { "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:nc=\"http://nextcloud.org/ns\"><d:prop><d:resourcetype/><d:displayname/><d:getcontenttype/><d:getcontentlength/><d:getlastmodified/><d:getetag/><oc:fileid/></d:prop></d:propfind>" }
+
+fn NextcloudPhotosSourceAlbumProps() String { "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\" xmlns:nc=\"http://nextcloud.org/ns\"><d:prop><d:resourcetype/><d:displayname/><nc:nbItems/><nc:last-photo/></d:prop></d:propfind>" }
+
+fn NextcloudPhotosSourceSearch() String { "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:searchrequest xmlns:d=\"DAV:\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:nc=\"http://nextcloud.org/ns\"><d:basicsearch><d:select><d:prop><d:getcontenttype/><d:getcontentlength/><d:getlastmodified/><d:getetag/><d:displayname/><oc:fileid/></d:prop></d:select><d:from><d:scope><d:href>%s</d:href><d:depth>infinity</d:depth></d:scope></d:from><d:where><d:like><d:prop><d:getcontenttype/></d:prop><d:literal>image/%%</d:literal></d:like></d:where><d:orderby><d:order><d:prop><d:getlastmodified/></d:prop><d:descending/></d:order></d:orderby><d:limit><d:nresults>%d</d:nresults></d:limit></d:basicsearch></d:searchrequest>" }

@@ -1,0 +1,296 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.media
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct photoVideoViewData {
+    current platform.File
+    trimToggle Option<sit.ToggleButton>
+    trimRevealer Option<sit.Revealer>
+    startScale Option<sit.Scale>
+    endScale Option<sit.Scale>
+    rangeLabel Option<sit.Label>
+    saveButton Option<sit.Button>
+    spinner Option<sit.Spinner>
+    busy bool
+    viewValue media.HostedView
+    live bool
+    messageEvent cells.Signal<String>
+    savedEvent cells.Signal<platform.File>
+}
+
+struct PhotoVideoView implements cells.Handle<PhotoVideoView> {
+    native Option<sit.Box>
+    cell cells.Cell<photoVideoViewData>
+
+    fn Clone(self) PhotoVideoView { PhotoVideoView { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoVideoView) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Current(self) platform.File { cells.Read(self.cell, fn(data photoVideoViewData) platform.File { data.current.Clone() }) }
+
+    fn SetCurrent(self, value platform.File) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.current = value.Clone() }) }
+
+    fn TrimToggle(self) sit.ToggleButton { cells.Read(self.cell, fn(data photoVideoViewData) sit.ToggleButton { values.Must(data.trimToggle) }) }
+
+    fn SetTrimToggle(self, value sit.ToggleButton) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.trimToggle = .Some(value) }) }
+
+    fn TrimRevealer(self) sit.Revealer { cells.Read(self.cell, fn(data photoVideoViewData) sit.Revealer { values.Must(data.trimRevealer) }) }
+
+    fn SetTrimRevealer(self, value sit.Revealer) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.trimRevealer = .Some(value) }) }
+
+    fn StartScale(self) sit.Scale { cells.Read(self.cell, fn(data photoVideoViewData) sit.Scale { values.Must(data.startScale) }) }
+
+    fn SetStartScale(self, value sit.Scale) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.startScale = .Some(value) }) }
+
+    fn EndScale(self) sit.Scale { cells.Read(self.cell, fn(data photoVideoViewData) sit.Scale { values.Must(data.endScale) }) }
+
+    fn SetEndScale(self, value sit.Scale) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.endScale = .Some(value) }) }
+
+    fn RangeLabel(self) sit.Label { cells.Read(self.cell, fn(data photoVideoViewData) sit.Label { values.Must(data.rangeLabel) }) }
+
+    fn SetRangeLabel(self, value sit.Label) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.rangeLabel = .Some(value) }) }
+
+    fn SaveButton(self) sit.Button { cells.Read(self.cell, fn(data photoVideoViewData) sit.Button { values.Must(data.saveButton) }) }
+
+    fn SetSaveButton(self, value sit.Button) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.saveButton = .Some(value) }) }
+
+    fn Spinner(self) sit.Spinner { cells.Read(self.cell, fn(data photoVideoViewData) sit.Spinner { values.Must(data.spinner) }) }
+
+    fn SetSpinner(self, value sit.Spinner) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.spinner = .Some(value) }) }
+
+    fn Busy(self) bool { cells.Read(self.cell, fn(data photoVideoViewData) bool { data.busy }) }
+
+    fn SetBusy(self, value bool) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.busy = value }) }
+
+    fn View(self) media.HostedView { cells.Read(self.cell, fn(data photoVideoViewData) media.HostedView { data.viewValue.Clone() }) }
+
+    fn SetView(self, value media.HostedView) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.viewValue = value.Clone() }) }
+
+    fn Live(self) bool { cells.Read(self.cell, fn(data photoVideoViewData) bool { data.live }) }
+
+    fn SetLive(self, value bool) void { self.cell.Edit(fn(&data photoVideoViewData) void capture(value) { data.live = value }) }
+
+    fn OnMessage(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<String> { data.messageEvent.Clone() }).Connect($handler) }
+
+    fn EmitMessage(self, text String) void { cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<String> { data.messageEvent.Clone() }).Emit(text) }
+
+    fn ForgetMessage(self, id u64) void { cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id) }
+
+    fn OnSaved(self, $handler fn(platform.File) void) u64 { cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<platform.File> { data.savedEvent.Clone() }).Connect($handler) }
+
+    fn EmitSaved(self, trimmed platform.File) void { cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<platform.File> { data.savedEvent.Clone() }).Emit(trimmed) }
+
+    fn ForgetSaved(self, id u64) void { cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<platform.File> { data.savedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data photoVideoViewData) cells.Signal<platform.File> { data.savedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn ScaleRow(self, title String, scale sit.Scale) sit.Box {
+        const row = sit.NewBox(sit.Orientation.Horizontal, 8)
+        const label = sit.NewLabel(title)
+        label.SetWidthChars(6)
+        label.SetXalign(0)
+        scale.SetHexpand(true)
+        row.Append(label)
+        row.Append(scale)
+        return row
+    }
+
+    fn SetDuration(self, duration i64) void {
+        const seconds = values.RealOfI64(duration) / unported("output_photo_video_view:92", "cast from Gst.ClockTimeDiff to double")
+        if seconds <= 0.0 return
+        self.StartScale().SetRange(0.0, seconds)
+        self.EndScale().SetRange(0.0, seconds)
+        self.EndScale().SetValue(seconds)
+        self.StartScale().SetValue(0.0)
+        self.UpdateRange()
+    }
+
+    fn UpdateRange(self) void {
+        const a = values.LongOfF64(unported("output_photo_video_view:102", "operator * on double and Gst.ClockTimeDiff"))
+        const b = values.LongOfF64(unported("output_photo_video_view:102", "operator * on double and Gst.ClockTimeDiff"))
+        self.RangeLabel().SetLabel(i18n.Fill2(i18n.TrIn("singularity-photos", "%s to %s"), unported("output_photo_video_view:103", "function Singularity.Widgets.MediaPlayback.format_time"), unported("output_photo_video_view:103", "function Singularity.Widgets.MediaPlayback.format_time")))
+        self.SaveButton().SetSensitive(!self.Busy() && !self.Live() && !self.Current().IsNull())
+    }
+
+    fn Open(self, photoOrVideo platform.File) bool {
+        const playable = PlayableFor(photoOrVideo)
+        if playable.IsNull() return false
+        self.SetCurrent(playable.Clone())
+        self.SetLive(!IsVideoName(cells.Or(photoOrVideo.GetBasename(), "")))
+        self.TrimToggle().SetVisible(!self.Live())
+        self.TrimToggle().SetActive(false)
+        self.View().SetLoop(self.Live())
+        self.View().SetMuted(self.Live())
+        self.View().Open(playable.GetUri(), true)
+        return true
+    }
+
+    fn Stop(self) void {
+        self.View().Stop()
+        self.TrimToggle().SetActive(false)
+    }
+
+    fn SaveTrim(self) void {
+        if self.Busy() || self.Current().IsNull() return
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        self.UpdateRange()
+        self.View().Pause()
+        const source = self.Current()
+        const a = values.LongOfF64(unported("output_photo_video_view:132", "operator * on double and Gst.ClockTimeDiff"))
+        const b = values.LongOfF64(unported("output_photo_video_view:132", "operator * on double and Gst.ClockTimeDiff"))
+        const source2 = source.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($source2, a, b, $owner) {
+            var result = platform.NoFile()
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = Trim(source2, a, b, platform.NoFile(), streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                result = got.Clone()
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                owner.UpdateRange()
+                if !result.IsNull() {
+                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(result.GetBasename())))
+                    owner.EmitSaved(result)
+                    owner.TrimToggle().SetActive(false)
+                } else {
+                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't trim the video: %s"), cells.Or(error, "")))
+                }
+            }
+            return
+        })
+    }
+}
+
+fn NoPhotoVideoView() PhotoVideoView { PhotoVideoView { native = .None cell = cells.NullCell<photoVideoViewData>() } }
+
+fn photoVideoViewFields() photoVideoViewData {
+
+    photoVideoViewData {
+        current = platform.NoFile()
+        trimToggle = .None
+        trimRevealer = .None
+        startScale = .None
+        endScale = .None
+        rangeLabel = .None
+        saveButton = .None
+        spinner = .None
+        busy = false
+        viewValue = media.NoHostedView()
+        live = false
+        messageEvent = cells.NewSignal<String>()
+        savedEvent = cells.NewSignal<platform.File>()
+    }
+}
+
+fn freshPhotoVideoView() PhotoVideoView {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    PhotoVideoView { native = .Some(base) cell = cells.NewCell(photoVideoViewFields()) }
+}
+
+fn NewPhotoVideoView() PhotoVideoView {
+    const made = freshPhotoVideoView()
+    made.base().SetOrientation(sit.Orientation.Vertical)
+    made.base().SetSpacing(8)
+    made.base().SetHexpand(true)
+    made.base().SetVexpand(true)
+    Ensure()
+    made.SetView(media.NewHostedView())
+    made.View().Root().SetHexpand(true)
+    made.View().Root().SetVexpand(true)
+    made.base().Append(unported("output_photo_video_view:30", "widget from Singularity.Widgets.MediaView"))
+    const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+    bar.SetHalign(sit.Align.Center)
+    made.SetTrimToggle(sit.NewToggleButtonWithLabel(i18n.TrIn("singularity-photos", "Trim")))
+    made.TrimToggle().AddCssClass("pill")
+    const owner = made.Clone()
+    discard made.TrimToggle().OnToggled(fn() void capture($owner) {
+        owner.TrimRevealer().SetRevealChild(owner.TrimToggle().GetActive())
+    })
+    bar.Append(made.TrimToggle())
+    made.base().Append(bar)
+    const trimBox = sit.NewBox(sit.Orientation.Vertical, 4)
+    trimBox.AddCssClass("photo-viewer-controls")
+    trimBox.SetMarginEnd(24)
+    trimBox.SetMarginStart(trimBox.GetMarginEnd())
+    made.SetStartScale(sit.NewScaleWithRange(sit.Orientation.Horizontal, 0.0, 1.0, 0.01))
+    made.StartScale().SetDrawValue(false)
+    made.SetEndScale(sit.NewScaleWithRange(sit.Orientation.Horizontal, 0.0, 1.0, 0.01))
+    made.EndScale().SetDrawValue(false)
+    const owner2 = made.Clone()
+    discard made.StartScale().OnValueChanged(fn() void capture($owner2) {
+        if owner2.StartScale().GetValue() > owner2.EndScale().GetValue() - 0.1 {
+            owner2.StartScale().SetValue(numeric.Max(0.0, owner2.EndScale().GetValue() - 0.1))
+        }
+        owner2.View().Seek(values.LongOfF64(unported("output_photo_video_view:49", "operator * on double and Gst.ClockTimeDiff")), true)
+        owner2.UpdateRange()
+    })
+    const owner3 = made.Clone()
+    discard made.EndScale().OnValueChanged(fn() void capture($owner3) {
+        if owner3.EndScale().GetValue() < owner3.StartScale().GetValue() + 0.1 {
+            owner3.EndScale().SetValue(owner3.StartScale().GetValue() + 0.1)
+        }
+        owner3.View().Seek(values.LongOfF64(unported("output_photo_video_view:54", "operator * on double and Gst.ClockTimeDiff")), true)
+        owner3.UpdateRange()
+    })
+    trimBox.Append(made.ScaleRow(i18n.TrIn("singularity-photos", "Start"), made.StartScale()))
+    trimBox.Append(made.ScaleRow(i18n.TrIn("singularity-photos", "End"), made.EndScale()))
+    const actions = sit.NewBox(sit.Orientation.Horizontal, 8)
+    made.SetRangeLabel(sit.NewLabel(""))
+    made.RangeLabel().AddCssClass("numeric")
+    made.RangeLabel().SetHexpand(true)
+    made.RangeLabel().SetXalign(0)
+    made.SetSpinner(sit.NewSpinner())
+    made.SetSaveButton(sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Save Trimmed Copy")))
+    made.SaveButton().AddCssClass("suggested-action")
+    const owner4 = made.Clone()
+    discard made.SaveButton().OnClicked(fn() void capture($owner4) {
+        owner4.SaveTrim()
+    })
+    actions.Append(made.RangeLabel())
+    actions.Append(made.Spinner())
+    actions.Append(made.SaveButton())
+    trimBox.Append(actions)
+    made.SetTrimRevealer(sit.NewRevealer())
+    made.TrimRevealer().SetChild(trimBox)
+    made.TrimRevealer().SetTransitionType(sit.RevealerTransitionType.None if sinty.MotionReduced() else sit.RevealerTransitionType.SlideUp)
+    made.base().Append(made.TrimRevealer())
+    const owner5 = made.Clone()
+    discard made.View().OnDuration(fn(_length i64) void capture($owner5) {
+        owner5.SetDuration(owner5.View().Duration())
+    })
+    made
+}

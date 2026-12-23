@@ -1,0 +1,572 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.printing
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct bookPageData {
+    template String
+    cells cells.List<PrintCell>
+    title String
+}
+
+struct BookPage implements cells.Handle<BookPage> {
+    cell cells.Cell<bookPageData>
+
+    fn Clone(self) BookPage { BookPage { cell = self.cell.Clone() } }
+
+    fn Same(self, other BookPage) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Template(self) String { cells.Read(self.cell, fn(data bookPageData) String { strings.Copy(data.template) }) }
+
+    fn SetTemplate(self, value String) void { self.cell.Edit(fn(&data bookPageData) void capture(value) { data.template = strings.Copy(value) }) }
+
+    fn Cells(self) cells.List<PrintCell> { cells.Read(self.cell, fn(data bookPageData) cells.List<PrintCell> { data.cells.Clone() }) }
+
+    fn SetCells(self, value cells.List<PrintCell>) void { self.cell.Edit(fn(&data bookPageData) void capture(value) { data.cells = value.Clone() }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data bookPageData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data bookPageData) void capture(value) { data.title = strings.Copy(value) }) }
+}
+
+fn NoBookPage() BookPage { BookPage { cell = cells.NullCell<bookPageData>() } }
+
+fn bookPageFields() bookPageData {
+
+    bookPageData {
+        template = ""
+        cells = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+        title = ""
+    }
+}
+
+fn freshBookPage() BookPage {
+
+    BookPage { cell = cells.NewCell(bookPageFields()) }
+}
+
+fn NewBookPage(template String) BookPage {
+    const made = freshBookPage()
+    made.SetTemplate(strings.Copy(template))
+    made
+}
+
+struct photoBookDocumentData {
+    files cells.List<platform.File>
+    pages cells.List<BookPage>
+    surfaces cells.Map<String, drawing.Picture>
+    aspects cells.Map<i32, f64>
+    size String
+    template String
+    title String
+    captions bool
+    margin f64
+    gap f64
+}
+
+struct PhotoBookDocument implements cells.Handle<PhotoBookDocument> {
+    cell cells.Cell<photoBookDocumentData>
+
+    fn Clone(self) PhotoBookDocument { PhotoBookDocument { cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoBookDocument) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Files(self) cells.List<platform.File> { cells.Read(self.cell, fn(data photoBookDocumentData) cells.List<platform.File> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.List<platform.File>) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.files = value.Clone() }) }
+
+    fn Pages(self) cells.List<BookPage> { cells.Read(self.cell, fn(data photoBookDocumentData) cells.List<BookPage> { data.pages.Clone() }) }
+
+    fn SetPages(self, value cells.List<BookPage>) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.pages = value.Clone() }) }
+
+    fn Surfaces(self) cells.Map<String, drawing.Picture> { cells.Read(self.cell, fn(data photoBookDocumentData) cells.Map<String, drawing.Picture> { data.surfaces.Clone() }) }
+
+    fn SetSurfaces(self, value cells.Map<String, drawing.Picture>) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.surfaces = value.Clone() }) }
+
+    fn Aspects(self) cells.Map<i32, f64> { cells.Read(self.cell, fn(data photoBookDocumentData) cells.Map<i32, f64> { data.aspects.Clone() }) }
+
+    fn SetAspects(self, value cells.Map<i32, f64>) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.aspects = value.Clone() }) }
+
+    fn Size(self) String { cells.Read(self.cell, fn(data photoBookDocumentData) String { strings.Copy(data.size) }) }
+
+    fn SetSize(self, value String) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.size = strings.Copy(value) }) }
+
+    fn Template(self) String { cells.Read(self.cell, fn(data photoBookDocumentData) String { strings.Copy(data.template) }) }
+
+    fn SetTemplate(self, value String) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.template = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data photoBookDocumentData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Captions(self) bool { cells.Read(self.cell, fn(data photoBookDocumentData) bool { data.captions }) }
+
+    fn SetCaptions(self, value bool) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.captions = value }) }
+
+    fn Margin(self) f64 { cells.Read(self.cell, fn(data photoBookDocumentData) f64 { data.margin }) }
+
+    fn SetMargin(self, value f64) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.margin = value }) }
+
+    fn Gap(self) f64 { cells.Read(self.cell, fn(data photoBookDocumentData) f64 { data.gap }) }
+
+    fn SetGap(self, value f64) void { self.cell.Edit(fn(&data photoBookDocumentData) void capture(value) { data.gap = value }) }
+
+    fn PageCount(self) i32 {
+        return self.Pages().Size()
+    }
+
+    fn PageSize(self, &w f64, &h f64) void {
+        const subject = self.Size()
+        if subject == "landscape-10x8" {
+            w = 720.0
+            h = 576.0
+        }
+        if subject == "portrait-letter" {
+            w = 612.0
+            h = 792.0
+        }
+        if subject == "a4" {
+            w = 595.3
+            h = 841.9
+        }
+        if subject != "landscape-10x8" && subject != "portrait-letter" && subject != "a4" {
+            w = 576.0
+            h = 576.0
+        }
+    }
+
+    fn Page(self, i i32) BookPage {
+        return self.Pages().At(i)
+    }
+
+    fn PerPage(self, t String) i32 {
+        if t == "two" return 2
+        if t == "three" return 3
+        if t == "four" return 4
+        return 1
+    }
+
+    fn Aspect(self, photo i32) f64 {
+        if self.Aspects().Has(photo) return values.ValueOr<f64>(self.Aspects().Get(photo), values.Gap())
+        var a = 1.5
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = model.CodecsLoad(self.Files().At(photo), 64) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const head = got.Clone()
+            a = f64.From(head.Image().Width()) / f64.From(numeric.MaxInt(1, head.Image().Height()))
+            break
+        }
+        self.Aspects().Set(photo, a)
+        return a
+    }
+
+    fn Cell(self, x f64, y f64, w f64, h f64, photo i32) PrintCell {
+        var made = ZeroPrintCell()
+        made.X = x
+        made.Y = y
+        made.Width = w
+        made.Height = h
+        made.Photo = photo
+        made.Rotate = false
+        return made
+    }
+
+    fn MakePage(self, t String, start i32, n i32) BookPage {
+        var pw = 0.0
+        var ph = 0.0
+        self.PageSize(&pw, &ph)
+        const p = NewBookPage(t)
+        const m = self.Margin()
+        const g = self.Gap()
+        const cap = 16.0 if self.Captions() else 0.0
+        const cw = pw - 2.0 * m
+        const ch = ph - 2.0 * m - cap
+        if t == "full" {
+            const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+            items.Add(self.Cell(0.0, 0.0, pw, ph, start))
+            p.SetCells(items.Clone())
+        }
+        if t == "two" {
+            if cw >= ch {
+                const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+                items.Add(self.Cell(m, m, (cw - g) / 2.0, ch, start))
+                items.Add(self.Cell(m + (cw + g) / 2.0, m, (cw - g) / 2.0, ch, start + 1))
+                p.SetCells(items.Clone())
+            } else {
+                const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+                items.Add(self.Cell(m, m, cw, (ch - g) / 2.0, start))
+                items.Add(self.Cell(m, m + (ch + g) / 2.0, cw, (ch - g) / 2.0, start + 1))
+                p.SetCells(items.Clone())
+            }
+        }
+        if t == "three" {
+            const big = (cw - g) * 0.62
+            const smallW = cw - g - big
+            const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+            items.Add(self.Cell(m, m, big, ch, start))
+            items.Add(self.Cell(m + big + g, m, smallW, (ch - g) / 2.0, start + 1))
+            items.Add(self.Cell(m + big + g, m + (ch + g) / 2.0, smallW, (ch - g) / 2.0, start + 2))
+            p.SetCells(items.Clone())
+        }
+        if t == "four" {
+            const qw = (cw - g) / 2.0
+            const qh = (ch - g) / 2.0
+            const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+            items.Add(self.Cell(m, m, qw, qh, start))
+            items.Add(self.Cell(m + qw + g, m, qw, qh, start + 1))
+            items.Add(self.Cell(m, m + qh + g, qw, qh, start + 2))
+            items.Add(self.Cell(m + qw + g, m + qh + g, qw, qh, start + 3))
+            p.SetCells(items.Clone())
+        }
+        if t != "full" && t != "two" && t != "three" && t != "four" {
+            const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+            items.Add(self.Cell(m, m, cw, ch, start))
+            p.SetCells(items.Clone())
+        }
+        var kept = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+        for c in p.Cells().Items() {
+            if c.Photo < start + n {
+                kept.Add(c)
+            }
+        }
+        p.SetCells(kept.Copy())
+        return p
+    }
+
+    fn AutoTemplate(self, index i32, remaining i32) String {
+        if remaining >= 3 && index % 3 == 2 return "three"
+        if remaining >= 2 && index % 2 == 1 {
+            const landscape = self.Aspect(self.Files().Size() - remaining) >= 1.0
+            return "four" if landscape && remaining >= 4 && index % 4 == 3 else "two"
+        }
+        return "full" if index == 0 else "single"
+    }
+
+    fn Layout(self) void {
+        self.Pages().Clear()
+        if cells.Strip(self.Title()) != "" {
+            const cover = NewBookPage("cover")
+            cover.SetTitle(cells.Strip(self.Title()))
+            if self.Files().Size() > 0 {
+                var pw = 0.0
+                var ph = 0.0
+                self.PageSize(&pw, &ph)
+                const items = cells.NewList<PrintCell>(fn(value PrintCell) PrintCell { value }, fn(left PrintCell, right PrintCell) bool { false })
+                items.Add(self.Cell(self.Margin(), self.Margin(), pw - 2.0 * self.Margin(), (ph - 2.0 * self.Margin()) * 0.72, 0))
+                cover.SetCells(items.Clone())
+            }
+            self.Pages().Add(cover.Clone())
+        }
+        var i = 1 if cells.Strip(self.Title()) != "" && self.Files().Size() > 0 else 0
+        var index = 0
+        while i < self.Files().Size() {
+            const t = self.AutoTemplate(index, self.Files().Size() - i) if self.Template() == "auto" else self.Template()
+            const n = numeric.MinInt(self.PerPage(t), self.Files().Size() - i)
+            self.Pages().Add(self.MakePage(t, i, n))
+            i += n
+            index += 1
+        }
+    }
+
+    fn SurfaceFor(self, photo i32, wPt f64, hPt f64) drawing.Picture {
+        const side = numeric.ClampInt(values.IntOfF64(numeric.Ceil(numeric.Max(wPt, hPt) / 72.0 * PhotoBookDocumentDpi())), 64, 8000)
+        const key = format.I32(photo) + ":" + format.I32(side)
+        if self.Surfaces().Has(key) return values.ValueOr<drawing.Picture>(self.Surfaces().Get(key), drawing.NoPicture())
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = OutputRenderRender(self.Files().At(photo), side) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const r = got.Clone()
+            const s = PhotoPrintSourceToSurface(model.ToSrgbEncoded(r.Image().ScaledToFit(side)))
+            self.Surfaces().Set(strings.Copy(key), s.Clone())
+            return s
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Photos: book skipped " + cells.OrEmpty(self.Files().At(photo).GetPath()) + ": " + e.Message)
+                return drawing.NoPicture()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn RenderPage(self, cr sit.Canvas, index i32) void {
+        if index < 0 || index >= self.Pages().Size() return
+        var pw = 0.0
+        var ph = 0.0
+        self.PageSize(&pw, &ph)
+        cr.Save()
+        cr.SetSourceRgb(1.0, 1.0, 1.0)
+        cr.Rectangle(0.0, 0.0, pw, ph)
+        cr.Fill()
+        const p = self.Pages().At(index)
+        for c in p.Cells().Items() {
+            if c.Photo < 0 || c.Photo >= self.Files().Size() continue
+            const s = self.SurfaceFor(c.Photo, c.Width, c.Height)
+            if s.IsNull() continue
+            var x = 0.0
+            var y = 0.0
+            var w = 0.0
+            var h = 0.0
+            FitRect(f64.From(s.Width()), f64.From(s.Height()), c, p.Template() == "full" || p.Template() == "four" || p.Template() == "three", &x, &y, &w, &h)
+            cr.Save()
+            cr.Rectangle(c.X, c.Y, c.Width, c.Height)
+            cr.Clip()
+            cr.Translate(x, y)
+            cr.Scale(w / f64.From(s.Width()), h / f64.From(s.Height()))
+            cr.SetSourceSurface(s.Surface(), 0.0, 0.0)
+            drawing.SourceOf(cr).SetFilter(sit.CanvasFilter.Good)
+            cr.Paint()
+            cr.Restore()
+            if self.Captions() && p.Template() != "full" && p.Template() != "cover" {
+                self.DrawText(cr, cells.Or(self.Files().At(c.Photo).GetBasename(), ""), c.X, c.Y + c.Height + 3.0, c.Width, 8.0, 0.35)
+            }
+        }
+        if p.Template() == "cover" {
+            const top = p.Cells().At(0).Y + p.Cells().At(0).Height + 18.0 if p.Cells().Size() > 0 else ph / 2.0 - 20.0
+            self.DrawText(cr, p.Title(), self.Margin(), top, pw - 2.0 * self.Margin(), 26.0, 0.1)
+        }
+        cr.Restore()
+    }
+
+    fn DrawText(self, cr sit.Canvas, text String, x f64, y f64, w f64, size f64, grey f64) void {
+        const pl = drawing.NewTextLayout(cr)
+        const font = drawing.ParseFontSpec("Serif")
+        font.SetAbsoluteSize(size * f64.From(1024))
+        pl.SetFont(font)
+        pl.SetWidth(values.IntOfF64(w * f64.From(1024)))
+        pl.SetAlignment(sit.LayoutAlignment.Center)
+        pl.SetEllipsize(sit.EllipsizeMode.End)
+        pl.SetText(text)
+        cr.MoveTo(x, y)
+        cr.SetSourceRgb(grey, grey, grey)
+        pl.Show(cr)
+    }
+
+    fn SavePdf(self, path String) Result<bool, values.Fault> {
+        var pw = 0.0
+        var ph = 0.0
+        self.PageSize(&pw, &ph)
+        const surface = drawing.NewPdfPicture(path, pw, ph)
+        surface.Surface().SetMetadata(sit.PdfMetadata.Title, self.Title() if self.Title() != "" else i18n.TrIn("singularity-photos", "Photo Book"))
+        surface.Surface().SetMetadata(sit.PdfMetadata.Creator, "Singularity Photos")
+        const cr = surface.Canvas()
+        var i = 0
+        while i < self.Pages().Size() {
+            self.RenderPage(cr, i)
+            cr.ShowPage()
+            i += 1
+        }
+        surface.Surface().Finish()
+        if surface.Surface().Status() != 0 {
+            return .Err(values.NewFault("GLib.IOError.FAILED", i18n.TrIn("singularity-photos", "Couldn't write the PDF")))
+        }
+        .Ok(true)
+    }
+
+    fn SavePublish(self, path String) Result<String, values.Fault> {
+        var pw = 0.0
+        var ph = 0.0
+        self.PageSize(&pw, &ph)
+        const dir = values.DirectoryName(path)
+        var stem = values.BaseName(path)
+        if strings.EndsWith(stem, ".sla") {
+            stem = cells.Substring(stem, 0, cells.Length(stem) - 4)
+        }
+        const mediaValue = values.JoinPath([strings.Copy(dir), stem + " " + i18n.TrIn("singularity-photos", "Photos")])
+        discard values.MakeDirectories(mediaValue)
+        const s = NewExportSettings()
+        s.SetFormat("jpeg")
+        s.SetQuality(92)
+        s.SetDestination("folder")
+        s.SetFolder(strings.Copy(mediaValue))
+        s.SetConflict("overwrite")
+        s.SetNaming("{seq:3}-{name}")
+        s.SetMetadata("copyright")
+        const exported = cells.IntMap<String>(fn(value String) String { strings.Copy(value) })
+        const b = cells.NewWriter()
+        b.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<SCRIBUSUTF8NEW Version=\"1.6.0\">\n")
+        b.Append(" <DOCUMENT ANZPAGES=\"" + format.I32(self.Pages().Size()) + "\" PAGEWIDTH=\"" + PhotoBookDocumentN(pw) + "\" PAGEHEIGHT=\"" + PhotoBookDocumentN(ph) + "\" BORDERLEFT=\"" + PhotoBookDocumentN(self.Margin()) + "\" BORDERRIGHT=\"" + PhotoBookDocumentN(self.Margin()) + "\" BORDERTOP=\"" + PhotoBookDocumentN(self.Margin()) + "\" BORDERBOTTOM=\"" + PhotoBookDocumentN(self.Margin()) + "\" UNITS=\"2\" BOOK=\"0\" TITLE=\"" + PhotoBookDocumentAttr(self.Title()) + "\" AUTHOR=\"\">\n")
+        var y = 20.0
+        var i = 0
+        while i < self.Pages().Size() {
+            b.Append("  <PAGE NUM=\"" + format.I32(i) + "\" PAGEXPOS=\"100\" PAGEYPOS=\"" + PhotoBookDocumentN(y) + "\" PAGEWIDTH=\"" + PhotoBookDocumentN(pw) + "\" PAGEHEIGHT=\"" + PhotoBookDocumentN(ph) + "\" MNAM=\"Normal\"/>\n")
+            y += ph + 40.0
+            i += 1
+        }
+        y = 20.0
+        var item = 0
+        var i2 = 0
+        while i2 < self.Pages().Size() {
+            const p = self.Pages().At(i2)
+            for c in p.Cells().Items() {
+                if c.Photo < 0 || c.Photo >= self.Files().Size() continue
+                if !exported.Has(c.Photo) {
+                    const r = ExportOne(self.Files().At(c.Photo), s, c.Photo + 1, self.Files().Size())
+                    if !r.Ok() {
+                        return .Err(values.NewFault("GLib.IOError.FAILED", r.Error()))
+                    }
+                    exported.Set(c.Photo, cells.OrEmpty(r.Target().GetPath()))
+                }
+                item += 1
+                b.Append("  <PAGEOBJECT OwnPage=\"" + format.I32(i2) + "\" ItemID=\"" + format.I32(item) + "\" PTYPE=\"2\" XPOS=\"" + PhotoBookDocumentN(100.0 + c.X) + "\" YPOS=\"" + PhotoBookDocumentN(y + c.Y) + "\" WIDTH=\"" + PhotoBookDocumentN(c.Width) + "\" HEIGHT=\"" + PhotoBookDocumentN(c.Height) + "\" ROT=\"0\" SCALETYPE=\"0\" RATIO=\"1\" PFILE=\"" + PhotoBookDocumentAttr(cells.OrEmpty(exported.Get(c.Photo))) + "\" ANNAME=\"" + PhotoBookDocumentAttr(cells.Or(self.Files().At(c.Photo).GetBasename(), "")) + "\"/>\n")
+            }
+            if p.Template() == "cover" && p.Title() != "" {
+                const top = p.Cells().At(0).Y + p.Cells().At(0).Height + 18.0 if p.Cells().Size() > 0 else ph / 2.0 - 20.0
+                item += 1
+                b.Append("  <PAGEOBJECT OwnPage=\"" + format.I32(i2) + "\" ItemID=\"" + format.I32(item) + "\" PTYPE=\"4\" XPOS=\"" + PhotoBookDocumentN(100.0 + self.Margin()) + "\" YPOS=\"" + PhotoBookDocumentN(y + top) + "\" WIDTH=\"" + PhotoBookDocumentN(pw - 2.0 * self.Margin()) + "\" HEIGHT=\"40\" ROT=\"0\"><StoryText><DefaultStyle ALIGN=\"1\" FONTSIZE=\"26\"/><ITEXT CH=\"" + PhotoBookDocumentAttr(p.Title()) + "\"/><trail ALIGN=\"1\"/></StoryText></PAGEOBJECT>\n")
+            }
+            y += ph + 40.0
+            i2 += 1
+        }
+        b.Append(" </DOCUMENT>\n</SCRIBUSUTF8NEW>\n")
+        const done = values.WriteFile(path, values.OctetsOfText(b.Text())) else fault { return .Err(fault) }
+        discard done
+        return .Ok(mediaValue)
+    }
+}
+
+fn NoPhotoBookDocument() PhotoBookDocument { PhotoBookDocument { cell = cells.NullCell<photoBookDocumentData>() } }
+
+fn photoBookDocumentFields() photoBookDocumentData {
+
+    photoBookDocumentData {
+        files = cells.NullList<platform.File>()
+        pages = cells.Handles<BookPage>()
+        surfaces = cells.TextMap<drawing.Picture>(fn(value drawing.Picture) drawing.Picture { value.Clone() })
+        aspects = cells.IntMap<f64>(fn(value f64) f64 { value })
+        size = "square-8"
+        template = "auto"
+        title = ""
+        captions = false
+        margin = 36.0
+        gap = 12.0
+    }
+}
+
+fn freshPhotoBookDocument() PhotoBookDocument {
+
+    PhotoBookDocument { cell = cells.NewCell(photoBookDocumentFields()) }
+}
+
+fn NewPhotoBookDocument(files cells.List<platform.File>) PhotoBookDocument {
+    const made = freshPhotoBookDocument()
+    made.SetFiles(files.Copy())
+    made
+}
+
+@threadlocal
+var photoBookDocumentSizesKept cells.List<String> = cells.TextsOf(["square-8", "landscape-10x8", "portrait-letter", "a4"])
+
+fn PhotoBookDocumentSizes() cells.List<String> { photoBookDocumentSizesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var photoBookDocumentTemplatesKept cells.List<String> = cells.TextsOf(["auto", "full", "single", "two", "three", "four"])
+
+fn PhotoBookDocumentTemplates() cells.List<String> { photoBookDocumentTemplatesKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn PhotoBookDocumentDpi() f64 { 300.0 }
+
+fn PhotoBookDocumentSizeLabel(id String) String {
+    if id == "landscape-10x8" return i18n.TrIn("singularity-photos", "Landscape 10×8 in")
+    if id == "portrait-letter" return i18n.TrIn("singularity-photos", "Portrait 8.5×11 in")
+    if id == "a4" return i18n.TrIn("singularity-photos", "A4 Portrait")
+    return i18n.TrIn("singularity-photos", "Square 8×8 in")
+}
+
+fn PhotoBookDocumentTemplateLabel(id String) String {
+    if id == "full" return i18n.TrIn("singularity-photos", "Full Bleed")
+    if id == "single" return i18n.TrIn("singularity-photos", "One Photo")
+    if id == "two" return i18n.TrIn("singularity-photos", "Two Photos")
+    if id == "three" return i18n.TrIn("singularity-photos", "Three Photos")
+    if id == "four" return i18n.TrIn("singularity-photos", "Four Photos")
+    return i18n.TrIn("singularity-photos", "Automatic")
+}
+
+fn PhotoBookDocumentN(v f64) String {
+    return values.Fixed(v, 2)
+}
+
+fn PhotoBookDocumentAttr(s String) String {
+    return values.Replaced(cells.EscapeMarkup(s), "\"", "&quot;")
+}
+
+struct photoBookSourceData {
+    book PhotoBookDocument
+}
+
+struct PhotoBookSource implements cells.Handle<PhotoBookSource> {
+    base printing.PageSource
+    cell cells.Cell<photoBookSourceData>
+
+    fn Clone(self) PhotoBookSource { PhotoBookSource { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoBookSource) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Book(self) PhotoBookDocument { cells.Read(self.cell, fn(data photoBookSourceData) PhotoBookDocument { data.book.Clone() }) }
+
+    fn SetBook(self, value PhotoBookDocument) void { self.cell.Edit(fn(&data photoBookSourceData) void capture(value) { data.book = value.Clone() }) }
+
+    fn Paginate(self, formatValue printing.PageFormat) Result<i32, values.Fault> {
+        var w = 0.0
+        var h = 0.0
+        self.Book().PageSize(&w, &h)
+        self.base.SetPageWidth(w)
+        self.base.SetPageHeight(h)
+        self.base.SetDocumentPages(self.Book().PageCount())
+        return .Ok(self.Book().PageCount())
+    }
+
+    fn RenderPage(self, cr sit.Canvas, index i32) void {
+        self.Book().RenderPage(cr, index)
+    }
+}
+
+fn NoPhotoBookSource() PhotoBookSource { PhotoBookSource { base = printing.NoPageSource() cell = cells.NullCell<photoBookSourceData>() } }
+
+fn photoBookSourceFields() photoBookSourceData {
+
+    photoBookSourceData {
+        book = NoPhotoBookDocument()
+    }
+}
+
+fn freshPhotoBookSource() PhotoBookSource {
+    const cell0 = cells.NewCell(photoBookSourceFields())
+    PhotoBookSource { base = printing.FreshPageSource() cell = cell0 }
+}
+
+fn NewPhotoBookSource(book PhotoBookDocument) PhotoBookSource {
+    const made = freshPhotoBookSource()
+    printing.BuildPageSource(made.base)
+    made.SetBook(book.Clone())
+    made.base.SetTitle(book.Title() if book.Title() != "" else i18n.TrIn("singularity-photos", "Photo Book"))
+    made
+}

@@ -1,0 +1,1527 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.drawing
+import sinty.i18n
+import sinty.numeric
+import sinty.samples
+import sinty.values
+import sit
+import std.text as strings
+
+struct editCanvasPicked {
+    nx f64
+    ny f64
+}
+
+enum Mode {
+    View
+    Crop
+    Compare
+}
+
+methods Mode {
+    fn Value(self) i32 {
+        match self {
+            View: 0
+            Crop: 1
+            Compare: 2
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn ModeOf(value i32) Mode {
+    if value == 1 return Mode.Crop
+    if value == 2 return Mode.Compare
+    Mode.View
+}
+
+enum Handle {
+    None
+    Move
+    TopLeft
+    Top
+    TopRight
+    Right
+    BottomRight
+    Bottom
+    BottomLeft
+    Left
+    Divider
+}
+
+methods Handle {
+    fn Value(self) i32 {
+        match self {
+            None: 0
+            Move: 1
+            TopLeft: 2
+            Top: 3
+            TopRight: 4
+            Right: 5
+            BottomRight: 6
+            Bottom: 7
+            BottomLeft: 8
+            Left: 9
+            Divider: 10
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn HandleOf(value i32) Handle {
+    if value == 1 return Handle.Move
+    if value == 2 return Handle.TopLeft
+    if value == 3 return Handle.Top
+    if value == 4 return Handle.TopRight
+    if value == 5 return Handle.Right
+    if value == 6 return Handle.BottomRight
+    if value == 7 return Handle.Bottom
+    if value == 8 return Handle.BottomLeft
+    if value == 9 return Handle.Left
+    if value == 10 return Handle.Divider
+    Handle.None
+}
+
+struct editCanvasData {
+    mode Mode
+    cropX f64
+    cropY f64
+    cropW f64
+    cropH f64
+    guides samples.Doubles
+    currentStroke model.BrushStroke
+    toolHandle String
+    toolStartX f64
+    toolStartY f64
+    cursorX f64
+    cursorY f64
+    toolOrigin cells.Map<String, f64>
+    dragHandle Handle
+    dragStartX f64
+    dragStartY f64
+    startCx f64
+    startCy f64
+    startCw f64
+    startCh f64
+    edited Option<sit.Texture>
+    before Option<sit.Texture>
+    uncropped Option<sit.Texture>
+    divider f64
+    aspect f64
+    geometry model.GeometryMap
+    tool String
+    component model.MaskComponent
+    maskOverlay Option<sit.Texture>
+    showOverlay bool
+    spots cells.List<model.SpotEdit>
+    selectedSpot i32
+    brushRadius f64
+    brushFeather f64
+    brushFlow f64
+    brushErase bool
+    spotMode String
+    spotRadius f64
+    cropChangedEvent cells.Signal<bool>
+    editBeginEvent cells.Signal<bool>
+    pickedEvent cells.Signal<editCanvasPicked>
+    strokesChangedEvent cells.Signal<bool>
+    gradientChangedEvent cells.Signal<bool>
+    spotsChangedEvent cells.Signal<bool>
+    spotSelectedEvent cells.Signal<i32>
+    guidesChangedEvent cells.Signal<bool>
+    noticeEvent cells.Signal<String>
+}
+
+struct EditCanvas implements cells.Handle<EditCanvas> {
+    base sit.WidgetRef
+    cell cells.Cell<editCanvasData>
+
+    fn Clone(self) EditCanvas { EditCanvas { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other EditCanvas) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn ModeKept(self) Mode { cells.Read(self.cell, fn(data editCanvasData) Mode { data.mode }) }
+
+    fn SetModeKept(self, value Mode) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.mode = value }) }
+
+    fn CropX(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.cropX }) }
+
+    fn SetCropX(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.cropX = value }) }
+
+    fn CropY(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.cropY }) }
+
+    fn SetCropY(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.cropY = value }) }
+
+    fn CropW(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.cropW }) }
+
+    fn SetCropW(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.cropW = value }) }
+
+    fn CropH(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.cropH }) }
+
+    fn SetCropH(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.cropH = value }) }
+
+    fn Guides(self) samples.Doubles { cells.Read(self.cell, fn(data editCanvasData) samples.Doubles { data.guides.Clone() }) }
+
+    fn SetGuides(self, value samples.Doubles) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.guides = value.Clone() }) }
+
+    fn CurrentStroke(self) model.BrushStroke { cells.Read(self.cell, fn(data editCanvasData) model.BrushStroke { data.currentStroke.Clone() }) }
+
+    fn SetCurrentStroke(self, value model.BrushStroke) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.currentStroke = value.Clone() }) }
+
+    fn ToolHandle(self) String { cells.Read(self.cell, fn(data editCanvasData) String { strings.Copy(data.toolHandle) }) }
+
+    fn SetToolHandle(self, value String) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.toolHandle = strings.Copy(value) }) }
+
+    fn ToolStartX(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.toolStartX }) }
+
+    fn SetToolStartX(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.toolStartX = value }) }
+
+    fn ToolStartY(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.toolStartY }) }
+
+    fn SetToolStartY(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.toolStartY = value }) }
+
+    fn CursorX(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.cursorX }) }
+
+    fn SetCursorX(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.cursorX = value }) }
+
+    fn CursorY(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.cursorY }) }
+
+    fn SetCursorY(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.cursorY = value }) }
+
+    fn ToolOrigin(self) cells.Map<String, f64> { cells.Read(self.cell, fn(data editCanvasData) cells.Map<String, f64> { data.toolOrigin.Clone() }) }
+
+    fn SetToolOrigin(self, value cells.Map<String, f64>) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.toolOrigin = value.Clone() }) }
+
+    fn DragHandle(self) Handle { cells.Read(self.cell, fn(data editCanvasData) Handle { data.dragHandle }) }
+
+    fn SetDragHandle(self, value Handle) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.dragHandle = value }) }
+
+    fn DragStartX(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.dragStartX }) }
+
+    fn SetDragStartX(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.dragStartX = value }) }
+
+    fn DragStartY(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.dragStartY }) }
+
+    fn SetDragStartY(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.dragStartY = value }) }
+
+    fn StartCx(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.startCx }) }
+
+    fn SetStartCx(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.startCx = value }) }
+
+    fn StartCy(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.startCy }) }
+
+    fn SetStartCy(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.startCy = value }) }
+
+    fn StartCw(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.startCw }) }
+
+    fn SetStartCw(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.startCw = value }) }
+
+    fn StartCh(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.startCh }) }
+
+    fn SetStartCh(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.startCh = value }) }
+
+    fn Edited(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.edited }) }
+
+    fn SetEdited(self, value Option<sit.Texture>) void {
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.edited = value })
+        self.EmitNotice("edited")
+    }
+
+    fn Before(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.before }) }
+
+    fn SetBefore(self, value Option<sit.Texture>) void {
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.before = value })
+        self.EmitNotice("before")
+    }
+
+    fn Uncropped(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.uncropped }) }
+
+    fn SetUncropped(self, value Option<sit.Texture>) void {
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.uncropped = value })
+        self.EmitNotice("uncropped")
+    }
+
+    fn Divider(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.divider }) }
+
+    fn SetDivider(self, value f64) void {
+        if self.Divider() == value return
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.divider = value })
+        self.EmitNotice("divider")
+    }
+
+    fn Aspect(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.aspect }) }
+
+    fn SetAspect(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.aspect = value }) }
+
+    fn Geometry(self) model.GeometryMap { cells.Read(self.cell, fn(data editCanvasData) model.GeometryMap { data.geometry.Clone() }) }
+
+    fn SetGeometry(self, value model.GeometryMap) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.geometry = value.Clone() }) }
+
+    fn Tool(self) String { cells.Read(self.cell, fn(data editCanvasData) String { strings.Copy(data.tool) }) }
+
+    fn SetTool(self, value String) void {
+        if self.Tool() == value return
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.tool = strings.Copy(value) })
+        self.EmitNotice("tool")
+    }
+
+    fn Component(self) model.MaskComponent { cells.Read(self.cell, fn(data editCanvasData) model.MaskComponent { data.component.Clone() }) }
+
+    fn SetComponent(self, value model.MaskComponent) void {
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.component = value.Clone() })
+        self.EmitNotice("component")
+    }
+
+    fn MaskOverlay(self) Option<sit.Texture> { cells.Read(self.cell, fn(data editCanvasData) Option<sit.Texture> { data.maskOverlay }) }
+
+    fn SetMaskOverlay(self, value Option<sit.Texture>) void {
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.maskOverlay = value })
+        self.EmitNotice("mask-overlay")
+    }
+
+    fn ShowOverlay(self) bool { cells.Read(self.cell, fn(data editCanvasData) bool { data.showOverlay }) }
+
+    fn SetShowOverlay(self, value bool) void {
+        if self.ShowOverlay() == value return
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.showOverlay = value })
+        self.EmitNotice("show-overlay")
+    }
+
+    fn Spots(self) cells.List<model.SpotEdit> { cells.Read(self.cell, fn(data editCanvasData) cells.List<model.SpotEdit> { data.spots.Clone() }) }
+
+    fn SetSpots(self, value cells.List<model.SpotEdit>) void {
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.spots = value.Clone() })
+        self.EmitNotice("spots")
+    }
+
+    fn SelectedSpot(self) i32 { cells.Read(self.cell, fn(data editCanvasData) i32 { data.selectedSpot }) }
+
+    fn SetSelectedSpot(self, value i32) void {
+        if self.SelectedSpot() == value return
+        self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.selectedSpot = value })
+        self.EmitNotice("selected-spot")
+    }
+
+    fn BrushRadius(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.brushRadius }) }
+
+    fn SetBrushRadius(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.brushRadius = value }) }
+
+    fn BrushFeather(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.brushFeather }) }
+
+    fn SetBrushFeather(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.brushFeather = value }) }
+
+    fn BrushFlow(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.brushFlow }) }
+
+    fn SetBrushFlow(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.brushFlow = value }) }
+
+    fn BrushErase(self) bool { cells.Read(self.cell, fn(data editCanvasData) bool { data.brushErase }) }
+
+    fn SetBrushErase(self, value bool) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.brushErase = value }) }
+
+    fn SpotMode(self) String { cells.Read(self.cell, fn(data editCanvasData) String { strings.Copy(data.spotMode) }) }
+
+    fn SetSpotMode(self, value String) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.spotMode = strings.Copy(value) }) }
+
+    fn SpotRadius(self) f64 { cells.Read(self.cell, fn(data editCanvasData) f64 { data.spotRadius }) }
+
+    fn SetSpotRadius(self, value f64) void { self.cell.Edit(fn(&data editCanvasData) void capture(value) { data.spotRadius = value }) }
+
+    fn OnCropChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.cropChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitCropChanged(self) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.cropChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetCropChanged(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.cropChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnEditBegin(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.editBeginEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitEditBegin(self) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.editBeginEvent.Clone() }).Emit(true) }
+
+    fn ForgetEditBegin(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.editBeginEvent.Clone() }).Disconnect(id) }
+
+    fn OnPicked(self, $handler fn(f64, f64) void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<editCanvasPicked> { data.pickedEvent.Clone() }).Connect(fn(value editCanvasPicked) void capture($handler) { handler(value.nx, value.ny) }) }
+
+    fn EmitPicked(self, nx f64, ny f64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<editCanvasPicked> { data.pickedEvent.Clone() }).Emit(editCanvasPicked { nx = nx ny = ny }) }
+
+    fn ForgetPicked(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<editCanvasPicked> { data.pickedEvent.Clone() }).Disconnect(id) }
+
+    fn OnStrokesChanged(self, $handler fn(bool) void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.strokesChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitStrokesChanged(self, finished bool) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.strokesChangedEvent.Clone() }).Emit(finished) }
+
+    fn ForgetStrokesChanged(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.strokesChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnGradientChanged(self, $handler fn(bool) void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.gradientChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitGradientChanged(self, finished bool) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.gradientChangedEvent.Clone() }).Emit(finished) }
+
+    fn ForgetGradientChanged(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.gradientChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnSpotsChanged(self, $handler fn(bool) void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.spotsChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitSpotsChanged(self, finished bool) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.spotsChangedEvent.Clone() }).Emit(finished) }
+
+    fn ForgetSpotsChanged(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.spotsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnSpotSelected(self, $handler fn(i32) void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<i32> { data.spotSelectedEvent.Clone() }).Connect($handler) }
+
+    fn EmitSpotSelected(self, index i32) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<i32> { data.spotSelectedEvent.Clone() }).Emit(index) }
+
+    fn ForgetSpotSelected(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<i32> { data.spotSelectedEvent.Clone() }).Disconnect(id) }
+
+    fn OnGuidesChanged(self, $handler fn(bool) void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.guidesChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitGuidesChanged(self, finished bool) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.guidesChangedEvent.Clone() }).Emit(finished) }
+
+    fn ForgetGuidesChanged(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.guidesChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data editCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.cropChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.editBeginEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<editCanvasPicked> { data.pickedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.strokesChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.gradientChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.spotsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<i32> { data.spotSelectedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<bool> { data.guidesChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Mode(self) Mode {
+        return self.ModeKept()
+    }
+
+    fn SetMode(self, valueValue Mode) void {
+        self.SetModeKept(valueValue)
+        self.UpdateCursor()
+        self.base.QueueDraw()
+    }
+
+    fn Shown(self) Option<sit.Texture> {
+        if self.ModeKept() == Mode.Crop && !self.Uncropped().IsNone() return self.Uncropped()
+        return self.Edited()
+    }
+
+    fn ImageRect(self, &rect sit.WidgetBounds) bool {
+        rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        const tex = self.Shown()
+        if tex.IsNone() return false
+        const aw = f64.From(self.base.GetWidth()) - EditCanvasPadding() * 2.0
+        const ah = f64.From(self.base.GetHeight()) - EditCanvasTopInset() - EditCanvasBottomInset()
+        if aw <= 1.0 || ah <= 1.0 return false
+        const tw = f64.From(values.Must(tex).GetWidth())
+        const th = f64.From(values.Must(tex).GetHeight())
+        const s = numeric.Min(aw / tw, ah / th)
+        const w = tw * s
+        const h = th * s
+        rect = sit.WidgetBounds { X = values.Single((f64.From(self.base.GetWidth()) - w) / 2.0) Y = values.Single(EditCanvasTopInset() + (ah - h) / 2.0) Width = values.Single(w) Height = values.Single(h) }
+        return true
+    }
+
+    fn CropRect(self, &rect sit.WidgetBounds) void {
+        var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        if !self.ImageRect(&img) return
+        rect = sit.WidgetBounds { X = values.Single(img.X + self.CropX() * img.Width) Y = values.Single(img.Y + self.CropY() * img.Height) Width = values.Single(self.CropW() * img.Width) Height = values.Single(self.CropH() * img.Height) }
+    }
+
+    fn Snapshot(self, snapshot sit.Snapshot) void {
+        const tex = self.Shown()
+        if tex.IsNone() return
+        var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        if !self.ImageRect(&img) return
+        snapshot.AppendScaledTexture(values.Must(tex), sit.CanvasFilter.Bilinear, img.X, img.Y, img.Width, img.Height)
+        if self.ModeKept() == Mode.Compare && !self.Before().IsNone() {
+            self.DrawCompare(snapshot, img)
+        } else {
+            if self.ModeKept() == Mode.Crop {
+                self.DrawCrop(snapshot, img)
+            } else {
+                self.DrawTools(snapshot, img)
+            }
+        }
+    }
+
+    fn DrawCompare(self, snapshot sit.Snapshot, img sit.WidgetBounds) void {
+        const split = values.Single(img.Width * self.Divider())
+        var clip = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        clip = sit.WidgetBounds { X = img.X Y = img.Y Width = split Height = img.Height }
+        snapshot.PushClip(clip.X, clip.Y, clip.Width, clip.Height)
+        snapshot.AppendScaledTexture(values.Must(self.Before()), sit.CanvasFilter.Bilinear, img.X, img.Y, img.Width, img.Height)
+        snapshot.Pop()
+        var white = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed = sit.ParseRgba("white")
+        match parsed {
+            Some(color): { white = color }
+            None: {}
+        }
+        discard parsed.IsSome()
+        var line = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        line = sit.WidgetBounds { X = img.X + split - 1.0 Y = img.Y Width = 2.0 Height = img.Height }
+        snapshot.AppendColor(white, line.X, line.Y, line.Width, line.Height)
+        const cx = values.Single(img.X + split)
+        const cy = values.Single(img.Y + img.Height / 2.0)
+        var knob = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        knob = sit.WidgetBounds { X = values.Single(cx - 14.0) Y = values.Single(cy - 14.0) Width = 28.0 Height = 28.0 }
+        const rounded = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        const outline = knob
+        const radius = 14.0
+        var shadow = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed2 = sit.ParseRgba("rgba(0,0,0,0.35)")
+        match parsed2 {
+            Some(color2): { shadow = color2 }
+            None: {}
+        }
+        discard parsed2.IsSome()
+        snapshot.AppendOutsetShadow(outline.X, outline.Y, outline.Width, outline.Height, radius, shadow, 0.0, 2.0, 0.0, 6.0)
+        snapshot.PushRoundedClip(outline.X, outline.Y, outline.Width, outline.Height, radius)
+        snapshot.AppendColor(white, knob.X, knob.Y, knob.Width, knob.Height)
+        snapshot.Pop()
+        var dark = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed3 = sit.ParseRgba("#3a3a3a")
+        match parsed3 {
+            Some(color3): { dark = color3 }
+            None: {}
+        }
+        discard parsed3.IsSome()
+        var bar = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        bar = sit.WidgetBounds { X = values.Single(cx - 5.0) Y = values.Single(cy - 6.0) Width = 2.0 Height = 12.0 }
+        snapshot.AppendColor(dark, bar.X, bar.Y, bar.Width, bar.Height)
+        bar = sit.WidgetBounds { X = values.Single(cx + 3.0) Y = values.Single(cy - 6.0) Width = 2.0 Height = 12.0 }
+        snapshot.AppendColor(dark, bar.X, bar.Y, bar.Width, bar.Height)
+        self.DrawTag(snapshot, i18n.TrIn("singularity-photos", "Before"), values.Single(img.X + 12.0), values.Single(img.Y + 12.0), split > 90.0, false)
+        self.DrawTag(snapshot, i18n.TrIn("singularity-photos", "After"), values.Single(img.X + img.Width - 12.0), values.Single(img.Y + 12.0), img.Width - split > 90.0, true)
+    }
+
+    fn DrawTag(self, snapshot sit.Snapshot, text String, x f64, y f64, visible bool, fromRight bool) void {
+        if !visible return
+        const layout = self.base.CreatePangoLayout(text)
+        var lw = 0
+        var lh = 0
+        const size = layout.PixelSize()
+        lw = size.Width
+        lh = size.Height
+        const w = f64.From(lw + 16)
+        const h = f64.From(lh + 6)
+        const left = values.Single(x - w) if fromRight else x
+        var box = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        box = sit.WidgetBounds { X = left Y = y Width = w Height = h }
+        const rounded = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        const outline = box
+        const radius = values.Single(h / 2.0)
+        var bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed = sit.ParseRgba("rgba(0,0,0,0.55)")
+        match parsed {
+            Some(color): { bg = color }
+            None: {}
+        }
+        discard parsed.IsSome()
+        snapshot.PushRoundedClip(outline.X, outline.Y, outline.Width, outline.Height, radius)
+        snapshot.AppendColor(bg, box.X, box.Y, box.Width, box.Height)
+        snapshot.Pop()
+        var fg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed2 = sit.ParseRgba("white")
+        match parsed2 {
+            Some(color2): { fg = color2 }
+            None: {}
+        }
+        discard parsed2.IsSome()
+        snapshot.Save()
+        var p = sit.WidgetPoint { X = 0.0 Y = 0.0 }
+        p = sit.WidgetPoint { X = values.Single(left + 8.0) Y = values.Single(y + 3.0) }
+        snapshot.Translate(p.X, p.Y)
+        snapshot.AppendLayout(layout, fg)
+        snapshot.Restore()
+    }
+
+    fn DrawCrop(self, snapshot sit.Snapshot, img sit.WidgetBounds) void {
+        var c = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        self.CropRect(&c)
+        var shade = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed = sit.ParseRgba("rgba(0,0,0,0.55)")
+        match parsed {
+            Some(color): { shade = color }
+            None: {}
+        }
+        discard parsed.IsSome()
+        var r = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        r = sit.WidgetBounds { X = img.X Y = img.Y Width = img.Width Height = c.Y - img.Y }
+        snapshot.AppendColor(shade, r.X, r.Y, r.Width, r.Height)
+        const bottom = values.Single(c.Y + c.Height)
+        r = sit.WidgetBounds { X = img.X Y = bottom Width = img.Width Height = img.Y + img.Height - bottom }
+        snapshot.AppendColor(shade, r.X, r.Y, r.Width, r.Height)
+        r = sit.WidgetBounds { X = img.X Y = c.Y Width = c.X - img.X Height = c.Height }
+        snapshot.AppendColor(shade, r.X, r.Y, r.Width, r.Height)
+        const right = values.Single(c.X + c.Width)
+        r = sit.WidgetBounds { X = right Y = c.Y Width = img.X + img.Width - right Height = c.Height }
+        snapshot.AppendColor(shade, r.X, r.Y, r.Width, r.Height)
+        var grid = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed2 = sit.ParseRgba("rgba(255,255,255,0.45)")
+        match parsed2 {
+            Some(color2): { grid = color2 }
+            None: {}
+        }
+        discard parsed2.IsSome()
+        for i in range(1, 3, 1) {
+            r = sit.WidgetBounds { X = c.X + c.Width * f64.From(i) / 3.0 Y = c.Y Width = 1.0 Height = c.Height }
+            snapshot.AppendColor(grid, r.X, r.Y, r.Width, r.Height)
+            r = sit.WidgetBounds { X = c.X Y = c.Y + c.Height * f64.From(i) / 3.0 Width = c.Width Height = 1.0 }
+            snapshot.AppendColor(grid, r.X, r.Y, r.Width, r.Height)
+        }
+        var white = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+        const parsed3 = sit.ParseRgba("white")
+        match parsed3 {
+            Some(color3): { white = color3 }
+            None: {}
+        }
+        discard parsed3.IsSome()
+        const border = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        const outline = c
+        const radius = 0.0
+        const widths = samples.SinglesOf([1.5, 1.5, 1.5, 1.5])
+        const items = cells.NewList<sit.Rgba>(fn(value sit.Rgba) sit.Rgba { value }, fn(left sit.Rgba, right sit.Rgba) bool { false })
+        items.Add(white)
+        items.Add(white)
+        items.Add(white)
+        items.Add(white)
+        const colors = items.Clone()
+        snapshot.AppendBorder(outline.X, outline.Y, outline.Width, outline.Height, radius, [widths.At(0), widths.At(1), widths.At(2), widths.At(3)], [colors.At(0), colors.At(1), colors.At(2), colors.At(3)])
+        const len = values.Single(numeric.Min(22.0, numeric.Min(c.Width, c.Height) / 3.0))
+        const t = 4.0
+        const corners = values.GridOf<f64>(cells.RealsOf([values.Single(c.X - values.Single(t / 2.0)), values.Single(c.Y - values.Single(t / 2.0)), 1.0, 1.0, values.Single(right + values.Single(t / 2.0)), values.Single(c.Y - values.Single(t / 2.0)), -1.0, 1.0, values.Single(c.X - values.Single(t / 2.0)), values.Single(bottom + values.Single(t / 2.0)), 1.0, -1.0, values.Single(right + values.Single(t / 2.0)), values.Single(bottom + values.Single(t / 2.0)), -1.0, -1.0]), 4)
+        for i in range(0, 4, 1) {
+            const x = corners.At(i, 0)
+            const y = corners.At(i, 1)
+            const dx = corners.At(i, 2)
+            const dy = corners.At(i, 3)
+            r = sit.WidgetBounds { X = x if dx > 0.0 else values.Single(x - len) Y = y if dy > 0.0 else values.Single(y - t) Width = len Height = t }
+            snapshot.AppendColor(white, r.X, r.Y, r.Width, r.Height)
+            r = sit.WidgetBounds { X = x if dx > 0.0 else values.Single(x - t) Y = y if dy > 0.0 else values.Single(y - len) Width = t Height = len }
+            snapshot.AppendColor(white, r.X, r.Y, r.Width, r.Height)
+        }
+    }
+
+    fn HitTest(self, x f64, y f64) Handle {
+        if self.ModeKept() == Mode.Compare {
+            var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+            if !self.ImageRect(&img) return Handle.None
+            const split = img.X + img.Width * self.Divider()
+            if numeric.Abs(x - split) < EditCanvasHandleReach() * 2.0 && y >= img.Y && y <= img.Y + img.Height return Handle.Divider
+            return Handle.None
+        }
+        if self.ModeKept() != Mode.Crop return Handle.None
+        var c = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        self.CropRect(&c)
+        const l = c.X
+        const t = c.Y
+        const r = l + c.Width
+        const b = t + c.Height
+        const nearL = numeric.Abs(x - l) < EditCanvasHandleReach()
+        const nearR = numeric.Abs(x - r) < EditCanvasHandleReach()
+        const nearT = numeric.Abs(y - t) < EditCanvasHandleReach()
+        const nearB = numeric.Abs(y - b) < EditCanvasHandleReach()
+        const inX = x > l - EditCanvasHandleReach() && x < r + EditCanvasHandleReach()
+        const inY = y > t - EditCanvasHandleReach() && y < b + EditCanvasHandleReach()
+        if nearL && nearT return Handle.TopLeft
+        if nearR && nearT return Handle.TopRight
+        if nearL && nearB return Handle.BottomLeft
+        if nearR && nearB return Handle.BottomRight
+        if nearT && inX return Handle.Top
+        if nearB && inX return Handle.Bottom
+        if nearL && inY return Handle.Left
+        if nearR && inY return Handle.Right
+        if x > l && x < r && y > t && y < b return Handle.Move
+        return Handle.None
+    }
+
+    fn CursorFor(self, h Handle) Option<String> {
+        match h {
+            Move: {
+                return .Some("move")
+            }
+            TopLeft: {
+                return .Some("nw-resize")
+            }
+            TopRight: {
+                return .Some("ne-resize")
+            }
+            BottomLeft: {
+                return .Some("sw-resize")
+            }
+            BottomRight: {
+                return .Some("se-resize")
+            }
+            Top: {
+                return .Some("n-resize")
+            }
+            Bottom: {
+                return .Some("s-resize")
+            }
+            Left: {
+                return .Some("w-resize")
+            }
+            Right: {
+                return .Some("e-resize")
+            }
+            Divider: {
+                return .Some("col-resize")
+            }
+            _: {
+                return .None
+            }
+        }
+    }
+
+    fn UpdateCursor(self) void {
+        self.base.SetCursorFromName("")
+    }
+
+    fn OnDragBegin(self, x f64, y f64) void {
+        self.SetDragHandle(self.HitTest(x, y))
+        self.SetDragStartX(x)
+        self.SetDragStartY(y)
+        self.SetStartCx(self.CropX())
+        self.SetStartCy(self.CropY())
+        self.SetStartCw(self.CropW())
+        self.SetStartCh(self.CropH())
+        if self.DragHandle() == Handle.Divider {
+            self.MoveDivider(x)
+        }
+    }
+
+    fn MoveDivider(self, x f64) void {
+        var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        if !self.ImageRect(&img) return
+        self.SetDivider(numeric.Clamp((x - img.X) / img.Width, 0.0, 1.0))
+    }
+
+    fn OnDragUpdate(self, dx f64, dy f64) void {
+        if self.DragHandle() == Handle.None return
+        if self.DragHandle() == Handle.Divider {
+            self.MoveDivider(self.DragStartX() + dx)
+            return
+        }
+        var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        if !self.ImageRect(&img) return
+        const nx = dx / img.Width
+        const ny = dy / img.Height
+        var l = self.StartCx()
+        var t = self.StartCy()
+        var r = self.StartCx() + self.StartCw()
+        var b = self.StartCy() + self.StartCh()
+        const min = 0.04
+        const subject = self.DragHandle()
+        match subject {
+            Move: {
+                l = numeric.Clamp(self.StartCx() + nx, 0.0, 1.0 - self.StartCw())
+                t = numeric.Clamp(self.StartCy() + ny, 0.0, 1.0 - self.StartCh())
+                r = l + self.StartCw()
+                b = t + self.StartCh()
+            }
+            TopLeft: {
+                l += nx
+                t += ny
+            }
+            TopRight: {
+                r += nx
+                t += ny
+            }
+            BottomLeft: {
+                l += nx
+                b += ny
+            }
+            BottomRight: {
+                r += nx
+                b += ny
+            }
+            Top: {
+                t += ny
+            }
+            Bottom: {
+                b += ny
+            }
+            Left: {
+                l += nx
+            }
+            Right: {
+                r += nx
+            }
+            _: {
+            }
+        }
+        l = numeric.Clamp(l, 0.0, 1.0)
+        t = numeric.Clamp(t, 0.0, 1.0)
+        r = numeric.Clamp(r, 0.0, 1.0)
+        b = numeric.Clamp(b, 0.0, 1.0)
+        if r - l < min {
+            if self.DragHandle() == Handle.Left || self.DragHandle() == Handle.TopLeft || self.DragHandle() == Handle.BottomLeft {
+                l = r - min
+            } else {
+                r = l + min
+            }
+        }
+        if b - t < min {
+            if self.DragHandle() == Handle.Top || self.DragHandle() == Handle.TopLeft || self.DragHandle() == Handle.TopRight {
+                t = b - min
+            } else {
+                b = t + min
+            }
+        }
+        self.SetCropX(l)
+        self.SetCropY(t)
+        self.SetCropW(r - l)
+        self.SetCropH(b - t)
+        if self.Aspect() > 0.0 && self.DragHandle() != Handle.Move {
+            self.EnforceAspect(self.DragHandle())
+        }
+        self.base.QueueDraw()
+    }
+
+    fn EnforceAspect(self, anchor Handle) void {
+        const found = self.Uncropped()
+        const tex = found if !found.IsNone() else self.Edited()
+        if tex.IsNone() return
+        const iw = f64.From(values.Must(tex).GetWidth())
+        const ih = f64.From(values.Must(tex).GetHeight())
+        var w = self.CropW() * iw
+        var h = self.CropH() * ih
+        const horizontal = anchor == Handle.Left || anchor == Handle.Right
+        const vertical = anchor == Handle.Top || anchor == Handle.Bottom
+        if horizontal {
+            h = w / self.Aspect()
+        } else {
+            if vertical {
+                w = h * self.Aspect()
+            } else {
+                if w / h > self.Aspect() {
+                    w = h * self.Aspect()
+                } else {
+                    h = w / self.Aspect()
+                }
+            }
+        }
+        if w > iw {
+            w = iw
+            h = w / self.Aspect()
+        }
+        if h > ih {
+            h = ih
+            w = h * self.Aspect()
+        }
+        const nw = w / iw
+        const nh = h / ih
+        const right = self.CropX() + self.CropW()
+        const bottom = self.CropY() + self.CropH()
+        const keepRight = anchor == Handle.Left || anchor == Handle.TopLeft || anchor == Handle.BottomLeft
+        const keepBottom = anchor == Handle.Top || anchor == Handle.TopLeft || anchor == Handle.TopRight
+        var nx = right - nw if keepRight else self.CropX()
+        var ny = bottom - nh if keepBottom else self.CropY()
+        if vertical {
+            nx = self.CropX() + (self.CropW() - nw) / 2.0
+        }
+        if horizontal {
+            ny = self.CropY() + (self.CropH() - nh) / 2.0
+        }
+        self.SetCropX(numeric.Clamp(nx, 0.0, 1.0 - nw))
+        self.SetCropY(numeric.Clamp(ny, 0.0, 1.0 - nh))
+        self.SetCropW(nw)
+        self.SetCropH(nh)
+    }
+
+    fn ApplyAspect(self, ratio f64) void {
+        self.SetAspect(ratio)
+        if ratio <= 0.0 {
+            self.base.QueueDraw()
+            return
+        }
+        const found = self.Uncropped()
+        const tex = found if !found.IsNone() else self.Edited()
+        if tex.IsNone() return
+        const iw = f64.From(values.Must(tex).GetWidth())
+        const ih = f64.From(values.Must(tex).GetHeight())
+        var w = iw
+        var h = ih
+        const cx = (self.CropX() + self.CropW() / 2.0) * iw
+        const cy = (self.CropY() + self.CropH() / 2.0) * ih
+        if w / h > ratio {
+            w = h * ratio
+        } else {
+            h = w / ratio
+        }
+        self.SetCropW(w / iw)
+        self.SetCropH(h / ih)
+        self.SetCropX(numeric.Clamp(cx / iw - self.CropW() / 2.0, 0.0, 1.0 - self.CropW()))
+        self.SetCropY(numeric.Clamp(cy / ih - self.CropH() / 2.0, 0.0, 1.0 - self.CropH()))
+        self.base.QueueDraw()
+        self.EmitCropChanged()
+    }
+
+    fn WidgetToSource(self, wx f64, wy f64, &nx f64, &ny f64) bool {
+        ny = 0.0
+        nx = (ny * 1.0)
+        var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        const tex = self.Shown()
+        if self.Geometry().IsNull() || tex.IsNone() return false
+        if !self.ImageRect(&img) return false
+        const ox = (wx - img.X) / img.Width * f64.From(self.Geometry().OutWidth())
+        const oy = (wy - img.Y) / img.Height * f64.From(self.Geometry().OutHeight())
+        var sx = 0.0
+        var sy = 0.0
+        self.Geometry().Map(ox, oy, &sx, &sy)
+        nx = sx / f64.From(self.Geometry().SourceWidth())
+        ny = sy / f64.From(self.Geometry().SourceHeight())
+        return true
+    }
+
+    fn SourceToWidget(self, nx f64, ny f64, &wx f64, &wy f64) bool {
+        wy = 0.0
+        wx = (wy * 1.0)
+        var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        if self.Geometry().IsNull() || self.Shown().IsNone() return false
+        if !self.ImageRect(&img) return false
+        var ox = 0.0
+        var oy = 0.0
+        self.Geometry().SourceToOutput(nx * f64.From(self.Geometry().SourceWidth()), ny * f64.From(self.Geometry().SourceHeight()), &ox, &oy)
+        wx = img.X + ox / f64.From(self.Geometry().OutWidth()) * img.Width
+        wy = img.Y + oy / f64.From(self.Geometry().OutHeight()) * img.Height
+        return true
+    }
+
+    fn WidgetPerSourceLongSide(self) f64 {
+        var img = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        if self.Geometry().IsNull() return 1.0
+        if !self.ImageRect(&img) return 1.0
+        return img.Width / f64.From(self.Geometry().OutWidth()) * self.Geometry().Scale() * numeric.Max(f64.From(self.Geometry().SourceWidth()), f64.From(self.Geometry().SourceHeight()))
+    }
+
+    fn ToolBegin(self, x f64, y f64) void {
+        self.SetToolStartX(x)
+        self.SetToolStartY(y)
+        self.ToolOrigin().Clear()
+        var nx = 0.0
+        var ny = 0.0
+        if !self.WidgetToSource(x, y, &nx, &ny) return
+        const subject = self.Tool()
+        if subject == "pick" {
+            self.EmitPicked(nx, ny)
+            return
+        }
+        if subject == "brush" {
+            if self.Component().IsNull() return
+            self.EmitEditBegin()
+            self.SetCurrentStroke(model.NewBrushStroke())
+            self.CurrentStroke().SetRadius(self.BrushRadius())
+            self.CurrentStroke().SetFeather(self.BrushFeather())
+            self.CurrentStroke().SetFlow(self.BrushFlow())
+            self.CurrentStroke().SetErase(self.BrushErase())
+            self.CurrentStroke().AddPoint(nx, ny)
+            self.Component().Strokes().Add(self.CurrentStroke())
+            self.SetToolHandle("stroke")
+            self.EmitStrokesChanged(false)
+            return
+        }
+        if subject == "linear" {
+            if self.Component().IsNull() return
+            self.EmitEditBegin()
+            self.SetToolHandle(self.PickLinearHandle(x, y))
+            if self.ToolHandle() == "" {
+                self.Component().S("x0", nx)
+                self.Component().S("y0", ny)
+                self.Component().S("x1", nx)
+                self.Component().S("y1", ny)
+                self.SetToolHandle("end")
+            }
+            for k in cells.TextsOf(["x0", "y0", "x1", "y1"]).Items() {
+                self.ToolOrigin().Set(strings.Copy(k), self.Component().G(k, 0.0))
+            }
+            self.ToolOrigin().Set("nx", nx)
+            self.ToolOrigin().Set("ny", ny)
+            return
+        }
+        if subject == "radial" {
+            if self.Component().IsNull() return
+            self.EmitEditBegin()
+            self.SetToolHandle(self.PickRadialHandle(x, y))
+            if self.ToolHandle() == "" {
+                self.Component().S("cx", nx)
+                self.Component().S("cy", ny)
+                self.Component().S("rx", 0.001)
+                self.Component().S("ry", 0.001)
+                self.SetToolHandle("create")
+            }
+            for k in cells.TextsOf(["cx", "cy", "rx", "ry"]).Items() {
+                self.ToolOrigin().Set(strings.Copy(k), self.Component().G(k, 0.25))
+            }
+            self.ToolOrigin().Set("nx", nx)
+            self.ToolOrigin().Set("ny", ny)
+            return
+        }
+        if subject == "guide" {
+            self.EmitEditBegin()
+            var g = self.Guides().Copy()
+            g.Add(nx)
+            g.Add(ny)
+            g.Add(nx)
+            g.Add(ny)
+            if g.Size() > 16 {
+                g = g.Slice(4, g.Size())
+            }
+            self.SetGuides(g.Copy())
+            self.SetToolHandle("guide")
+            return
+        }
+        if subject == "heal" {
+            if self.Spots().IsNull() return
+            self.EmitEditBegin()
+            var hitIndex = 0
+            var source = false
+            self.HitSpot(x, y, &hitIndex, &source)
+            if hitIndex >= 0 {
+                self.SetSelectedSpot(hitIndex)
+                self.EmitSpotSelected(hitIndex)
+                self.SetToolHandle("spot-source" if source else "spot")
+                const sp = self.Spots().At(hitIndex)
+                self.ToolOrigin().Set("x", sp.X())
+                self.ToolOrigin().Set("y", sp.Y())
+                self.ToolOrigin().Set("sx", sp.SourceX())
+                self.ToolOrigin().Set("sy", sp.SourceY())
+            } else {
+                const sp = model.NewSpotEdit()
+                sp.SetMode(self.SpotMode())
+                sp.SetX(nx)
+                sp.SetY(ny)
+                sp.SetRadius(self.SpotRadius())
+                sp.SetSourceX(nx)
+                sp.SetSourceY(ny)
+                self.Spots().Add(sp.Clone())
+                self.SetSelectedSpot(self.Spots().Size() - 1)
+                self.EmitSpotSelected(self.SelectedSpot())
+                self.SetToolHandle("spot-new")
+                self.EmitSpotsChanged(false)
+            }
+            self.ToolOrigin().Set("nx", nx)
+            self.ToolOrigin().Set("ny", ny)
+            return
+        }
+    }
+
+    fn ToolUpdate(self, dx f64, dy f64) void {
+        var nx = 0.0
+        var ny = 0.0
+        if !self.WidgetToSource(self.ToolStartX() + dx, self.ToolStartY() + dy, &nx, &ny) return
+        const ox = values.ValueOr<f64>(self.ToolOrigin().Get("nx"), values.Gap()) if self.ToolOrigin().Has("nx") else nx
+        const oy = values.ValueOr<f64>(self.ToolOrigin().Get("ny"), values.Gap()) if self.ToolOrigin().Has("ny") else ny
+        const ddx = nx - ox
+        const ddy = ny - oy
+        const subject = self.ToolHandle()
+        if subject == "guide" {
+            self.Guides().Set(self.Guides().Size() - 2, nx)
+            self.Guides().Set(self.Guides().Size() - 1, ny)
+        }
+        if subject == "stroke" {
+            self.CurrentStroke().AddPoint(nx, ny)
+            self.SetCursorX(self.ToolStartX() + dx)
+            self.SetCursorY(self.ToolStartY() + dy)
+            self.EmitStrokesChanged(false)
+        }
+        if subject == "end" {
+            self.Component().S("x1", nx)
+            self.Component().S("y1", ny)
+            self.EmitGradientChanged(false)
+        }
+        if subject == "start" {
+            self.Component().S("x0", values.ValueOr<f64>(self.ToolOrigin().Get("x0"), values.Gap()) + ddx)
+            self.Component().S("y0", values.ValueOr<f64>(self.ToolOrigin().Get("y0"), values.Gap()) + ddy)
+            self.EmitGradientChanged(false)
+        }
+        if subject == "line" {
+            for k in cells.TextsOf(["x0", "x1"]).Items() {
+                self.Component().S(k, values.ValueOr<f64>(self.ToolOrigin().Get(k), values.Gap()) + ddx)
+            }
+            for k2 in cells.TextsOf(["y0", "y1"]).Items() {
+                self.Component().S(k2, values.ValueOr<f64>(self.ToolOrigin().Get(k2), values.Gap()) + ddy)
+            }
+            self.EmitGradientChanged(false)
+        }
+        if subject == "create" {
+            self.Component().S("rx", numeric.Max(0.005, numeric.Abs(nx - values.ValueOr<f64>(self.ToolOrigin().Get("cx"), values.Gap()))))
+            self.Component().S("ry", numeric.Max(0.005, numeric.Abs(ny - values.ValueOr<f64>(self.ToolOrigin().Get("cy"), values.Gap()))))
+            self.EmitGradientChanged(false)
+        }
+        if subject == "center" {
+            self.Component().S("cx", values.ValueOr<f64>(self.ToolOrigin().Get("cx"), values.Gap()) + ddx)
+            self.Component().S("cy", values.ValueOr<f64>(self.ToolOrigin().Get("cy"), values.Gap()) + ddy)
+            self.EmitGradientChanged(false)
+        }
+        if subject == "rx" {
+            self.Component().S("rx", numeric.Max(0.005, numeric.Abs(nx - values.ValueOr<f64>(self.ToolOrigin().Get("cx"), values.Gap()))))
+            self.EmitGradientChanged(false)
+        }
+        if subject == "ry" {
+            self.Component().S("ry", numeric.Max(0.005, numeric.Abs(ny - values.ValueOr<f64>(self.ToolOrigin().Get("cy"), values.Gap()))))
+            self.EmitGradientChanged(false)
+        }
+        if subject == "spot" {
+            const sp = self.Spots().At(self.SelectedSpot())
+            sp.SetX(values.ValueOr<f64>(self.ToolOrigin().Get("x"), values.Gap()) + ddx)
+            sp.SetY(values.ValueOr<f64>(self.ToolOrigin().Get("y"), values.Gap()) + ddy)
+            self.EmitSpotsChanged(false)
+        }
+        if subject == "spot-source" {
+            const ss = self.Spots().At(self.SelectedSpot())
+            ss.SetSourceX(values.ValueOr<f64>(self.ToolOrigin().Get("sx"), values.Gap()) + ddx)
+            ss.SetSourceY(values.ValueOr<f64>(self.ToolOrigin().Get("sy"), values.Gap()) + ddy)
+            ss.SetAutoSource(false)
+            self.EmitSpotsChanged(false)
+        }
+        if subject == "spot-new" {
+            const sn = self.Spots().At(self.SelectedSpot())
+            const r = numeric.Sqrt(ddx * ddx * f64.From(self.Geometry().SourceWidth()) * f64.From(self.Geometry().SourceWidth()) + ddy * ddy * f64.From(self.Geometry().SourceHeight()) * f64.From(self.Geometry().SourceHeight())) / numeric.Max(f64.From(self.Geometry().SourceWidth()), f64.From(self.Geometry().SourceHeight()))
+            if r > 0.004 {
+                sn.SetRadius(r)
+            }
+            self.EmitSpotsChanged(false)
+        }
+        self.base.QueueDraw()
+    }
+
+    fn ToolEnd(self) void {
+        const h = self.ToolHandle()
+        self.SetToolHandle("")
+        self.SetCurrentStroke(model.NoBrushStroke())
+        if h == "guide" {
+            self.EmitGuidesChanged(true)
+        } else {
+            if h == "stroke" {
+                self.EmitStrokesChanged(true)
+            } else {
+                if strings.StartsWith(h, "spot") {
+                    self.EmitSpotsChanged(true)
+                } else {
+                    self.EmitGradientChanged(true)
+                }
+            }
+        }
+        self.base.QueueDraw()
+    }
+
+    fn PickLinearHandle(self, x f64, y f64) String {
+        var ax = 0.0
+        var ay = 0.0
+        var bx = 0.0
+        var by = 0.0
+        if !self.SourceToWidget(self.Component().G("x0", 0.5), self.Component().G("y0", 0.3), &ax, &ay) return ""
+        discard self.SourceToWidget(self.Component().G("x1", 0.5), self.Component().G("y1", 0.7), &bx, &by)
+        if !self.Component().Geo().Has("x0") return ""
+        if numeric.Hypot(x - ax, y - ay) < 14.0 return "start"
+        if numeric.Hypot(x - bx, y - by) < 14.0 return "end"
+        if numeric.Hypot(x - (ax + bx) / 2.0, y - (ay + by) / 2.0) < 14.0 return "line"
+        return ""
+    }
+
+    fn PickRadialHandle(self, x f64, y f64) String {
+        if !self.Component().Geo().Has("cx") return ""
+        var cx = 0.0
+        var cy = 0.0
+        var rxW = 0.0
+        var ryW = 0.0
+        discard self.SourceToWidget(self.Component().G("cx", 0.0), self.Component().G("cy", 0.0), &cx, &cy)
+        var ex = 0.0
+        var ey = 0.0
+        discard self.SourceToWidget(self.Component().G("cx", 0.0) + self.Component().G("rx", 0.0), self.Component().G("cy", 0.0), &ex, &ey)
+        rxW = numeric.Hypot(ex - cx, ey - cy)
+        discard self.SourceToWidget(self.Component().G("cx", 0.0), self.Component().G("cy", 0.0) + self.Component().G("ry", 0.0), &ex, &ey)
+        ryW = numeric.Hypot(ex - cx, ey - cy)
+        if numeric.Hypot(x - cx, y - cy) < 14.0 return "center"
+        if numeric.Hypot(x - (cx + rxW), y - cy) < 14.0 || numeric.Hypot(x - (cx - rxW), y - cy) < 14.0 return "rx"
+        if numeric.Hypot(x - cx, y - (cy + ryW)) < 14.0 || numeric.Hypot(x - cx, y - (cy - ryW)) < 14.0 return "ry"
+        return ""
+    }
+
+    fn HitSpot(self, x f64, y f64, &index i32, &source bool) void {
+        index = -1
+        source = false
+        if self.Spots().IsNull() return
+        const scale = self.WidgetPerSourceLongSide()
+        for i in range(self.Spots().Size() - 1, 0 - 1, -1) {
+            const sp = self.Spots().At(i)
+            var wx = 0.0
+            var wy = 0.0
+            const r = numeric.Max(8.0, sp.Radius() * scale)
+            if sp.Mode() != "fill" {
+                discard self.SourceToWidget(sp.SourceX(), sp.SourceY(), &wx, &wy)
+                if numeric.Hypot(x - wx, y - wy) < r {
+                    index = i
+                    source = true
+                    return
+                }
+            }
+            discard self.SourceToWidget(sp.X(), sp.Y(), &wx, &wy)
+            if numeric.Hypot(x - wx, y - wy) < r {
+                index = i
+                return
+            }
+        }
+    }
+
+    fn DrawTools(self, snapshot sit.Snapshot, img sit.WidgetBounds) void {
+        if !self.MaskOverlay().IsNone() && self.ShowOverlay() {
+            snapshot.PushOpacity(0.55)
+            snapshot.AppendScaledTexture(values.Must(self.MaskOverlay()), sit.CanvasFilter.Bilinear, img.X, img.Y, img.Width, img.Height)
+            snapshot.Pop()
+        }
+        var bounds = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        bounds = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = f64.From(self.base.GetWidth()) Height = f64.From(self.base.GetHeight()) }
+        const drawn = self.Clone()
+        snapshot.AppendCairo(bounds.X, bounds.Y, bounds.Width, bounds.Height, fn(cr sit.Canvas) void capture(img, drawn) {
+            cr.SetLineWidth(1.5)
+            cr.Save()
+            cr.Rectangle(img.X, img.Y, img.Width, img.Height)
+            cr.Clip()
+            if !drawn.Component().IsNull() && (drawn.Tool() == "linear" || drawn.Tool() == "radial" || drawn.Tool() == "brush") {
+                if drawn.Component().Kind() == "linear" && drawn.Component().Geo().Has("x0") {
+                    var ax = 0.0
+                    var ay = 0.0
+                    var bx = 0.0
+                    var by = 0.0
+                    discard drawn.SourceToWidget(drawn.Component().G("x0", 0.0), drawn.Component().G("y0", 0.0), &ax, &ay)
+                    discard drawn.SourceToWidget(drawn.Component().G("x1", 0.0), drawn.Component().G("y1", 0.0), &bx, &by)
+                    const dx = bx - ax
+                    const dy = by - ay
+                    const len = numeric.Max(1.0, numeric.Hypot(dx, dy))
+                    const px = -dy / len * 2000.0
+                    const py = dx / len * 2000.0
+                    cr.SetSourceRgba(1.0, 1.0, 1.0, 0.85)
+                    for t in samples.DoublesOf([0.0, 0.5, 1.0]).Items() {
+                        var cx = ax + dx * t
+                        var cy = ay + dy * t
+                        if t == 0.5 {
+                            drawing.SetDash(cr, samples.DoublesOf([6.0, 4.0]), 0.0)
+                        } else {
+                            cr.SetSolid()
+                        }
+                        cr.MoveTo(cx - px, cy - py)
+                        cr.LineTo(cx + px, cy + py)
+                        cr.Stroke()
+                    }
+                    cr.SetSolid()
+                    drawn.Handle(cr, ax, ay)
+                    drawn.Handle(cr, bx, by)
+                    drawn.Handle(cr, (ax + bx) / 2.0, (ay + by) / 2.0)
+                } else {
+                    if drawn.Component().Kind() == "radial" && drawn.Component().Geo().Has("cx") {
+                        var cx = 0.0
+                        var cy = 0.0
+                        var ex = 0.0
+                        var ey = 0.0
+                        var fx = 0.0
+                        var fy = 0.0
+                        discard drawn.SourceToWidget(drawn.Component().G("cx", 0.0), drawn.Component().G("cy", 0.0), &cx, &cy)
+                        discard drawn.SourceToWidget(drawn.Component().G("cx", 0.0) + drawn.Component().G("rx", 0.0), drawn.Component().G("cy", 0.0), &ex, &ey)
+                        discard drawn.SourceToWidget(drawn.Component().G("cx", 0.0), drawn.Component().G("cy", 0.0) + drawn.Component().G("ry", 0.0), &fx, &fy)
+                        const rx = numeric.Hypot(ex - cx, ey - cy)
+                        const ry = numeric.Hypot(fx - cx, fy - cy)
+                        cr.Save()
+                        cr.Translate(cx, cy)
+                        cr.Rotate(drawn.Component().G("angle", 0.0) * numeric.Pi() / 180.0)
+                        cr.Scale(numeric.Max(rx, 1.0), numeric.Max(ry, 1.0))
+                        cr.Arc(0.0, 0.0, 1.0, 0.0, 2.0 * numeric.Pi())
+                        cr.Restore()
+                        cr.SetSourceRgba(1.0, 1.0, 1.0, 0.9)
+                        cr.Stroke()
+                        const inner = 1.0 - drawn.Component().G("feather", 0.5)
+                        if inner > 0.02 {
+                            cr.Save()
+                            cr.Translate(cx, cy)
+                            cr.Rotate(drawn.Component().G("angle", 0.0) * numeric.Pi() / 180.0)
+                            cr.Scale(numeric.Max(rx * inner, 1.0), numeric.Max(ry * inner, 1.0))
+                            cr.Arc(0.0, 0.0, 1.0, 0.0, 2.0 * numeric.Pi())
+                            cr.Restore()
+                            drawing.SetDash(cr, samples.DoublesOf([5.0, 4.0]), 0.0)
+                            cr.Stroke()
+                            cr.SetSolid()
+                        }
+                        drawn.Handle(cr, cx, cy)
+                        drawn.Handle(cr, cx + rx, cy)
+                        drawn.Handle(cr, cx - rx, cy)
+                        drawn.Handle(cr, cx, cy + ry)
+                        drawn.Handle(cr, cx, cy - ry)
+                    }
+                }
+            }
+            cr.Restore()
+            if drawn.Tool() == "guide" {
+                cr.SetSourceRgba(1.0, 0.85, 0.2, 0.95)
+                cr.SetLineWidth(2.0)
+                var i = 0
+                while i + 3 < drawn.Guides().Size() {
+                    var ax = 0.0
+                    var ay = 0.0
+                    var bx = 0.0
+                    var by = 0.0
+                    discard drawn.SourceToWidget(drawn.Guides().At(i), drawn.Guides().At(i + 1), &ax, &ay)
+                    discard drawn.SourceToWidget(drawn.Guides().At(i + 2), drawn.Guides().At(i + 3), &bx, &by)
+                    cr.MoveTo(ax, ay)
+                    cr.LineTo(bx, by)
+                    cr.Stroke()
+                    drawn.Handle(cr, ax, ay)
+                    drawn.Handle(cr, bx, by)
+                    cr.SetSourceRgba(1.0, 0.85, 0.2, 0.95)
+                    cr.SetLineWidth(2.0)
+                    i += 4
+                }
+            }
+            if drawn.Tool() == "brush" && drawn.CursorX() >= 0.0 {
+                const r = drawn.BrushRadius() * drawn.WidgetPerSourceLongSide()
+                cr.SetSourceRgba(1.0, 1.0, 1.0, 0.9)
+                cr.Arc(drawn.CursorX(), drawn.CursorY(), r, 0.0, 2.0 * numeric.Pi())
+                cr.Stroke()
+                if drawn.BrushFeather() > 0.02 {
+                    cr.SetSourceRgba(1.0, 1.0, 1.0, 0.5)
+                    cr.Arc(drawn.CursorX(), drawn.CursorY(), r * (1.0 - drawn.BrushFeather()), 0.0, 2.0 * numeric.Pi())
+                    cr.Stroke()
+                }
+                if drawn.BrushErase() {
+                    cr.MoveTo(drawn.CursorX() - 5.0, drawn.CursorY())
+                    cr.LineTo(drawn.CursorX() + 5.0, drawn.CursorY())
+                    cr.Stroke()
+                }
+            }
+            if drawn.Tool() == "heal" && !drawn.Spots().IsNull() {
+                const scale = drawn.WidgetPerSourceLongSide()
+                var i = 0
+                while i < drawn.Spots().Size() {
+                    const sp = drawn.Spots().At(i)
+                    var wx = 0.0
+                    var wy = 0.0
+                    var sx = 0.0
+                    var sy = 0.0
+                    discard drawn.SourceToWidget(sp.X(), sp.Y(), &wx, &wy)
+                    const r = sp.Radius() * scale
+                    const sel = i == drawn.SelectedSpot()
+                    cr.SetSourceRgba(1.0, 1.0, 1.0, 1.0 if sel else 0.7)
+                    cr.SetLineWidth(2.0 if sel else 1.25)
+                    cr.Arc(wx, wy, r, 0.0, 2.0 * numeric.Pi())
+                    cr.Stroke()
+                    discard drawn.SourceToWidget(sp.SourceX(), sp.SourceY(), &sx, &sy)
+                    if sp.Mode() != "fill" {
+                        drawing.SetDash(cr, samples.DoublesOf([4.0, 3.0]), 0.0)
+                        cr.Arc(sx, sy, r, 0.0, 2.0 * numeric.Pi())
+                        cr.Stroke()
+                        const d = numeric.Hypot(sx - wx, sy - wy)
+                        if d > r * 2.0 {
+                            const ux = (sx - wx) / d
+                            const uy = (sy - wy) / d
+                            cr.MoveTo(wx + ux * r, wy + uy * r)
+                            cr.LineTo(sx - ux * r, sy - uy * r)
+                            cr.Stroke()
+                        }
+                        cr.SetSolid()
+                    }
+                    i += 1
+                }
+            }
+        })
+    }
+
+    fn Handle(self, cr sit.Canvas, x f64, y f64) void {
+        cr.Arc(x, y, 5.0, 0.0, 2.0 * numeric.Pi())
+        cr.SetSourceRgba(1.0, 1.0, 1.0, 1.0)
+        cr.FillPreserve()
+        cr.SetSourceRgba(0.0, 0.0, 0.0, 0.45)
+        cr.SetLineWidth(1.0)
+        cr.Stroke()
+        cr.SetLineWidth(1.5)
+    }
+}
+
+fn NoEditCanvas() EditCanvas { EditCanvas { base = sit.NoWidget() cell = cells.NullCell<editCanvasData>() } }
+
+fn editCanvasFields() editCanvasData {
+
+    editCanvasData {
+        mode = Mode.View
+        cropX = 0.0
+        cropY = 0.0
+        cropW = 1.0
+        cropH = 1.0
+        guides = samples.NewDoubles(0)
+        currentStroke = model.NoBrushStroke()
+        toolHandle = ""
+        toolStartX = 0.0
+        toolStartY = 0.0
+        cursorX = -1.0
+        cursorY = -1.0
+        toolOrigin = cells.TextMap<f64>(fn(value f64) f64 { value })
+        dragHandle = Handle.None
+        dragStartX = 0.0
+        dragStartY = 0.0
+        startCx = 0.0
+        startCy = 0.0
+        startCw = 0.0
+        startCh = 0.0
+        edited = .None
+        before = .None
+        uncropped = .None
+        divider = 0.5
+        aspect = 0.0
+        geometry = model.NoGeometryMap()
+        tool = ""
+        component = model.NoMaskComponent()
+        maskOverlay = .None
+        showOverlay = true
+        spots = cells.NullList<model.SpotEdit>()
+        selectedSpot = -1
+        brushRadius = 0.03
+        brushFeather = 0.5
+        brushFlow = 1.0
+        brushErase = false
+        spotMode = "heal"
+        spotRadius = 0.02
+        cropChangedEvent = cells.NewSignal<bool>()
+        editBeginEvent = cells.NewSignal<bool>()
+        pickedEvent = cells.NewSignal<editCanvasPicked>()
+        strokesChangedEvent = cells.NewSignal<bool>()
+        gradientChangedEvent = cells.NewSignal<bool>()
+        spotsChangedEvent = cells.NewSignal<bool>()
+        spotSelectedEvent = cells.NewSignal<i32>()
+        guidesChangedEvent = cells.NewSignal<bool>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshEditCanvas() EditCanvas {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    EditCanvas { base = base cell = cells.NewCell(editCanvasFields()) }
+}
+
+fn NewEditCanvas() EditCanvas {
+    const made = freshEditCanvas()
+    wireEditCanvas(made)
+    made.base.SetHexpand(true)
+    made.base.SetVexpand(true)
+    made.base.AddCssClass("photo-edit-canvas")
+    const owner = made.Clone()
+    discard made.OnNotify("edited", fn() void capture($owner) {
+        owner.base.QueueDraw()
+    })
+    const owner2 = made.Clone()
+    discard made.OnNotify("before", fn() void capture($owner2) {
+        owner2.base.QueueDraw()
+    })
+    const owner3 = made.Clone()
+    discard made.OnNotify("uncropped", fn() void capture($owner3) {
+        owner3.base.QueueDraw()
+    })
+    const owner4 = made.Clone()
+    discard made.OnNotify("divider", fn() void capture($owner4) {
+        owner4.base.QueueDraw()
+    })
+    const owner5 = made.Clone()
+    discard made.OnNotify("mask-overlay", fn() void capture($owner5) {
+        owner5.base.QueueDraw()
+    })
+    const owner6 = made.Clone()
+    discard made.OnNotify("show-overlay", fn() void capture($owner6) {
+        owner6.base.QueueDraw()
+    })
+    const owner7 = made.Clone()
+    discard made.OnNotify("component", fn() void capture($owner7) {
+        owner7.base.QueueDraw()
+    })
+    const owner8 = made.Clone()
+    discard made.OnNotify("spots", fn() void capture($owner8) {
+        owner8.base.QueueDraw()
+    })
+    const owner9 = made.Clone()
+    discard made.OnNotify("selected-spot", fn() void capture($owner9) {
+        owner9.base.QueueDraw()
+    })
+    const owner10 = made.Clone()
+    discard made.OnNotify("tool", fn() void capture($owner10) {
+        owner10.base.SetCursorFromName(cells.OrEmpty(.None if owner10.Tool() == "" else .Some("crosshair")))
+        owner10.base.QueueDraw()
+    })
+    const drag = sit.NewGestureDrag()
+    const owner11 = made.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($owner11) {
+        if owner11.Tool() != "" && owner11.ModeKept() == Mode.View {
+            owner11.ToolBegin(x, y)
+        } else {
+            owner11.OnDragBegin(x, y)
+        }
+    })
+    const owner12 = made.Clone()
+    discard drag.OnDragUpdate(fn(dx f64, dy f64) void capture($owner12) {
+        if owner12.ToolHandle() != "" {
+            owner12.ToolUpdate(dx, dy)
+        } else {
+            owner12.OnDragUpdate(dx, dy)
+        }
+    })
+    const owner13 = made.Clone()
+    discard drag.OnDragEnd(fn(x f64, y f64) void capture($owner13) {
+        if owner13.ToolHandle() != "" {
+            owner13.ToolEnd()
+            return
+        }
+        if owner13.DragHandle() != Handle.None && owner13.DragHandle() != Handle.Divider {
+            owner13.EmitCropChanged()
+        }
+        owner13.SetDragHandle(Handle.None)
+    })
+    made.base.AddController(drag)
+    const motion = sit.NewEventControllerMotion()
+    const owner14 = made.Clone()
+    discard motion.OnMotion(fn(x f64, y f64) void capture($owner14) {
+        owner14.SetCursorX(x)
+        owner14.SetCursorY(y)
+        if owner14.Tool() != "" && owner14.ModeKept() == Mode.View {
+            if owner14.Tool() == "brush" {
+                owner14.base.QueueDraw()
+            }
+            return
+        }
+        if owner14.DragHandle() != Handle.None return
+        owner14.base.SetCursorFromName(cells.OrEmpty(owner14.CursorFor(owner14.HitTest(x, y))))
+    })
+    const owner15 = made.Clone()
+    discard motion.OnLeave(fn() void capture($owner15) {
+        owner15.SetCursorX(-1.0)
+        owner15.base.QueueDraw()
+    })
+    made.base.AddController(motion)
+    made
+}
+
+fn EditCanvasPadding() f64 { 28.0 }
+
+fn EditCanvasTopInset() f64 { 60.0 }
+
+fn EditCanvasBottomInset() f64 { 84.0 }
+
+fn EditCanvasHandleReach() f64 { 18.0 }
+
+fn wireEditCanvas(made EditCanvas) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+}

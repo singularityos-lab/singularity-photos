@@ -1,0 +1,279 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.values
+import std.format
+import std.text as strings
+
+struct editStoreData {
+    made bool
+}
+
+struct EditStore implements cells.Handle<EditStore> {
+    cell cells.Cell<editStoreData>
+
+    fn Clone(self) EditStore { EditStore { cell = self.cell.Clone() } }
+
+    fn Same(self, other EditStore) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoEditStore() EditStore { EditStore { cell = cells.NullCell<editStoreData>() } }
+
+fn editStoreFields() editStoreData {
+
+    editStoreData {
+        made = true
+    }
+}
+
+fn freshEditStore() EditStore {
+
+    EditStore { cell = cells.NewCell(editStoreFields()) }
+}
+
+fn NewEditStore() EditStore {
+    const made = freshEditStore()
+    made
+}
+
+fn EditStoreSidecarSuffix() String { ".edit.json" }
+
+@threadlocal
+var editStoreXmpPolicyKept i32 = -1
+
+fn EditStoreXmpPolicy() i32 { editStoreXmpPolicyKept.With(fn(value i32) i32 { value }) }
+
+fn SetEditStoreXmpPolicy(fresh i32) void {
+    editStoreXmpPolicyKept.Edit(fn(&value i32) void capture(fresh) { value = fresh })
+}
+
+fn EditStoreSetWriteXmp(enabled bool) void {
+    SetEditStoreXmpPolicy(1 if enabled else 0)
+}
+
+fn EditStoreWriteXmpEnabled() bool {
+    if EditStoreXmpPolicy() >= 0 return EditStoreXmpPolicy() == 1
+    return engine.WriteXmpEnabled()
+}
+
+fn EditStoreKeyFor(file platform.File, variant String) String {
+    var uri = file.GetUri()
+    if variant != "" {
+        uri += "#" + variant
+    }
+    return platform.ComputeForText(platform.ChecksumType.Sha256, uri)
+}
+
+fn EditStoreSidecarBeside(file platform.File, variant String) platform.File {
+    const found = file.GetParent()
+    const parent = found.Clone() if !found.IsNull() else platform.FileForPath(values.HomeDirectory())
+    var name = "." + cells.Or(file.GetBasename(), "photo")
+    if variant != "" {
+        name += "." + variant
+    }
+    return parent.GetChild(name + EditStoreSidecarSuffix())
+}
+
+fn EditStoreSidecarFallback(file platform.File, variant String) platform.File {
+    return platform.FileForPath(values.JoinPath([values.UserDataDirectory(), "singularity-photos", "edits", EditStoreKeyFor(file, variant) + ".json"]))
+}
+
+fn EditStoreRenderCache(file platform.File, variant String) platform.File {
+    return platform.FileForPath(values.JoinPath([values.UserCacheDirectory(), "singularity-photos", "edited", EditStoreKeyFor(file, variant) + ".png"]))
+}
+
+fn EditStoreFindSidecar(file platform.File, variant String) platform.File {
+    const beside = EditStoreSidecarBeside(file, variant)
+    if beside.QueryExists() return beside
+    const fallback = EditStoreSidecarFallback(file, variant)
+    if fallback.QueryExists() return fallback
+    return platform.NoFile()
+}
+
+fn EditStoreHasEdits(file platform.File, variant String) bool {
+    return !EditStoreFindSidecar(file, variant).IsNull()
+}
+
+fn EditStoreLoad(file platform.File, variant String) EditParams {
+    const sidecar = EditStoreFindSidecar(file, variant)
+    if sidecar.IsNull() {
+        return EditStoreLoadXmp(file, true) if variant == "" else NoEditParams()
+    }
+    var failure Option<values.Fault> = .None
+    while true {
+        var text Option<String> = .None
+        const got = values.ReadFile(cells.OrEmpty(sidecar.GetPath())) else fault {
+            failure = .Some(fault)
+            break
+        }
+        text = .Some(got.Text())
+        const got2 = EditParamsFromJson(cells.OrEmpty(text)) else fault {
+            failure = .Some(fault)
+            break
+        }
+        return got2.Clone()
+    }
+    match failure {
+        Some(e): {
+            values.Warn("Photos: cannot read " + cells.OrEmpty(sidecar.GetPath()) + ": " + e.Message)
+            return NoEditParams()
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn EditStoreLoadXmp(file platform.File, embedded bool) EditParams {
+    if !embedded && !Exists(file) return NoEditParams()
+    const packet = LoadCombined(file) if embedded else XmpSidecarLoad(file)
+    if !HasSettings(packet) return NoEditParams()
+    var groups = cells.NullList<String>()
+    const p = CrsMappingRead(packet, &groups)
+    return NoEditParams() if p.IsIdentity() else p.Clone()
+}
+
+fn EditStoreDirWritable(dir platform.File) bool {
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.QueryInfo(dir, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const info = got.Clone()
+        return info.GetFileType() == platform.FileKind.Directory && info.GetAttributeBoolean("access::can-write")
+    }
+    match failure {
+        Some(e): {
+            return false
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn EditStoreSave(file platform.File, p EditParams, variant String) Result<platform.File, values.Fault> {
+    const beside = EditStoreSidecarBeside(file, variant)
+    const parent = beside.GetParent()
+    const target = beside.Clone() if !parent.IsNull() && EditStoreDirWritable(parent) else EditStoreSidecarFallback(file, variant)
+    discard values.MakeDirectories(cells.OrEmpty(target.GetParent().GetPath()))
+    const done = values.WriteFile(cells.OrEmpty(target.GetPath()), values.OctetsOfText(p.ToJson(true))) else fault { return .Err(fault) }
+    discard done
+    if target.Equal(beside) {
+        const stale = EditStoreSidecarFallback(file, variant)
+        if stale.QueryExists() {
+            discard values.RemoveFile(cells.OrEmpty(stale.GetPath()))
+        }
+    }
+    const cache = EditStoreRenderCache(file, variant)
+    if cache.QueryExists() {
+        discard values.RemoveFile(cells.OrEmpty(cache.GetPath()))
+    }
+    if variant == "" && EditStoreWriteXmpEnabled() {
+        var failure Option<values.Fault> = .None
+        while true {
+            const packet = XmpSidecarLoad(file)
+            CrsMappingWrite(p, packet, IsRawName(cells.Or(file.GetBasename(), "")))
+            const got = XmpSidecarSave(file, packet, false) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Photos: cannot write XMP for " + cells.OrEmpty(file.GetPath()) + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+    return .Ok(target)
+}
+
+fn EditStoreRevert(file platform.File, variant String) void {
+    const items = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+    items.Add(EditStoreSidecarBeside(file, variant))
+    items.Add(EditStoreSidecarFallback(file, variant))
+    items.Add(EditStoreRenderCache(file, variant))
+    for f in items.Items() {
+        if f.QueryExists() {
+            discard values.RemoveFile(cells.OrEmpty(f.GetPath()))
+        }
+    }
+    if variant == "" && Exists(file) {
+        var failure Option<values.Fault> = .None
+        while true {
+            const packet = XmpSidecarLoad(file)
+            if HasSettings(packet) {
+                Clear(packet)
+                const got = XmpSidecarSave(file, packet, false) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Photos: cannot update XMP for " + cells.OrEmpty(file.GetPath()) + ": " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn EditStoreValidCache(file platform.File, variant String) platform.File {
+    const sidecar = EditStoreFindSidecar(file, variant)
+    const cache = EditStoreRenderCache(file, variant)
+    if sidecar.IsNull() || !cache.QueryExists() return platform.NoFile()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.QueryInfo(cache, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const ci = got.Clone()
+        const got2 = platform.QueryInfo(sidecar, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const si = got2.Clone()
+        const got3 = platform.QueryInfo(file, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const oi = got3.Clone()
+        const ct = ci.GetModificationDateTime()
+        if ct.Compare(si.GetModificationDateTime()) < 0 return platform.NoFile()
+        if ct.Compare(oi.GetModificationDateTime()) < 0 return platform.NoFile()
+        return cache.Clone()
+    }
+    match failure {
+        Some(e): {
+            return platform.NoFile()
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn EditStoreCopyTarget(file platform.File, suffix String) platform.File {
+    const found = file.GetParent()
+    const parent = found.Clone() if !found.IsNull() else platform.FileForPath(values.HomeDirectory())
+    const name = cells.Or(file.GetBasename(), "photo")
+    const dot = values.LastIndexOfChar(name, 46, 0)
+    const stem = cells.Substring(name, 0, dot) if dot > 0 else strings.Copy(name)
+    var candidate = parent.GetChild(i18n.Fill1(i18n.TrIn("singularity-photos", "%s (Edited)"), stem) + suffix)
+    var n = 2
+    while candidate.QueryExists() {
+        candidate = parent.GetChild(i18n.Fill2(i18n.TrIn("singularity-photos", "%s (Edited %d)"), stem, format.I32(n)) + suffix)
+        n += 1
+    }
+    return candidate
+}

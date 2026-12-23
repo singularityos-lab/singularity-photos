@@ -1,0 +1,480 @@
+package photos
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct publishProgressData {
+    run fn(i32, i32, String) void
+}
+
+struct PublishProgress implements cells.Handle<PublishProgress> {
+    cell cells.Cell<publishProgressData>
+
+    fn Clone(self) PublishProgress { PublishProgress { cell = self.cell.Clone() } }
+
+    fn Same(self, other PublishProgress) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, done i32, total i32, current String) void { self.cell.With(fn(data publishProgressData) void capture(done, total, current) { runPublishProgress(data.run, done, total, current) }) }
+}
+
+fn NoPublishProgress() PublishProgress { PublishProgress { cell = cells.NullCell<publishProgressData>() } }
+
+fn NewPublishProgress($run fn(i32, i32, String) void) PublishProgress { PublishProgress { cell = cells.NewCell<publishProgressData>(publishProgressData { run = run }) } }
+
+fn runPublishProgress(call fn(i32, i32, String) void, done i32, total i32, current String) void { call(done, total, current) }
+
+struct davPublishTargetData {
+    dav WebDav
+    ident String
+    label String
+}
+
+struct DavPublishTarget implements cells.Handle<DavPublishTarget> {
+    base PublishTarget
+    cell cells.Cell<davPublishTargetData>
+
+    fn Clone(self) DavPublishTarget { DavPublishTarget { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other DavPublishTarget) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Dav(self) WebDav { cells.Read(self.cell, fn(data davPublishTargetData) WebDav { data.dav.Clone() }) }
+
+    fn SetDav(self, value WebDav) void { self.cell.Edit(fn(&data davPublishTargetData) void capture(value) { data.dav = value.Clone() }) }
+
+    fn Ident(self) String { cells.Read(self.cell, fn(data davPublishTargetData) String { strings.Copy(data.ident) }) }
+
+    fn SetIdent(self, value String) void { self.cell.Edit(fn(&data davPublishTargetData) void capture(value) { data.ident = strings.Copy(value) }) }
+
+    fn Label(self) String { cells.Read(self.cell, fn(data davPublishTargetData) String { strings.Copy(data.label) }) }
+
+    fn SetLabel(self, value String) void { self.cell.Edit(fn(&data davPublishTargetData) void capture(value) { data.label = strings.Copy(value) }) }
+
+    fn IdValue(self) String {
+        return self.Ident()
+    }
+
+    fn Title(self) String {
+        return self.Label()
+    }
+
+    fn CanReplace(self) bool {
+        return true
+    }
+
+    fn Put(self, name String, file platform.File, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        var data = values.NoOctets()
+        const got = appcore.LoadContentsAsync(file) else fault { return .Err(fault) }
+        data = got
+        const got2 = self.Dav().Put(name, data.Copy(), replaceValue, cancellable) else fault { return .Err(fault) }
+        return .Ok(strings.Copy(name))
+    }
+
+    fn Remove(self, name String, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const done = self.Dav().Delete(name, cancellable) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+}
+
+fn NoDavPublishTarget() DavPublishTarget { DavPublishTarget { base = NoPublishTarget() cell = cells.NullCell<davPublishTargetData>() } }
+
+fn davPublishTargetFields() davPublishTargetData {
+
+    davPublishTargetData {
+        dav = NoWebDav()
+        ident = ""
+        label = ""
+    }
+}
+
+fn freshDavPublishTarget() DavPublishTarget {
+    const cell0 = cells.NewCell(davPublishTargetFields())
+    DavPublishTarget { base = PublishTarget { cell = cells.NewCell(publishTargetFields()) sort = .DavPublishTarget(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewDavPublishTarget(dav WebDav, ident String, label String) DavPublishTarget {
+    const made = freshDavPublishTarget()
+    made.SetDav(dav.Clone())
+    made.SetIdent(strings.Copy(ident))
+    made.SetLabel(strings.Copy(label))
+    made
+}
+
+fn DavPublishTargetForAccount(account sinty.Account, collection String) DavPublishTarget {
+    const folder = "Singularity Photos/Published/" + PublishSessionSafeName(collection)
+    return NewDavPublishTarget(WebDavForAccount(account, folder), "dav:" + account.Id() + ":" + collection, account.DisplayName())
+}
+
+struct publishReportData {
+    published i32
+    replaced i32
+    removed i32
+    unchanged i32
+    errors cells.List<String>
+}
+
+struct PublishReport implements cells.Handle<PublishReport> {
+    cell cells.Cell<publishReportData>
+
+    fn Clone(self) PublishReport { PublishReport { cell = self.cell.Clone() } }
+
+    fn Same(self, other PublishReport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Published(self) i32 { cells.Read(self.cell, fn(data publishReportData) i32 { data.published }) }
+
+    fn SetPublished(self, value i32) void { self.cell.Edit(fn(&data publishReportData) void capture(value) { data.published = value }) }
+
+    fn Replaced(self) i32 { cells.Read(self.cell, fn(data publishReportData) i32 { data.replaced }) }
+
+    fn SetReplaced(self, value i32) void { self.cell.Edit(fn(&data publishReportData) void capture(value) { data.replaced = value }) }
+
+    fn Removed(self) i32 { cells.Read(self.cell, fn(data publishReportData) i32 { data.removed }) }
+
+    fn SetRemoved(self, value i32) void { self.cell.Edit(fn(&data publishReportData) void capture(value) { data.removed = value }) }
+
+    fn Unchanged(self) i32 { cells.Read(self.cell, fn(data publishReportData) i32 { data.unchanged }) }
+
+    fn SetUnchanged(self, value i32) void { self.cell.Edit(fn(&data publishReportData) void capture(value) { data.unchanged = value }) }
+
+    fn Errors(self) cells.List<String> { cells.Read(self.cell, fn(data publishReportData) cells.List<String> { data.errors.Clone() }) }
+
+    fn SetErrors(self, value cells.List<String>) void { self.cell.Edit(fn(&data publishReportData) void capture(value) { data.errors = value.Clone() }) }
+}
+
+fn NoPublishReport() PublishReport { PublishReport { cell = cells.NullCell<publishReportData>() } }
+
+fn publishReportFields() publishReportData {
+
+    publishReportData {
+        published = 0
+        replaced = 0
+        removed = 0
+        unchanged = 0
+        errors = cells.Texts()
+    }
+}
+
+fn freshPublishReport() PublishReport {
+
+    PublishReport { cell = cells.NewCell(publishReportFields()) }
+}
+
+fn NewPublishReport() PublishReport {
+    const made = freshPublishReport()
+    made
+}
+
+struct publishSessionData {
+    target PublishTarget
+    settings ExportSettings
+    ledger PublishLedger
+    removeMissing bool
+}
+
+struct PublishSession implements cells.Handle<PublishSession> {
+    cell cells.Cell<publishSessionData>
+
+    fn Clone(self) PublishSession { PublishSession { cell = self.cell.Clone() } }
+
+    fn Same(self, other PublishSession) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Target(self) PublishTarget { cells.Read(self.cell, fn(data publishSessionData) PublishTarget { data.target.Clone() }) }
+
+    fn SetTarget(self, value PublishTarget) void { self.cell.Edit(fn(&data publishSessionData) void capture(value) { data.target = value.Clone() }) }
+
+    fn Settings(self) ExportSettings { cells.Read(self.cell, fn(data publishSessionData) ExportSettings { data.settings.Clone() }) }
+
+    fn SetSettings(self, value ExportSettings) void { self.cell.Edit(fn(&data publishSessionData) void capture(value) { data.settings = value.Clone() }) }
+
+    fn Ledger(self) PublishLedger { cells.Read(self.cell, fn(data publishSessionData) PublishLedger { data.ledger.Clone() }) }
+
+    fn SetLedger(self, value PublishLedger) void { self.cell.Edit(fn(&data publishSessionData) void capture(value) { data.ledger = value.Clone() }) }
+
+    fn RemoveMissing(self) bool { cells.Read(self.cell, fn(data publishSessionData) bool { data.removeMissing }) }
+
+    fn SetRemoveMissing(self, value bool) void { self.cell.Edit(fn(&data publishSessionData) void capture(value) { data.removeMissing = value }) }
+
+    fn UniqueName(self, file platform.File, ext String, taken cells.Set<String>) String {
+        const name = cells.Or(file.GetBasename(), "photo")
+        const dot = values.LastIndexOfChar(name, 46, 0)
+        const stem = cells.Substring(name, 0, dot) if dot > 0 else strings.Copy(name)
+        var candidate = stem + "." + ext
+        var n = 2
+        while taken.Has(candidate) {
+            candidate = stem + "-" + format.I32(n) + "." + ext
+            n += 1
+        }
+        return candidate
+    }
+
+    fn Run(self, files cells.List<platform.File>, cancellable streams.Cancellable, progress PublishProgress) Result<PublishReport, values.Fault> {
+        const report = NewPublishReport()
+        const exportSettings = self.Settings().Copy()
+        const staging = values.JoinPath([values.UserCacheDirectory(), "singularity-photos", "publish", values.NewUuid()])
+        exportSettings.SetDestination("folder")
+        exportSettings.SetFolder(strings.Copy(staging))
+        exportSettings.SetSubfolder("")
+        exportSettings.SetNaming("{name}")
+        exportSettings.SetConflict("overwrite")
+        const taken = cells.TextSet()
+        for path in self.Ledger().Files().Items() {
+            const r = self.Ledger().RemoteName(platform.FileForPath(path))
+            if !r.IsNone() && !cells.IsText(r, "") {
+                discard taken.Add(cells.OrEmpty(r))
+            }
+        }
+        const wanted = cells.TextSet()
+        const done = values.NewIntVar(0)
+        for f in files.Items() {
+            discard wanted.Add(cells.Or(f.GetPath(), f.GetUri()))
+            if !cancellable.IsNull() && cancellable.IsCancelled() break
+            if !progress.IsNull() {
+                progress.Call(done.Get(), files.Size(), cells.OrEmpty(f.GetBasename()))
+            }
+            const stateValue = self.Ledger().State(f, self.Settings())
+            if stateValue == PublishState.Published {
+                report.SetUnchanged(report.Unchanged() + 1)
+                done.Set(done.Get() + 1)
+                continue
+            }
+            const result = values.NewVar<ExportResult>(NoExportResult(), fn(value ExportResult) ExportResult { value.Clone() })
+            var failure Option<values.Fault> = .None
+            while true {
+                PhotoPrintRun(unported("output_publish_engine:114", "lambda for Sit.Window"), sinty.Qos.User)
+                break
+            }
+            match failure {
+                Some(e): {
+                    values.Warn(e.Message)
+                }
+                None: {}
+            }
+            if !result.Get().Ok() {
+                report.Errors().Add(cells.OrEmpty(f.GetBasename()) + ": " + result.Get().Error())
+                done.Set(done.Get() + 1)
+                continue
+            }
+            const previous = self.Ledger().RemoteName(f)
+            const replaceValue = stateValue == PublishState.Changed && !previous.IsNone() && !cells.IsText(previous, "") && self.Target().CanReplace()
+            const name = cells.CopyOption(previous) if replaceValue else .Some(self.UniqueName(f, self.Settings().Extension(), taken))
+            var failure2 Option<values.Fault> = .None
+            while true {
+                const got = self.Target().Put(cells.OrEmpty(name), result.Get().Target(), replaceValue, cancellable) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                const remote = strings.Copy(got)
+                discard taken.Add(strings.Copy(remote))
+                self.Ledger().Record(f, self.Settings(), remote)
+                if replaceValue {
+                    report.SetReplaced(report.Replaced() + 1)
+                } else {
+                    report.SetPublished(report.Published() + 1)
+                }
+                break
+            }
+            match failure2 {
+                Some(e): {
+                    report.Errors().Add(cells.OrEmpty(f.GetBasename()) + ": " + e.Message)
+                }
+                None: {}
+            }
+            discard values.RemoveFile(cells.OrEmpty(result.Get().Target().GetPath()))
+            done.Set(done.Get() + 1)
+        }
+        discard values.RemoveFile(staging)
+        if self.RemoveMissing() {
+            for path2 in self.Ledger().Files().Items() {
+                if wanted.Has(path2) continue
+                const gone = platform.FileForPath(path2)
+                const remote = self.Ledger().RemoteName(gone)
+                var failure Option<values.Fault> = .None
+                while true {
+                    if !remote.IsNone() && !cells.IsText(remote, "") {
+                        const done2 = self.Target().Remove(cells.OrEmpty(remote), cancellable) else fault {
+                            failure = .Some(fault)
+                            break
+                        }
+                        discard done2
+                    }
+                    self.Ledger().Forget(gone)
+                    report.SetRemoved(report.Removed() + 1)
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        report.Errors().Add(cells.Or(remote, path2) + ": " + e.Message)
+                    }
+                    None: {}
+                }
+            }
+        }
+        const done2 = self.Ledger().Save() else fault { return .Err(fault) }
+        discard done2
+        if !progress.IsNull() {
+            progress.Call(files.Size(), files.Size(), "")
+        }
+        return .Ok(report)
+    }
+}
+
+fn NoPublishSession() PublishSession { PublishSession { cell = cells.NullCell<publishSessionData>() } }
+
+fn publishSessionFields() publishSessionData {
+
+    publishSessionData {
+        target = NoPublishTarget()
+        settings = NoExportSettings()
+        ledger = NoPublishLedger()
+        removeMissing = false
+    }
+}
+
+fn freshPublishSession() PublishSession {
+
+    PublishSession { cell = cells.NewCell(publishSessionFields()) }
+}
+
+fn NewPublishSession(target PublishTarget, settings ExportSettings) PublishSession {
+    const made = freshPublishSession()
+    made.SetTarget(target.Clone())
+    made.SetSettings(settings.Clone())
+    made.SetLedger(NewPublishLedger(target.IdValue()))
+    made
+}
+
+fn PublishSessionSafeName(name String) String {
+    const s = values.Replaced(values.Replaced(cells.Strip(name), "/", "_"), "\\", "_")
+    return i18n.TrIn("singularity-photos", "Photos") if s == "" || s == "." || s == ".." else strings.Copy(s)
+}
+
+struct publishTargetData {
+    made bool
+}
+
+enum publishTargetSort {
+    Plain
+    SourcePublishTarget(cells.Cell<sourcePublishTargetData>)
+    DavPublishTarget(cells.Cell<davPublishTargetData>)
+}
+
+methods publishTargetSort {
+    fn Clone(self) publishTargetSort {
+        match self {
+            Plain: .Plain
+            SourcePublishTarget(held): .SourcePublishTarget(held.Clone())
+            DavPublishTarget(held): .DavPublishTarget(held.Clone())
+        }
+    }
+
+    fn asSourcePublishTarget(self, node PublishTarget) SourcePublishTarget {
+        match self {
+            SourcePublishTarget(held): SourcePublishTarget { base = node.Clone() cell = held.Clone() }
+            _: NoSourcePublishTarget()
+        }
+    }
+
+    fn isSourcePublishTarget(self) bool {
+        match self {
+            SourcePublishTarget(_held): true
+            _: false
+        }
+    }
+
+    fn asDavPublishTarget(self, node PublishTarget) DavPublishTarget {
+        match self {
+            DavPublishTarget(held): DavPublishTarget { base = node.Clone() cell = held.Clone() }
+            _: NoDavPublishTarget()
+        }
+    }
+
+    fn isDavPublishTarget(self) bool {
+        match self {
+            DavPublishTarget(_held): true
+            _: false
+        }
+    }
+}
+
+struct PublishTarget implements cells.Handle<PublishTarget> {
+    cell cells.Cell<publishTargetData>
+    sort publishTargetSort
+
+    fn Clone(self) PublishTarget { PublishTarget { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other PublishTarget) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        if self.IsDavPublishTarget() return self.AsDavPublishTarget().IdValue()
+        if self.IsSourcePublishTarget() return self.AsSourcePublishTarget().IdValue()
+        panic("abstract")
+    }
+
+    fn Title(self) String {
+        if self.IsDavPublishTarget() return self.AsDavPublishTarget().Title()
+        if self.IsSourcePublishTarget() return self.AsSourcePublishTarget().Title()
+        panic("abstract")
+    }
+
+    fn CanReplace(self) bool {
+        if self.IsDavPublishTarget() return self.AsDavPublishTarget().CanReplace()
+        if self.IsSourcePublishTarget() return self.AsSourcePublishTarget().CanReplace()
+        panic("abstract")
+    }
+
+    fn Put(self, name String, file platform.File, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        if self.IsDavPublishTarget() return self.AsDavPublishTarget().Put(name, file, replaceValue, cancellable)
+        if self.IsSourcePublishTarget() return self.AsSourcePublishTarget().Put(name, file, replaceValue, cancellable)
+        panic("abstract")
+    }
+
+    fn Remove(self, name String, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        if self.IsDavPublishTarget() return self.AsDavPublishTarget().Remove(name, cancellable)
+        if self.IsSourcePublishTarget() return self.AsSourcePublishTarget().Remove(name, cancellable)
+        panic("abstract")
+    }
+
+    fn AsSourcePublishTarget(self) SourcePublishTarget { self.sort.asSourcePublishTarget(self) }
+
+    fn IsSourcePublishTarget(self) bool { self.sort.isSourcePublishTarget() }
+
+    fn AsDavPublishTarget(self) DavPublishTarget { self.sort.asDavPublishTarget(self) }
+
+    fn IsDavPublishTarget(self) bool { self.sort.isDavPublishTarget() }
+}
+
+fn NoPublishTarget() PublishTarget { PublishTarget { cell = cells.NullCell<publishTargetData>() sort = .Plain } }
+
+fn publishTargetFields() publishTargetData {
+
+    publishTargetData {
+        made = true
+    }
+}

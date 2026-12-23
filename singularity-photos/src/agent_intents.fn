@@ -1,0 +1,179 @@
+package photos
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.platform
+import sinty.values
+import std.format
+
+struct photosIntentsData {
+    made bool
+}
+
+struct PhotosIntents implements cells.Handle<PhotosIntents> {
+    cell cells.Cell<photosIntentsData>
+
+    fn Clone(self) PhotosIntents { PhotosIntents { cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotosIntents) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoPhotosIntents() PhotosIntents { PhotosIntents { cell = cells.NullCell<photosIntentsData>() } }
+
+fn photosIntentsFields() photosIntentsData {
+
+    photosIntentsData {
+        made = true
+    }
+}
+
+fn freshPhotosIntents() PhotosIntents {
+
+    PhotosIntents { cell = cells.NewCell(photosIntentsFields()) }
+}
+
+fn NewPhotosIntents() PhotosIntents {
+    const made = freshPhotosIntents()
+    made
+}
+
+fn PhotosIntentsText(args jsondoc.Object, key String) String {
+    return args.GetStringMember(key) if args.HasMember(key) else ""
+}
+
+fn PhotosIntentsObj(o jsondoc.Object) jsondoc.Node {
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    return node
+}
+
+fn PhotosIntentsCatalog() Catalog {
+    return CatalogGetDefault()
+}
+
+fn PhotosIntentsBrief(r PhotoRecord) jsondoc.Object {
+    const c = PhotosIntentsCatalog()
+    const o = jsondoc.NewObject()
+    o.SetIntMember("id", r.IdValue())
+    o.SetStringMember("path", r.Path())
+    if r.Title() != "" {
+        o.SetStringMember("title", r.Title())
+    }
+    if r.Caption() != "" {
+        o.SetStringMember("caption", r.Caption())
+    }
+    o.SetStringMember("kind", r.Kind())
+    if r.Captured() > 0 {
+        o.SetStringMember("captured", platform.DateTimeFromUnixLocal(r.Captured()).Format("%Y-%m-%d %H:%M"))
+    }
+    o.SetIntMember("rating", i64.From(r.Rating()))
+    if r.Flag() != 0 {
+        o.SetStringMember("flag", "pick" if r.Flag() > 0 else "reject")
+    }
+    if r.Label() != "" {
+        o.SetStringMember("label", r.Label())
+    }
+    if r.Camera() != "" {
+        o.SetStringMember("camera", r.Camera())
+    }
+    if r.Location() != "" {
+        o.SetStringMember("place", r.Location())
+    }
+    const kw = jsondoc.NewArray()
+    for k in c.KeywordNames(r).Items() {
+        kw.AddStringElement(k)
+    }
+    o.SetArrayMember("keywords", kw)
+    o.SetBooleanMember("edited", r.Edited())
+    return o
+}
+
+fn PhotosIntentsPhoto(node jsondoc.Node) Result<PhotoRecord, values.Fault> {
+    var r = NoPhotoRecord()
+    if node.GetValueKind() == jsondoc.ValueKind.Int {
+        r = PhotosIntentsCatalog().GetPhoto(node.GetInt())
+    } else {
+        r = PhotosIntentsCatalog().FindPath(cells.OrEmpty(node.GetString()))
+    }
+    if r.IsNull() {
+        return .Err(values.NewFault("GLib.IOError.NOT_FOUND", "no photo " + cells.OrEmpty(.Some(format.I64(node.GetInt())) if node.GetValueKind() == jsondoc.ValueKind.Int else node.GetString()) + " in the library"))
+    }
+    return .Ok(r)
+}
+
+fn PhotosIntentsPhotosArg(args jsondoc.Object) Result<cells.List<PhotoRecord>, values.Fault> {
+    const list = cells.Handles<PhotoRecord>()
+    if args.HasMember("photos") {
+        for node in args.GetArrayMember("photos").GetElements().Items() {
+            const got = PhotosIntentsPhoto(node) else fault { return .Err(fault) }
+            list.Add(got.Clone())
+        }
+    } else {
+        if args.HasMember("photo") {
+            const got = PhotosIntentsPhoto(args.GetMember("photo")) else fault { return .Err(fault) }
+            list.Add(got.Clone())
+        }
+    }
+    if list.Size() == 0 {
+        return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "give photo or photos, as ids or paths"))
+    }
+    return .Ok(list)
+}
+
+fn PhotosIntentsFilterFrom(args jsondoc.Object) LibraryFilter {
+    const f = NewLibraryFilter()
+    f.SetText(PhotosIntentsText(args, "text"))
+    if args.HasMember("min_rating") {
+        f.SetRating(values.IntOfI64(args.GetIntMember("min_rating")))
+    }
+    if args.HasMember("flag") {
+        f.SetFlag(PhotosIntentsText(args, "flag"))
+    }
+    if args.HasMember("label") {
+        f.SetLabels(cells.TextsOf([PhotosIntentsText(args, "label")]))
+    }
+    if args.HasMember("kind") {
+        f.SetKind(PhotosIntentsText(args, "kind"))
+    }
+    f.SetCamera(PhotosIntentsText(args, "camera"))
+    f.SetPlace(PhotosIntentsText(args, "place"))
+    if args.HasMember("year") {
+        f.SetYear(values.IntOfI64(args.GetIntMember("year")))
+    }
+    if args.HasMember("month") {
+        f.SetMonth(values.IntOfI64(args.GetIntMember("month")))
+    }
+    if args.HasMember("keyword") {
+        const k = PhotosIntentsCatalog().FindKeyword(PhotosIntentsText(args, "keyword"))
+        f.SetKeywordId(k.IdValue() if !k.IsNull() else -1)
+    }
+    if args.HasMember("edited") {
+        f.SetEdited("edited" if args.GetBooleanMember("edited") else "unedited")
+    }
+    f.SetSortKey("captured")
+    f.SetAscending(false)
+    f.SetCollapseStacks(false)
+    return f
+}
+
+fn PhotosIntentsAlbum(c CollectionRecord) jsondoc.Node {
+    const o = jsondoc.NewObject()
+    o.SetIntMember("id", c.IdValue())
+    o.SetStringMember("name", c.Name())
+    o.SetStringMember("kind", c.Kind())
+    o.SetIntMember("photos", i64.From(PhotosIntentsCatalog().CollectionPhotos(c).Size()))
+    return PhotosIntentsObj(o)
+}
+
+fn PhotosIntentsInstall(app PhotosApp) void {
+    const agent = unported("agent_intents:90", "member Singularity.Application.agent of Singularity.Application")
+    unported("agent_intents:92", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
+    unported("agent_intents:108", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
+    unported("agent_intents:118", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
+    unported("agent_intents:132", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
+    unported("agent_intents:160", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
+}

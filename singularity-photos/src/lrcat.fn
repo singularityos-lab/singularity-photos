@@ -1,0 +1,405 @@
+package photos
+
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.sqlite
+import sinty.values
+import std.text as strings
+
+struct lrcatReportData {
+    photos i32
+    missing i32
+    collections i32
+    smartCollections i32
+    keywords i32
+    ratings i32
+    labels i32
+    flags i32
+}
+
+struct LrcatReport implements cells.Handle<LrcatReport> {
+    cell cells.Cell<lrcatReportData>
+
+    fn Clone(self) LrcatReport { LrcatReport { cell = self.cell.Clone() } }
+
+    fn Same(self, other LrcatReport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Photos(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.photos }) }
+
+    fn SetPhotos(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.photos = value }) }
+
+    fn Missing(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.missing }) }
+
+    fn SetMissing(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.missing = value }) }
+
+    fn Collections(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.collections }) }
+
+    fn SetCollections(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.collections = value }) }
+
+    fn SmartCollections(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.smartCollections }) }
+
+    fn SetSmartCollections(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.smartCollections = value }) }
+
+    fn Keywords(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.keywords }) }
+
+    fn SetKeywords(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.keywords = value }) }
+
+    fn Ratings(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.ratings }) }
+
+    fn SetRatings(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.ratings = value }) }
+
+    fn Labels(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.labels }) }
+
+    fn SetLabels(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.labels = value }) }
+
+    fn Flags(self) i32 { cells.Read(self.cell, fn(data lrcatReportData) i32 { data.flags }) }
+
+    fn SetFlags(self, value i32) void { self.cell.Edit(fn(&data lrcatReportData) void capture(value) { data.flags = value }) }
+}
+
+fn NoLrcatReport() LrcatReport { LrcatReport { cell = cells.NullCell<lrcatReportData>() } }
+
+fn lrcatReportFields() lrcatReportData {
+
+    lrcatReportData {
+        photos = 0
+        missing = 0
+        collections = 0
+        smartCollections = 0
+        keywords = 0
+        ratings = 0
+        labels = 0
+        flags = 0
+    }
+}
+
+fn freshLrcatReport() LrcatReport {
+
+    LrcatReport { cell = cells.NewCell(lrcatReportFields()) }
+}
+
+fn NewLrcatReport() LrcatReport {
+    const made = freshLrcatReport()
+    made
+}
+
+struct lrcatImporterData {
+    catalog Catalog
+}
+
+struct LrcatImporter implements cells.Handle<LrcatImporter> {
+    cell cells.Cell<lrcatImporterData>
+
+    fn Clone(self) LrcatImporter { LrcatImporter { cell = self.cell.Clone() } }
+
+    fn Same(self, other LrcatImporter) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data lrcatImporterData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data lrcatImporterData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn ImportCatalog(self, lrcatPath String) Result<LrcatReport, values.Fault> {
+        var db = sqlite.NilDatabase()
+        var made = sqlite.NilDatabase()
+        const code = sqlite.OpenV2(lrcatPath, &made, sqlite.OpenReadOnly(), "")
+        db = made.Clone()
+        if code != sqlite.Ok() {
+            return .Err(values.NewFault("Singularity.Apps.Photos.CatalogError.OPEN", i18n.TrIn("singularity-photos", "Cannot open the Lightroom catalog")))
+        }
+        for t in cells.TextsOf(["Adobe_images", "AgLibraryFile", "AgLibraryFolder", "AgLibraryRootFolder"]).Items() {
+            if !LrcatImporterHasTable(db, t) {
+                return .Err(values.NewFault("Singularity.Apps.Photos.CatalogError.QUERY", i18n.TrIn("singularity-photos", "Not a Lightroom catalog")))
+            }
+        }
+        const report = NewLrcatReport()
+        const imageMap = cells.LongMap<PhotoRecord>(fn(value PhotoRecord) PhotoRecord { value.Clone() })
+        self.Catalog().Begin()
+        var st = sqlite.NilStatement()
+        var made2 = sqlite.NilStatement()
+        const code2 = db.PrepareV2("SELECT i.id_local, r.absolutePath, f.pathFromRoot, l.baseName, l.extension,\n                    COALESCE(i.rating, 0), COALESCE(i.colorLabels, ''), COALESCE(i.pick, 0), COALESCE(i.masterImage, 0)\n                FROM Adobe_images i JOIN AgLibraryFile l ON i.rootFile = l.id_local\n                JOIN AgLibraryFolder f ON l.folder = f.id_local JOIN AgLibraryRootFolder r ON f.rootFolder = r.id_local\n                ORDER BY COALESCE(i.masterImage, 0), i.id_local", &made2)
+        st = made2.Clone()
+        while st.Step() == sqlite.Row() {
+            const imageId = st.ColumnInt64(0)
+            const root = cells.Or(st.ColumnText(1), "")
+            const rel = cells.Or(st.ColumnText(2), "")
+            const baseName = cells.Or(st.ColumnText(3), "")
+            const ext = cells.Or(st.ColumnText(4), "")
+            const path = root + rel + baseName + ("." + ext if ext != "" else "")
+            const master = st.ColumnInt64(8)
+            var r = NoPhotoRecord()
+            if master != 0 && imageMap.Has(master) {
+                r = self.Catalog().CreateVirtualCopy(values.ValueOr<PhotoRecord>(imageMap.Get(master), NoPhotoRecord()))
+            } else {
+                r = self.Catalog().FindPath(path)
+                if r.IsNull() {
+                    var size i64 = 0
+                    var mtime i64 = 0
+                    const exists = values.FileExists(path)
+                    if exists {
+                        var failure Option<values.Fault> = .None
+                        while true {
+                            const got = platform.QueryInfo(platform.FileForPath(path), true) else fault {
+                                failure = .Some(fault)
+                                break
+                            }
+                            const info = got.Clone()
+                            size = info.GetSize()
+                            const dt = info.GetModificationDateTime()
+                            mtime = dt.ToUnix() if !dt.IsNull() else 0
+                            break
+                        }
+                    }
+                    var changedFile = false
+                    r = self.Catalog().UpsertFile(path, size, mtime, &changedFile)
+                    if !exists {
+                        self.Catalog().MarkMissing(r, true)
+                        report.SetMissing(report.Missing() + 1)
+                    }
+                }
+            }
+            imageMap.Set(imageId, r.Clone())
+            report.SetPhotos(report.Photos() + 1)
+            const rating = st.ColumnDouble(5)
+            if rating > 0.0 {
+                r.SetRating(numeric.ClampInt(values.IntOfF64(rating), 0, 5))
+                report.SetRatings(report.Ratings() + 1)
+            }
+            const label = LrcatImporterLabelFor(cells.Or(st.ColumnText(6), ""))
+            if label != "" {
+                r.SetLabel(strings.Copy(label))
+                report.SetLabels(report.Labels() + 1)
+            }
+            const pick = st.ColumnDouble(7)
+            if pick != 0.0 {
+                r.SetFlag((PickFlag.Pick if pick > 0.0 else PickFlag.Reject).Value())
+                report.SetFlags(report.Flags() + 1)
+            }
+            self.Catalog().Save(r)
+        }
+        if LrcatImporterHasTable(db, "AgLibraryKeyword") && LrcatImporterHasTable(db, "AgLibraryKeywordImage") {
+            const kwMap = cells.LongMap<i64>(fn(value i64) i64 { value })
+            var pending = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+            const names = cells.LongMap<String>(fn(value String) String { strings.Copy(value) })
+            const parents = cells.LongMap<i64>(fn(value i64) i64 { value })
+            var made3 = sqlite.NilStatement()
+            const code3 = db.PrepareV2("SELECT id_local, COALESCE(name, ''), COALESCE(parent, 0) FROM AgLibraryKeyword", &made3)
+            st = made3.Clone()
+            while st.Step() == sqlite.Row() {
+                const id = st.ColumnInt64(0)
+                names.Set(id, cells.Or(st.ColumnText(1), ""))
+                parents.Set(id, st.ColumnInt64(2))
+                pending.Add(id)
+            }
+            var guard = 0
+            while true {
+                var holds = pending.Size() > 0
+                if holds {
+                    const before = guard
+                    guard += 1
+                    holds = before < 64
+                }
+                if !holds break
+                const next = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+                for id in pending.Items() {
+                    const parent = values.ValueOr<i64>(parents.Get(id), 0)
+                    const name = names.Get(id)
+                    if cells.IsText(name, "") {
+                        kwMap.Set(id, 0)
+                        continue
+                    }
+                    if parent != 0 && !kwMap.Has(parent) {
+                        next.Add(id)
+                        continue
+                    }
+                    const k = self.Catalog().EnsureKeyword(cells.OrEmpty(name), values.ValueOr<i64>(kwMap.Get(parent), 0) if parent != 0 else 0)
+                    kwMap.Set(id, k.IdValue())
+                    report.SetKeywords(report.Keywords() + 1)
+                }
+                pending = next.Clone()
+            }
+            var made4 = sqlite.NilStatement()
+            const code4 = db.PrepareV2("SELECT image, tag FROM AgLibraryKeywordImage", &made4)
+            st = made4.Clone()
+            while st.Step() == sqlite.Row() {
+                const r = values.ValueOr<PhotoRecord>(imageMap.Get(st.ColumnInt64(0)), NoPhotoRecord())
+                const kid = values.ValueOr<i64>(kwMap.Get(st.ColumnInt64(1)), 0)
+                if !r.IsNull() && !values.IsGap(kid) && kid != 0 {
+                    self.Catalog().AssignKeyword(r, kid)
+                }
+            }
+        }
+        if LrcatImporterHasTable(db, "AgLibraryCollection") {
+            const colMap = cells.LongMap<CollectionRecord>(fn(value CollectionRecord) CollectionRecord { value.Clone() })
+            var rows = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+            const names = cells.LongMap<String>(fn(value String) String { strings.Copy(value) })
+            const kinds = cells.LongMap<String>(fn(value String) String { strings.Copy(value) })
+            const parents = cells.LongMap<i64>(fn(value i64) i64 { value })
+            var made3 = sqlite.NilStatement()
+            const code3 = db.PrepareV2("SELECT id_local, COALESCE(name, ''), COALESCE(creationId, ''), COALESCE(parent, 0) FROM AgLibraryCollection", &made3)
+            st = made3.Clone()
+            while st.Step() == sqlite.Row() {
+                const id = st.ColumnInt64(0)
+                const creation = cells.Or(st.ColumnText(2), "")
+                if strings.StartsWith(creation, "com.adobe.ag.library.") == false && creation != "" continue
+                if strings.Contains(creation, "quick_collection") || strings.Contains(creation, "publish") continue
+                names.Set(id, cells.Or(st.ColumnText(1), ""))
+                kinds.Set(id, "smart" if strings.Contains(creation, "smart") else ("set" if strings.Contains(creation, "group") else "manual"))
+                parents.Set(id, st.ColumnInt64(3))
+                rows.Add(id)
+            }
+            var guard = 0
+            while true {
+                var holds = rows.Size() > 0
+                if holds {
+                    const before = guard
+                    guard += 1
+                    holds = before < 64
+                }
+                if !holds break
+                const next = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+                for id in rows.Items() {
+                    const parent = values.ValueOr<i64>(parents.Get(id), 0)
+                    if parent != 0 && parents.Has(parent) && !colMap.Has(parent) {
+                        next.Add(id)
+                        continue
+                    }
+                    const localParent i64 = values.ValueOr<CollectionRecord>(colMap.Get(parent), NoCollectionRecord()).IdValue() if parent != 0 && colMap.Has(parent) else 0
+                    const kind = kinds.Get(id)
+                    const c = self.Catalog().CreateCollection(cells.OrEmpty(names.Get(id)), cells.OrEmpty(.Some("manual") if cells.IsText(kind, "smart") else cells.CopyOption(kind)), localParent, "")
+                    colMap.Set(id, c.Clone())
+                    if cells.IsText(kind, "smart") {
+                        report.SetSmartCollections(report.SmartCollections() + 1)
+                    } else {
+                        if cells.IsText(kind, "manual") {
+                            report.SetCollections(report.Collections() + 1)
+                        }
+                    }
+                }
+                rows = next.Clone()
+            }
+            if LrcatImporterHasTable(db, "AgLibraryCollectionImage") {
+                var made4 = sqlite.NilStatement()
+                const code4 = db.PrepareV2("SELECT collection, image FROM AgLibraryCollectionImage ORDER BY COALESCE(positionInCollection, 0)", &made4)
+                st = made4.Clone()
+                while st.Step() == sqlite.Row() {
+                    const c = values.ValueOr<CollectionRecord>(colMap.Get(st.ColumnInt64(0)), NoCollectionRecord())
+                    const r = values.ValueOr<PhotoRecord>(imageMap.Get(st.ColumnInt64(1)), NoPhotoRecord())
+                    if !c.IsNull() && !r.IsNull() {
+                        self.Catalog().AddToCollection(c, r)
+                    }
+                }
+            }
+            if LrcatImporterHasTable(db, "AgLibraryCollectionContent") {
+                var made4 = sqlite.NilStatement()
+                const code4 = db.PrepareV2("SELECT collection, COALESCE(content, '') FROM AgLibraryCollectionContent WHERE owningModule = 'ag.library.smart_collection'", &made4)
+                st = made4.Clone()
+                while st.Step() == sqlite.Row() {
+                    const c = values.ValueOr<CollectionRecord>(colMap.Get(st.ColumnInt64(0)), NoCollectionRecord())
+                    if c.IsNull() continue
+                    const rules = LrcatImporterRulesFromLua(cells.Or(st.ColumnText(1), ""))
+                    if rules.Rules().Size() == 0 continue
+                    c.SetKind("smart")
+                    c.SetRules(rules.ToJson())
+                    self.Catalog().UpdateCollection(c)
+                }
+            }
+        }
+        self.Catalog().Commit()
+        return .Ok(report)
+    }
+}
+
+fn NoLrcatImporter() LrcatImporter { LrcatImporter { cell = cells.NullCell<lrcatImporterData>() } }
+
+fn lrcatImporterFields() lrcatImporterData {
+
+    lrcatImporterData {
+        catalog = NoCatalog()
+    }
+}
+
+fn freshLrcatImporter() LrcatImporter {
+
+    LrcatImporter { cell = cells.NewCell(lrcatImporterFields()) }
+}
+
+fn NewLrcatImporter(catalog Catalog) LrcatImporter {
+    const made = freshLrcatImporter()
+    made.SetCatalog(catalog.Clone())
+    made
+}
+
+fn LrcatImporterLabelFor(lr String) String {
+    const v = values.Down(cells.Strip(lr))
+    for l in ColorLabels().Items() {
+        if l == v return strings.Copy(l)
+    }
+    return ""
+}
+
+fn LrcatImporterHasTable(db sqlite.Database, name String) bool {
+    var st = sqlite.NilStatement()
+    var made = sqlite.NilStatement()
+    const code = db.PrepareV2("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", &made)
+    st = made.Clone()
+    discard st.BindText(1, name)
+    return st.Step() == sqlite.Row()
+}
+
+fn LrcatImporterRulesFromLua(lua String) SmartRules {
+    const rules = NewSmartRules()
+    rules.SetMatchAll(!strings.Contains(lua, "combine = \"union\""))
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.NewRegex("criteria = \"([a-zA-Z]+)\",\\s*operation = \"([^\"]+)\",\\s*(?:value = \"?([^\",}]*)\"?)?", 0) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const re = got.Clone()
+        var mi = platform.NoMatchInfo()
+        const found = re.Match(lua)
+        mi = found.Clone()
+        if found.Matches() {
+            while true {
+                const crit = mi.Fetch(1)
+                const op = mi.Fetch(2)
+                const val = cells.Or(mi.Fetch(3), "")
+                if cells.IsText(crit, "rating") {
+                    const o = "<=" if cells.IsText(op, "<=") else ("==" if cells.IsText(op, "==") else ("!=" if cells.IsText(op, "!=") else ">="))
+                    rules.Rules().Add(NewSmartRule("rating", o, val))
+                }
+                if cells.IsText(crit, "pick") {
+                    rules.Rules().Add(NewSmartRule("flag", "not" if cells.IsText(op, "!=") else "is", "pick" if val == "1" else ("reject" if val == "-1" else "none")))
+                }
+                if cells.IsText(crit, "labelColor") {
+                    rules.Rules().Add(NewSmartRule("label", "not" if cells.IsText(op, "!=") else "is", values.Down(val)))
+                }
+                if cells.IsText(crit, "keywords") {
+                    rules.Rules().Add(NewSmartRule("keyword", "not" if cells.IsText(op, "noneOf") else "contains", val))
+                }
+                if cells.IsText(crit, "camera") {
+                    rules.Rules().Add(NewSmartRule("camera", "contains", val))
+                }
+                if cells.IsText(crit, "lens") {
+                    rules.Rules().Add(NewSmartRule("lens", "contains", val))
+                }
+                if cells.IsText(crit, "all") {
+                    rules.Rules().Add(NewSmartRule("text", "contains", val))
+                }
+                if !mi.Next() break
+            }
+        }
+        break
+    }
+    return rules
+}

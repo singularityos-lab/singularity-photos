@@ -1,0 +1,665 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+import std.text as strings
+
+struct retouchCanvasPointerPressed {
+    x f64
+    y f64
+    button u32
+    stateValue u32
+}
+
+struct retouchCanvasPointerDragged {
+    x f64
+    y f64
+    stateValue u32
+}
+
+struct retouchCanvasPointerReleased {
+    x f64
+    y f64
+    stateValue u32
+}
+
+struct retouchCanvasPointerMoved {
+    x f64
+    y f64
+}
+
+struct retouchCanvasData {
+    panX f64
+    panY f64
+    overlayMask samples.Singles
+    showOverlayMask bool
+    fitted bool
+    viewTexture Option<sit.Texture>
+    viewDirty bool
+    viewW i32
+    viewH i32
+    viewX f64
+    viewY f64
+    encodeLut values.Octets
+    panning bool
+    panStartX f64
+    panStartY f64
+    dragOriginX f64
+    dragOriginY f64
+    spaceDown bool
+    dragging bool
+    changedHandler u64
+    antsPhase i32
+    doc model.RetouchDocument
+    zoom f64
+    pointerPressedEvent cells.Signal<retouchCanvasPointerPressed>
+    pointerDraggedEvent cells.Signal<retouchCanvasPointerDragged>
+    pointerReleasedEvent cells.Signal<retouchCanvasPointerReleased>
+    pointerMovedEvent cells.Signal<retouchCanvasPointerMoved>
+    drawOverlayEvent cells.Signal<sit.Canvas>
+    zoomChangedEvent cells.Signal<bool>
+    noticeEvent cells.Signal<String>
+}
+
+struct RetouchCanvas implements cells.Handle<RetouchCanvas> {
+    base sit.WidgetRef
+    cell cells.Cell<retouchCanvasData>
+
+    fn Clone(self) RetouchCanvas { RetouchCanvas { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchCanvas) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn PanX(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.panX }) }
+
+    fn SetPanX(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.panX = value }) }
+
+    fn PanY(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.panY }) }
+
+    fn SetPanY(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.panY = value }) }
+
+    fn OverlayMask(self) samples.Singles { cells.Read(self.cell, fn(data retouchCanvasData) samples.Singles { data.overlayMask.Clone() }) }
+
+    fn SetOverlayMask(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.overlayMask = value.Clone() }) }
+
+    fn ShowOverlayMask(self) bool { cells.Read(self.cell, fn(data retouchCanvasData) bool { data.showOverlayMask }) }
+
+    fn SetShowOverlayMask(self, value bool) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.showOverlayMask = value }) }
+
+    fn Fitted(self) bool { cells.Read(self.cell, fn(data retouchCanvasData) bool { data.fitted }) }
+
+    fn SetFitted(self, value bool) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.fitted = value }) }
+
+    fn ViewTexture(self) Option<sit.Texture> { cells.Read(self.cell, fn(data retouchCanvasData) Option<sit.Texture> { data.viewTexture }) }
+
+    fn SetViewTexture(self, value Option<sit.Texture>) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewTexture = value }) }
+
+    fn ViewDirty(self) bool { cells.Read(self.cell, fn(data retouchCanvasData) bool { data.viewDirty }) }
+
+    fn SetViewDirty(self, value bool) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewDirty = value }) }
+
+    fn ViewW(self) i32 { cells.Read(self.cell, fn(data retouchCanvasData) i32 { data.viewW }) }
+
+    fn SetViewW(self, value i32) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewW = value }) }
+
+    fn ViewH(self) i32 { cells.Read(self.cell, fn(data retouchCanvasData) i32 { data.viewH }) }
+
+    fn SetViewH(self, value i32) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewH = value }) }
+
+    fn ViewX(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.viewX }) }
+
+    fn SetViewX(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewX = value }) }
+
+    fn ViewY(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.viewY }) }
+
+    fn SetViewY(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.viewY = value }) }
+
+    fn EncodeLut(self) values.Octets { cells.Read(self.cell, fn(data retouchCanvasData) values.Octets { data.encodeLut.Clone() }) }
+
+    fn SetEncodeLut(self, value values.Octets) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.encodeLut = value.Clone() }) }
+
+    fn Panning(self) bool { cells.Read(self.cell, fn(data retouchCanvasData) bool { data.panning }) }
+
+    fn SetPanning(self, value bool) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.panning = value }) }
+
+    fn PanStartX(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.panStartX }) }
+
+    fn SetPanStartX(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.panStartX = value }) }
+
+    fn PanStartY(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.panStartY }) }
+
+    fn SetPanStartY(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.panStartY = value }) }
+
+    fn DragOriginX(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.dragOriginX }) }
+
+    fn SetDragOriginX(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.dragOriginX = value }) }
+
+    fn DragOriginY(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.dragOriginY }) }
+
+    fn SetDragOriginY(self, value f64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.dragOriginY = value }) }
+
+    fn SpaceDown(self) bool { cells.Read(self.cell, fn(data retouchCanvasData) bool { data.spaceDown }) }
+
+    fn SetSpaceDown(self, value bool) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.spaceDown = value }) }
+
+    fn Dragging(self) bool { cells.Read(self.cell, fn(data retouchCanvasData) bool { data.dragging }) }
+
+    fn SetDragging(self, value bool) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.dragging = value }) }
+
+    fn ChangedHandler(self) u64 { cells.Read(self.cell, fn(data retouchCanvasData) u64 { data.changedHandler }) }
+
+    fn SetChangedHandler(self, value u64) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.changedHandler = value }) }
+
+    fn AntsPhase(self) i32 { cells.Read(self.cell, fn(data retouchCanvasData) i32 { data.antsPhase }) }
+
+    fn SetAntsPhase(self, value i32) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.antsPhase = value }) }
+
+    fn Doc(self) model.RetouchDocument { cells.Read(self.cell, fn(data retouchCanvasData) model.RetouchDocument { data.doc.Clone() }) }
+
+    fn SetDoc(self, value model.RetouchDocument) void { self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.doc = value.Clone() }) }
+
+    fn Zoom(self) f64 { cells.Read(self.cell, fn(data retouchCanvasData) f64 { data.zoom }) }
+
+    fn SetZoom(self, value f64) void {
+        if self.Zoom() == value return
+        self.cell.Edit(fn(&data retouchCanvasData) void capture(value) { data.zoom = value })
+        self.EmitNotice("zoom")
+    }
+
+    fn OnPointerPressed(self, $handler fn(f64, f64, u32, u32) void) u64 { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerPressed> { data.pointerPressedEvent.Clone() }).Connect(fn(value retouchCanvasPointerPressed) void capture($handler) { handler(value.x, value.y, value.button, value.stateValue) }) }
+
+    fn EmitPointerPressed(self, x f64, y f64, button u32, stateValue u32) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerPressed> { data.pointerPressedEvent.Clone() }).Emit(retouchCanvasPointerPressed { x = x y = y button = button stateValue = stateValue }) }
+
+    fn ForgetPointerPressed(self, id u64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerPressed> { data.pointerPressedEvent.Clone() }).Disconnect(id) }
+
+    fn OnPointerDragged(self, $handler fn(f64, f64, u32) void) u64 { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerDragged> { data.pointerDraggedEvent.Clone() }).Connect(fn(value retouchCanvasPointerDragged) void capture($handler) { handler(value.x, value.y, value.stateValue) }) }
+
+    fn EmitPointerDragged(self, x f64, y f64, stateValue u32) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerDragged> { data.pointerDraggedEvent.Clone() }).Emit(retouchCanvasPointerDragged { x = x y = y stateValue = stateValue }) }
+
+    fn ForgetPointerDragged(self, id u64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerDragged> { data.pointerDraggedEvent.Clone() }).Disconnect(id) }
+
+    fn OnPointerReleased(self, $handler fn(f64, f64, u32) void) u64 { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerReleased> { data.pointerReleasedEvent.Clone() }).Connect(fn(value retouchCanvasPointerReleased) void capture($handler) { handler(value.x, value.y, value.stateValue) }) }
+
+    fn EmitPointerReleased(self, x f64, y f64, stateValue u32) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerReleased> { data.pointerReleasedEvent.Clone() }).Emit(retouchCanvasPointerReleased { x = x y = y stateValue = stateValue }) }
+
+    fn ForgetPointerReleased(self, id u64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerReleased> { data.pointerReleasedEvent.Clone() }).Disconnect(id) }
+
+    fn OnPointerMoved(self, $handler fn(f64, f64) void) u64 { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerMoved> { data.pointerMovedEvent.Clone() }).Connect(fn(value retouchCanvasPointerMoved) void capture($handler) { handler(value.x, value.y) }) }
+
+    fn EmitPointerMoved(self, x f64, y f64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerMoved> { data.pointerMovedEvent.Clone() }).Emit(retouchCanvasPointerMoved { x = x y = y }) }
+
+    fn ForgetPointerMoved(self, id u64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerMoved> { data.pointerMovedEvent.Clone() }).Disconnect(id) }
+
+    fn OnDrawOverlay(self, $handler fn(sit.Canvas) void) u64 { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<sit.Canvas> { data.drawOverlayEvent.Clone() }).Connect($handler) }
+
+    fn EmitDrawOverlay(self, cr sit.Canvas) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<sit.Canvas> { data.drawOverlayEvent.Clone() }).Emit(cr) }
+
+    fn ForgetDrawOverlay(self, id u64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<sit.Canvas> { data.drawOverlayEvent.Clone() }).Disconnect(id) }
+
+    fn OnZoomChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<bool> { data.zoomChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitZoomChanged(self) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<bool> { data.zoomChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetZoomChanged(self, id u64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<bool> { data.zoomChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerPressed> { data.pointerPressedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerDragged> { data.pointerDraggedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerReleased> { data.pointerReleasedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<retouchCanvasPointerMoved> { data.pointerMovedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<sit.Canvas> { data.drawOverlayEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<bool> { data.zoomChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data retouchCanvasData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn SetDocument(self, d model.RetouchDocument) void {
+        if !self.Doc().IsNull() && self.ChangedHandler() != 0 {
+            self.Doc().DisconnectHandler(self.ChangedHandler())
+        }
+        self.SetDoc(d.Clone())
+        self.SetChangedHandler(0)
+        if !self.Doc().IsNull() {
+            const owner = self.Clone()
+            self.SetChangedHandler(self.Doc().OnChanged(fn(x i32, y i32, w i32, h i32) void capture($owner) {
+                owner.Invalidate()
+            }))
+        }
+        self.SetFitted(true)
+        self.Invalidate()
+    }
+
+    fn Invalidate(self) void {
+        self.SetViewDirty(true)
+        self.base.QueueDraw()
+    }
+
+    fn ToDoc(self, x f64, y f64, &dx f64, &dy f64) void {
+        dx = (x - self.PanX()) / self.Zoom()
+        dy = (y - self.PanY()) / self.Zoom()
+    }
+
+    fn ToView(self, dx f64, dy f64, &x f64, &y f64) void {
+        x = dx * self.Zoom() + self.PanX()
+        y = dy * self.Zoom() + self.PanY()
+    }
+
+    fn Fit(self) void {
+        self.SetFitted(true)
+        self.ApplyFit()
+        self.Invalidate()
+        self.EmitZoomChanged()
+    }
+
+    fn ApplyFit(self) void {
+        if self.Doc().IsNull() return
+        const aw = numeric.Max(1.0, f64.From(self.base.GetWidth() - 48))
+        const ah = numeric.Max(1.0, f64.From(self.base.GetHeight() - 140))
+        self.SetZoom(numeric.Min(aw / f64.From(self.Doc().Width()), ah / f64.From(self.Doc().Height())))
+        if self.Zoom() > 1.0 {
+            self.SetZoom(1.0)
+        }
+        self.SetPanX((f64.From(self.base.GetWidth()) - f64.From(self.Doc().Width()) * self.Zoom()) / 2.0)
+        self.SetPanY(56.0 + (f64.From(self.base.GetHeight() - 140) - f64.From(self.Doc().Height()) * self.Zoom()) / 2.0)
+    }
+
+    fn ZoomAt(self, z f64, px f64, py f64) void {
+        var z2 = z
+        if self.Doc().IsNull() return
+        z2 = numeric.Clamp(z2, 0.02, 32.0)
+        const dx = (px - self.PanX()) / self.Zoom()
+        const dy = (py - self.PanY()) / self.Zoom()
+        self.SetZoom(z2)
+        self.SetPanX(px - dx * self.Zoom())
+        self.SetPanY(py - dy * self.Zoom())
+        self.SetFitted(false)
+        self.Invalidate()
+        self.EmitZoomChanged()
+    }
+
+    fn ApplyZoom(self, z f64) void {
+        self.ZoomAt(z, f64.From(self.base.GetWidth()) / 2.0, f64.From(self.base.GetHeight()) / 2.0)
+    }
+
+    fn SizeAllocate(self, width i32, height i32, baseline i32) void {
+        unported("retouch_retouch_canvas:215", "SizeAllocate wants x i32, y i32, width i32, height i32, baseline i32")
+        if self.Fitted() {
+            const before = self.Zoom()
+            self.ApplyFit()
+            if before != self.Zoom() {
+                const owner = self.Clone()
+                discard sit.AddIdle(200, fn() bool capture($owner) {
+                    owner.EmitZoomChanged()
+                    return false
+                })
+            }
+        }
+        self.SetViewDirty(true)
+    }
+
+    fn RebuildView(self) void {
+        self.SetViewDirty(false)
+        self.SetViewTexture(.None)
+        if self.Doc().IsNull() return
+        const x0 = numeric.Max(0.0, self.PanX())
+        const y0 = numeric.Max(0.0, self.PanY())
+        const x1 = numeric.Min(f64.From(self.base.GetWidth()), self.PanX() + f64.From(self.Doc().Width()) * self.Zoom())
+        const y1 = numeric.Min(f64.From(self.base.GetHeight()), self.PanY() + f64.From(self.Doc().Height()) * self.Zoom())
+        const w = values.IntOfF64(numeric.Ceil(x1)) - values.IntOfF64(numeric.Floor(x0))
+        const h = values.IntOfF64(numeric.Ceil(y1)) - values.IntOfF64(numeric.Floor(y0))
+        if w <= 0 || h <= 0 return
+        const scale = self.base.GetScaleFactor()
+        self.SetViewX(numeric.Floor(x0))
+        self.SetViewY(numeric.Floor(y0))
+        self.SetViewW(w * scale)
+        self.SetViewH(h * scale)
+        const px = values.NewOctets(values.IntOfU64(values.MulU64(values.MulU64(values.UlongOfI32(self.ViewW()), values.UlongOfI32(self.ViewH())), 4)))
+        const comp = self.Doc().Composite()
+        const m = model.ToSrgbMatrix()
+        const m0 = values.Single(m.At(0))
+        const m1 = values.Single(m.At(1))
+        const m2 = values.Single(m.At(2))
+        const m3 = values.Single(m.At(3))
+        const m4 = values.Single(m.At(4))
+        const m5 = values.Single(m.At(5))
+        const m6 = values.Single(m.At(6))
+        const m7 = values.Single(m.At(7))
+        const m8 = values.Single(m.At(8))
+        const inv = 1.0 / (self.Zoom() * f64.From(scale))
+        const samplesValue = 1 if self.Zoom() * f64.From(scale) >= 1.0 else numeric.MinInt(4, values.IntOfF64(numeric.Ceil(inv)))
+        const dw = self.Doc().Width()
+        const dh = self.Doc().Height()
+        const sel = self.Doc().Selection().Copy()
+        const ovl = (self.OverlayMask() if self.ShowOverlayMask() else samples.NoSingles()).Copy()
+        const phase = self.AntsPhase()
+        const lut = self.EncodeLut()
+        const ox = self.ViewX() - self.PanX()
+        const oy = self.ViewY() - self.PanY()
+        const vw = self.ViewW()
+        const owner = self.Clone()
+        const comp2 = comp.Clone()
+        const ovl2 = ovl.Clone()
+        const px2 = px.Clone()
+        const lut2 = lut.Clone()
+        const sel2 = sel.Clone()
+        rasters.Range(self.ViewH(), rasters.NewRangeFunc(fn(start i32, end i32) void capture(vw, ox, scale, $owner, oy, samplesValue, inv, dw, dh, $comp2, m0, m1, m2, m3, m4, m5, m6, m7, m8, $ovl2, $px2, $lut2, $sel2, phase) {
+            for ty in range(start, end, 1) {
+                for tx in range(0, vw, 1) {
+                    const dxs = (ox + (f64.From(tx) + 0.5) / f64.From(scale)) / owner.Zoom()
+                    const dys = (oy + (f64.From(ty) + 0.5) / f64.From(scale)) / owner.Zoom()
+                    var r = 0.0
+                    var g = 0.0
+                    var b = 0.0
+                    var a = 0.0
+                    var n = 0
+                    for sy in range(0, samplesValue, 1) {
+                        for sx in range(0, samplesValue, 1) {
+                            const ix = values.IntOfF64(dxs + (f64.From(sx) - f64.From(samplesValue - 1) / 2.0) * inv)
+                            const iy = values.IntOfF64(dys + (f64.From(sy) - f64.From(samplesValue - 1) / 2.0) * inv)
+                            if ix < 0 || iy < 0 || ix >= dw || iy >= dh continue
+                            const i = comp2.Offset(ix, iy)
+                            const ca = comp2.Data().At(values.IntOfU64(values.AddU64(i, 3)))
+                            r = values.Single(r + values.Single(comp2.Data().At(values.IntOfU64(i)) * ca))
+                            g = values.Single(g + values.Single(comp2.Data().At(values.IntOfU64(values.AddU64(i, 1))) * ca))
+                            b = values.Single(b + values.Single(comp2.Data().At(values.IntOfU64(values.AddU64(i, 2))) * ca))
+                            a = values.Single(a + ca)
+                            n += 1
+                        }
+                    }
+                    if n > 0 {
+                        r = values.Single(r / f64.From(n))
+                        g = values.Single(g / f64.From(n))
+                        b = values.Single(b / f64.From(n))
+                        a = values.Single(a / f64.From(n))
+                    }
+                    var lr = values.Single(values.Single(values.Single(m0 * r) + values.Single(m1 * g)) + values.Single(m2 * b))
+                    var lg = values.Single(values.Single(values.Single(m3 * r) + values.Single(m4 * g)) + values.Single(m5 * b))
+                    var lb = values.Single(values.Single(values.Single(m6 * r) + values.Single(m7 * g)) + values.Single(m8 * b))
+                    const cx = values.IntOfF64(dxs)
+                    const cy = values.IntOfF64(dys)
+                    const check = ((values.IntOfF64((ox * f64.From(scale) + f64.From(tx)) / 8.0) + values.IntOfF64((oy * f64.From(scale) + f64.From(ty)) / 8.0)) & 1) == 0
+                    const bg = 0.800000011920929 if check else 0.6000000238418579
+                    lr = values.Single(lr + values.Single(bg * values.Single(1.0 - a)))
+                    lg = values.Single(lg + values.Single(bg * values.Single(1.0 - a)))
+                    lb = values.Single(lb + values.Single(bg * values.Single(1.0 - a)))
+                    if !ovl2.IsNull() && cx >= 0 && cy >= 0 && cx < dw && cy < dh {
+                        const mv = values.Single(1.0 - ovl2.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(cy), values.UlongOfI32(dw)), values.UlongOfI32(cx)))))
+                        lr = values.Single(values.Single(lr * values.Single(1.0 - values.Single(mv * 0.5))) + values.Single(values.Single(0.8999999761581421 * mv) * 0.5))
+                        lg = values.Single(lg * values.Single(1.0 - values.Single(mv * 0.5)))
+                        lb = values.Single(lb * values.Single(1.0 - values.Single(mv * 0.5)))
+                    }
+                    const o = values.MulU64(values.AddU64(values.MulU64(values.UlongOfI32(ty), values.UlongOfI32(vw)), values.UlongOfI32(tx)), 4)
+                    px2.Set(values.IntOfU64(o), lut2.At(values.IntOfF64(values.Single(numeric.Clamp(lr, 0.0, 1.0) * 4095.0))))
+                    px2.Set(values.IntOfU64(values.AddU64(o, 1)), lut2.At(values.IntOfF64(values.Single(numeric.Clamp(lg, 0.0, 1.0) * 4095.0))))
+                    px2.Set(values.IntOfU64(values.AddU64(o, 2)), lut2.At(values.IntOfF64(values.Single(numeric.Clamp(lb, 0.0, 1.0) * 4095.0))))
+                    px2.Set(values.IntOfU64(values.AddU64(o, 3)), 255)
+                    if !sel2.IsNull() && cx >= 0 && cy >= 0 && cx < dw && cy < dh {
+                        const inside = sel2.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(cy), values.UlongOfI32(dw)), values.UlongOfI32(cx)))) >= 0.5
+                        const nx = values.IntOfF64((ox + (f64.From(tx) + 1.5) / f64.From(scale)) / owner.Zoom())
+                        const ny = values.IntOfF64((oy + (f64.From(ty) + 1.5) / f64.From(scale)) / owner.Zoom())
+                        var edge = false
+                        if nx != cx && nx < dw {
+                            edge = sel2.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(cy), values.UlongOfI32(dw)), values.UlongOfI32(nx)))) >= 0.5 != inside
+                        }
+                        if !edge && ny != cy && ny < dh {
+                            edge = sel2.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(ny), values.UlongOfI32(dw)), values.UlongOfI32(cx)))) >= 0.5 != inside
+                        }
+                        if edge {
+                            const v u8 = 0 if (((tx + ty + phase) / 4) & 1) == 0 else 255
+                            px2.Set(values.IntOfU64(o), v)
+                            px2.Set(values.IntOfU64(values.AddU64(o, 1)), v)
+                            px2.Set(values.IntOfU64(values.AddU64(o, 2)), v)
+                        }
+                    }
+                }
+            }
+        }), 4)
+        self.SetViewTexture(.Some(sit.NewMemoryTexture(self.ViewW(), self.ViewH(), sit.MemoryFormat.R8G8B8A8, px.Copy().ToBytes(), values.UlongOfI32(self.ViewW() * 4))))
+    }
+
+    fn Snapshot(self, snapshot sit.Snapshot) void {
+        if self.Doc().IsNull() return
+        if self.ViewDirty() {
+            self.RebuildView()
+        }
+        if !self.ViewTexture().IsNone() {
+            var rect = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+            const scale = self.base.GetScaleFactor()
+            rect = sit.WidgetBounds { X = values.Single(self.ViewX()) Y = values.Single(self.ViewY()) Width = values.Single(f64.From(self.ViewW()) / f64.From(scale)) Height = values.Single(f64.From(self.ViewH()) / f64.From(scale)) }
+            snapshot.AppendScaledTexture(values.Must(self.ViewTexture()), sit.CanvasFilter.Bilinear, rect.X, rect.Y, rect.Width, rect.Height)
+        }
+        var bounds = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 }
+        bounds = sit.WidgetBounds { X = 0.0 Y = 0.0 Width = f64.From(self.base.GetWidth()) Height = f64.From(self.base.GetHeight()) }
+        const drawn = self.Clone()
+        snapshot.AppendCairo(bounds.X, bounds.Y, bounds.Width, bounds.Height, fn(cr sit.Canvas) void capture(drawn) {
+            drawn.EmitDrawOverlay(cr)
+        })
+    }
+}
+
+fn NoRetouchCanvas() RetouchCanvas { RetouchCanvas { base = sit.NoWidget() cell = cells.NullCell<retouchCanvasData>() } }
+
+fn retouchCanvasFields() retouchCanvasData {
+
+    retouchCanvasData {
+        panX = 0.0
+        panY = 0.0
+        overlayMask = samples.NoSingles()
+        showOverlayMask = false
+        fitted = true
+        viewTexture = .None
+        viewDirty = true
+        viewW = 0
+        viewH = 0
+        viewX = 0.0
+        viewY = 0.0
+        encodeLut = values.NoOctets()
+        panning = false
+        panStartX = 0.0
+        panStartY = 0.0
+        dragOriginX = 0.0
+        dragOriginY = 0.0
+        spaceDown = false
+        dragging = false
+        changedHandler = 0
+        antsPhase = 0
+        doc = model.NoRetouchDocument()
+        zoom = 1.0
+        pointerPressedEvent = cells.NewSignal<retouchCanvasPointerPressed>()
+        pointerDraggedEvent = cells.NewSignal<retouchCanvasPointerDragged>()
+        pointerReleasedEvent = cells.NewSignal<retouchCanvasPointerReleased>()
+        pointerMovedEvent = cells.NewSignal<retouchCanvasPointerMoved>()
+        drawOverlayEvent = cells.NewSignal<sit.Canvas>()
+        zoomChangedEvent = cells.NewSignal<bool>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshRetouchCanvas() RetouchCanvas {
+    const base = sit.NewCustomWidget("widget").AsWidget()
+    RetouchCanvas { base = base cell = cells.NewCell(retouchCanvasFields()) }
+}
+
+fn NewRetouchCanvas() RetouchCanvas {
+    const made = freshRetouchCanvas()
+    wireRetouchCanvas(made)
+    made.base.SetHexpand(true)
+    made.base.SetVexpand(true)
+    made.base.SetFocusable(true)
+    made.base.AddCssClass("photo-edit-canvas")
+    const lut = values.NewOctets(4096)
+    for i in range(0, 4096, 1) {
+        lut.Set(i, rasters.EncodeByte(values.Single(f64.From(i) / 4095.0)))
+    }
+    made.SetEncodeLut(lut.Copy())
+    const drag = sit.NewGestureDrag()
+    drag.SetButton(0)
+    const owner = made.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($owner, drag) {
+        discard owner.base.GrabFocus()
+        const button = drag.GetCurrentButton()
+        const stateValue = drag.GetCurrentEventState()
+        if button == 2 || owner.SpaceDown() {
+            owner.SetPanning(true)
+            owner.SetPanStartX(owner.PanX())
+            owner.SetPanStartY(owner.PanY())
+            owner.SetDragOriginX(x)
+            owner.SetDragOriginY(y)
+            owner.base.SetCursorFromName("grabbing")
+            return
+        }
+        owner.SetDragging(true)
+        var dx = 0.0
+        var dy = 0.0
+        owner.ToDoc(x, y, &dx, &dy)
+        owner.EmitPointerPressed(dx, dy, button, stateValue)
+    })
+    const owner2 = made.Clone()
+    discard drag.OnDragUpdate(fn(ox f64, oy f64) void capture(drag, $owner2) {
+        var sx = 0.0
+        var sy = 0.0
+        const found = drag.GetStartPoint()
+        match found {
+            Some(place): {
+                sx = place[0]
+                sy = place[1]
+            }
+            None: {}
+        }
+        discard (!found.IsNone())
+        if owner2.Panning() {
+            owner2.SetPanX(owner2.PanStartX() + ox)
+            owner2.SetPanY(owner2.PanStartY() + oy)
+            owner2.SetFitted(false)
+            owner2.SetViewDirty(true)
+            owner2.base.QueueDraw()
+            return
+        }
+        if !owner2.Dragging() return
+        var dx = 0.0
+        var dy = 0.0
+        owner2.ToDoc(sx + ox, sy + oy, &dx, &dy)
+        owner2.EmitPointerDragged(dx, dy, drag.GetCurrentEventState())
+    })
+    const owner3 = made.Clone()
+    discard drag.OnDragEnd(fn(ox f64, oy f64) void capture(drag, $owner3) {
+        var sx = 0.0
+        var sy = 0.0
+        const found = drag.GetStartPoint()
+        match found {
+            Some(place): {
+                sx = place[0]
+                sy = place[1]
+            }
+            None: {}
+        }
+        discard (!found.IsNone())
+        if owner3.Panning() {
+            owner3.SetPanning(false)
+            owner3.base.SetCursorFromName(cells.OrEmpty(.Some("grab") if owner3.SpaceDown() else .None))
+            return
+        }
+        if !owner3.Dragging() return
+        owner3.SetDragging(false)
+        var dx = 0.0
+        var dy = 0.0
+        owner3.ToDoc(sx + ox, sy + oy, &dx, &dy)
+        owner3.EmitPointerReleased(dx, dy, drag.GetCurrentEventState())
+    })
+    made.base.AddController(drag)
+    const motion = sit.NewEventControllerMotion()
+    const owner4 = made.Clone()
+    discard motion.OnMotion(fn(x f64, y f64) void capture($owner4) {
+        var dx = 0.0
+        var dy = 0.0
+        owner4.ToDoc(x, y, &dx, &dy)
+        owner4.EmitPointerMoved(dx, dy)
+    })
+    made.base.AddController(motion)
+    const scroll = sit.NewEventControllerScroll(sit.EventControllerScrollFlagsBothAxes())
+    const owner5 = made.Clone()
+    discard scroll.OnScroll(fn(dx f64, dy f64) bool capture(scroll, $owner5) {
+        const stateValue = scroll.GetCurrentEventState()
+        if (stateValue & sit.ModifierTypeControlMask()) != 0 {
+            const px = f64.From(owner5.base.GetWidth()) / 2.0
+            const py = f64.From(owner5.base.GetHeight()) / 2.0
+            owner5.ZoomAt(owner5.Zoom() * (1.15 if dy < 0.0 else 1.0 / 1.15), px, py)
+            return true
+        }
+        owner5.SetPanX(owner5.PanX() - dx * 40.0)
+        owner5.SetPanY(owner5.PanY() - dy * 40.0)
+        owner5.SetFitted(false)
+        owner5.SetViewDirty(true)
+        owner5.base.QueueDraw()
+        return true
+    })
+    made.base.AddController(scroll)
+    const pinch = sit.NewGestureZoom()
+    const pinchStart = values.NewRealVar(1.0)
+    const pinchStart2 = pinchStart.Clone()
+    const owner6 = made.Clone()
+    discard pinch.OnBegin(fn(valueValue sit.EventSequence) void capture($pinchStart2, $owner6) {
+        pinchStart2.Set(owner6.Zoom())
+    })
+    const owner7 = made.Clone()
+    const pinchStart3 = pinchStart.Clone()
+    discard pinch.OnScaleChanged(fn(s f64) void capture($owner7, $pinchStart3) {
+        owner7.ZoomAt(pinchStart3.Get() * s, f64.From(owner7.base.GetWidth()) / 2.0, f64.From(owner7.base.GetHeight()) / 2.0)
+    })
+    made.base.AddController(pinch)
+    const keys = sit.NewEventControllerKey()
+    const owner8 = made.Clone()
+    discard keys.OnKeyPressed(fn(keyval u32, code u32, stateValue u32) bool capture($owner8) {
+        if keyval == sit.Keyspace() {
+            owner8.SetSpaceDown(true)
+            owner8.base.SetCursorFromName("grab")
+            return true
+        }
+        return false
+    })
+    const owner9 = made.Clone()
+    discard keys.OnKeyReleased(fn(keyval u32, code u32, stateValue u32) void capture($owner9) {
+        if keyval == sit.Keyspace() {
+            owner9.SetSpaceDown(false)
+            owner9.base.SetCursorFromName("")
+        }
+    })
+    made.base.AddController(keys)
+    const owner10 = made.Clone()
+    discard sit.AddTimeout(0, 300, fn() bool capture($owner10) {
+        if !owner10.Doc().IsNull() && !owner10.Doc().Selection().IsNull() && owner10.base.GetMapped() {
+            owner10.SetAntsPhase((owner10.AntsPhase() + 1) % 8)
+            owner10.SetViewDirty(true)
+            owner10.base.QueueDraw()
+        }
+        return true
+    })
+    made
+}
+
+fn wireRetouchCanvas(made RetouchCanvas) void {
+    const host = made.base.AsCustomWidget() else { return }
+    const drawer = made.Clone()
+    host.OnDraw(fn(snapshot sit.Snapshot, _width i32, _height i32) void capture($drawer) { drawer.Snapshot(snapshot) })
+    const placing = made.Clone()
+    host.OnAllocate(fn(width i32, height i32, baseline i32) void capture($placing) { placing.SizeAllocate(width, height, baseline) })
+}

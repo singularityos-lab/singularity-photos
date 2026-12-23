@@ -1,0 +1,202 @@
+package photos
+
+import sinty
+import sinty.accountweb
+import sinty.appcore
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+struct oneDrivePhotosSourceData {
+    api String
+}
+
+struct OneDrivePhotosSource implements cells.Handle<OneDrivePhotosSource> {
+    base PhotoSource
+    cell cells.Cell<oneDrivePhotosSourceData>
+
+    fn Clone(self) OneDrivePhotosSource { OneDrivePhotosSource { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other OneDrivePhotosSource) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Api(self) String { cells.Read(self.cell, fn(data oneDrivePhotosSourceData) String { strings.Copy(data.api) }) }
+
+    fn SetApi(self, value String) void { self.cell.Edit(fn(&data oneDrivePhotosSourceData) void capture(value) { data.api = strings.Copy(value) }) }
+
+    fn Title(self) String {
+        return i18n.TrIn("singularity-photos", "OneDrive")
+    }
+
+    fn EmptyTitle(self) String {
+        return i18n.TrIn("singularity-photos", "No Photos in OneDrive")
+    }
+
+    fn EmptySubtitle(self) String {
+        return i18n.TrIn("singularity-photos", "No pictures in OneDrive")
+    }
+
+    fn CanReplace(self) bool {
+        return true
+    }
+
+    fn FixedViews(self) cells.List<PhotoAlbum> {
+        const roll = NewPhotoAlbum()
+        roll.SetIdValue(OneDrivePhotosSourceCameraRoll())
+        roll.SetTitle(i18n.TrIn("singularity-photos", "Camera Roll"))
+        const items = cells.Handles<PhotoAlbum>()
+        items.Add(roll.Clone())
+        return items.Clone()
+    }
+
+    fn PhotoOf(self, o jsondoc.Object) OnlinePhoto {
+        if o.HasMember("folder") || !o.HasMember("file") return NoOnlinePhoto()
+        const id = PhotoSourceMember(o, "id")
+        const name = PhotoSourceMember(o, "name")
+        const typeValue = PhotoSourceMember(o.GetObjectMember("file"), "mimeType")
+        if !o.HasMember("image") && !o.HasMember("photo") && !PhotoSourceIsImageType(typeValue, name) return NoOnlinePhoto()
+        var whenValue = platform.NoDateTime()
+        if o.HasMember("photo") && PhotoSourceMember(o.GetObjectMember("photo"), "takenDateTime") != "" {
+            whenValue = platform.DateTimeFromIso8601(PhotoSourceMember(o.GetObjectMember("photo"), "takenDateTime"), platform.NoTimeZone())
+        } else {
+            if PhotoSourceMember(o, "lastModifiedDateTime") != "" {
+                whenValue = platform.DateTimeFromIso8601(PhotoSourceMember(o, "lastModifiedDateTime"), platform.NoTimeZone())
+            }
+        }
+        const size i64 = o.GetIntMember("size") if o.HasMember("size") else 0
+        const p = NewOnlinePhoto(self.base, id, name, whenValue, size, self.base.FullFile(id, name))
+        p.SetContentType(strings.Copy(typeValue))
+        if o.HasMember("thumbnails") && o.GetArrayMember("thumbnails").GetLength() > 0 {
+            const set = o.GetArrayMember("thumbnails").GetObjectElement(0)
+            for sizeName in cells.TextsOf(["large", "medium", "small"]).Items() {
+                if set.HasMember(sizeName) && PhotoSourceMember(set.GetObjectMember(sizeName), "url") != "" {
+                    p.SetThumbUrl(PhotoSourceMember(set.GetObjectMember(sizeName), "url"))
+                    break
+                }
+            }
+        }
+        return p
+    }
+
+    fn Collect(self, first String, result cells.List<OnlinePhoto>, seen cells.Set<String>, cancellable streams.Cancellable, missingOk bool) Result<bool, values.Fault> {
+        var next Option<String> = .Some(strings.Copy(first))
+        var n = 0
+        while n < 50 && !next.IsNone() {
+            const got = self.base.Http().Send("GET", cells.OrEmpty(next), .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+            const response = got.Clone()
+            if missingOk && response.Status() == 404 return .Ok(true)
+            const done = accountweb.HttpClientCheck(response, "GET") else fault { return .Err(fault) }
+            discard done
+            const got2 = response.JsonObject() else fault { return .Err(fault) }
+            const root = got2.Clone()
+            if root.HasMember("value") {
+                for node in root.GetArrayMember("value").GetElements().Items() {
+                    const p = self.PhotoOf(node.GetObject())
+                    if p.IsNull() || seen.Has(p.RemoteId()) continue
+                    discard seen.Add(p.RemoteId())
+                    result.Add(p.Clone())
+                }
+            }
+            next = .Some(root.GetStringMember("@odata.nextLink")) if root.HasMember("@odata.nextLink") else .None
+            n += 1
+        }
+        .Ok(true)
+    }
+
+    fn List(self, viewValue String, cancellable streams.Cancellable) Result<cells.List<OnlinePhoto>, values.Fault> {
+        const result = cells.Handles<OnlinePhoto>()
+        const seen = cells.TextSet()
+        const done = self.Collect(self.Api() + "me/drive/special/cameraroll/children?$expand=thumbnails&$top=200", result, seen, cancellable, true) else fault { return .Err(fault) }
+        discard done
+        if viewValue == OneDrivePhotosSourceCameraRoll() return .Ok(result)
+        for ext in cells.TextsOf(["jpg", "jpeg", "png", "heic", "webp", "gif"]).Items() {
+            const q = platform.UriEscape("search(q='." + ext + "')", "()'=", false)
+            const done2 = self.Collect(self.Api() + "me/drive/root/" + q + "?$expand=thumbnails&$top=200", result, seen, cancellable, false) else fault { return .Err(fault) }
+            discard done2
+        }
+        return .Ok(result)
+    }
+
+    fn Albums(self, cancellable streams.Cancellable) Result<cells.List<PhotoAlbum>, values.Fault> {
+        return .Ok(cells.Handles<PhotoAlbum>())
+    }
+
+    fn Upload(self, local platform.File, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        var data = values.NoOctets()
+        const got = appcore.LoadContentsAsync(local) else fault { return .Err(fault) }
+        data = got
+        const url = self.Api() + "me/drive/special/cameraroll:/" + platform.UriEscape(cells.OrEmpty(local.GetBasename()), "", false) + ":/content?@microsoft.graph.conflictBehavior=rename"
+        const got2 = self.base.Http().SendOk("PUT", url, .Some(PhotoSourceContentTypeOf(local)), data.Copy(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn UploadNamed(self, local platform.File, remoteName String, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        var data = values.NoOctets()
+        const got = appcore.LoadContentsAsync(local) else fault { return .Err(fault) }
+        data = got
+        const url = self.Api() + "me/drive/special/cameraroll:/" + platform.UriEscape(remoteName, "", false) + ":/content?@microsoft.graph.conflictBehavior=" + ("replace" if replaceValue else "fail")
+        const got2 = self.base.Http().SendOk("PUT", url, .Some(PhotoSourceContentTypeOf(local)), data.Copy(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+        return .Ok(strings.Copy(remoteName))
+    }
+
+    fn FetchThumbnail(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        var url = photo.ThumbUrl()
+        if url == "" {
+            const got = self.base.Http().SendOk("GET", self.Api() + "me/drive/items/" + platform.UriEscape(photo.RemoteId(), "", false) + "/thumbnails", .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
+            const got2 = got.JsonObject() else fault { return .Err(fault) }
+            const root = got2.Clone()
+            if root.HasMember("value") && root.GetArrayMember("value").GetLength() > 0 {
+                const set = root.GetArrayMember("value").GetObjectElement(0)
+                if set.HasMember("large") {
+                    url = PhotoSourceMember(set.GetObjectMember("large"), "url")
+                }
+            }
+        }
+        if url == "" {
+            const got = self.FetchMedia(photo, cancellable) else fault { return .Err(fault) }
+            return .Ok(got.Clone())
+        }
+        const got = self.base.GetPlain(url, cancellable) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn FetchMedia(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.base.GetAuthorized(self.Api() + "me/drive/items/" + platform.UriEscape(photo.RemoteId(), "", false) + "/content", cancellable) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+}
+
+fn NoOneDrivePhotosSource() OneDrivePhotosSource { OneDrivePhotosSource { base = NoPhotoSource() cell = cells.NullCell<oneDrivePhotosSourceData>() } }
+
+fn oneDrivePhotosSourceFields() oneDrivePhotosSourceData {
+
+    oneDrivePhotosSourceData {
+        api = ""
+    }
+}
+
+fn freshOneDrivePhotosSource() OneDrivePhotosSource {
+    const cell0 = cells.NewCell(oneDrivePhotosSourceFields())
+    OneDrivePhotosSource { base = PhotoSource { cell = cells.NewCell(photoSourceFields()) sort = .OneDrivePhotosSource(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewOneDrivePhotosSource(account sinty.Account) OneDrivePhotosSource {
+    const made = freshOneDrivePhotosSource()
+    made.base.SetAccount(account)
+    made.base.SetHttp(accountweb.NewHttpClient(made.base.Account(), sinty.AccountsCapability.Photos))
+    made.base.SetPlain(appcore.NewHttpSession())
+    made.base.Plain().SetUserAgent("Singularity/1.0")
+    made.base.Plain().SetTimeout(60)
+    const root = cells.Or(account.GetEndpoint("graph"), "https://graph.microsoft.com/v1.0/")
+    made.SetApi(strings.Copy(root) if strings.EndsWith(root, "/") else root + "/")
+    made
+}
+
+fn OneDrivePhotosSourceCameraRoll() String { "cameraroll" }

@@ -1,0 +1,879 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct facesChangedData {
+    run fn() void
+}
+
+struct FacesChanged implements cells.Handle<FacesChanged> {
+    cell cells.Cell<facesChangedData>
+
+    fn Clone(self) FacesChanged { FacesChanged { cell = self.cell.Clone() } }
+
+    fn Same(self, other FacesChanged) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) void { self.cell.With(fn(data facesChangedData) void { runFacesChanged(data.run) }) }
+}
+
+fn NoFacesChanged() FacesChanged { FacesChanged { cell = cells.NullCell<facesChangedData>() } }
+
+fn NewFacesChanged($run fn() void) FacesChanged { FacesChanged { cell = cells.NewCell<facesChangedData>(facesChangedData { run = run }) } }
+
+fn runFacesChanged(call fn() void) void { call() }
+
+struct faceScanResultData {
+    photoId i64
+    boxes cells.List<model.FaceBox>
+    descriptors cells.List<FloatBox>
+}
+
+struct FaceScanResult implements cells.Handle<FaceScanResult> {
+    cell cells.Cell<faceScanResultData>
+
+    fn Clone(self) FaceScanResult { FaceScanResult { cell = self.cell.Clone() } }
+
+    fn Same(self, other FaceScanResult) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn PhotoId(self) i64 { cells.Read(self.cell, fn(data faceScanResultData) i64 { data.photoId }) }
+
+    fn SetPhotoId(self, value i64) void { self.cell.Edit(fn(&data faceScanResultData) void capture(value) { data.photoId = value }) }
+
+    fn Boxes(self) cells.List<model.FaceBox> { cells.Read(self.cell, fn(data faceScanResultData) cells.List<model.FaceBox> { data.boxes.Clone() }) }
+
+    fn SetBoxes(self, value cells.List<model.FaceBox>) void { self.cell.Edit(fn(&data faceScanResultData) void capture(value) { data.boxes = value.Clone() }) }
+
+    fn Descriptors(self) cells.List<FloatBox> { cells.Read(self.cell, fn(data faceScanResultData) cells.List<FloatBox> { data.descriptors.Clone() }) }
+
+    fn SetDescriptors(self, value cells.List<FloatBox>) void { self.cell.Edit(fn(&data faceScanResultData) void capture(value) { data.descriptors = value.Clone() }) }
+}
+
+fn NoFaceScanResult() FaceScanResult { FaceScanResult { cell = cells.NullCell<faceScanResultData>() } }
+
+fn faceScanResultFields() faceScanResultData {
+
+    faceScanResultData {
+        photoId = 0
+        boxes = cells.NewList<model.FaceBox>(fn(value model.FaceBox) model.FaceBox { value }, fn(left model.FaceBox, right model.FaceBox) bool { false })
+        descriptors = cells.Handles<FloatBox>()
+    }
+}
+
+fn freshFaceScanResult() FaceScanResult {
+
+    FaceScanResult { cell = cells.NewCell(faceScanResultFields()) }
+}
+
+fn NewFaceScanResult() FaceScanResult {
+    const made = freshFaceScanResult()
+    made
+}
+
+struct floatBoxData {
+    values samples.Singles
+}
+
+struct FloatBox implements cells.Handle<FloatBox> {
+    cell cells.Cell<floatBoxData>
+
+    fn Clone(self) FloatBox { FloatBox { cell = self.cell.Clone() } }
+
+    fn Same(self, other FloatBox) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Values(self) samples.Singles { cells.Read(self.cell, fn(data floatBoxData) samples.Singles { data.values.Clone() }) }
+
+    fn SetValues(self, value samples.Singles) void { self.cell.Edit(fn(&data floatBoxData) void capture(value) { data.values = value.Clone() }) }
+}
+
+fn NoFloatBox() FloatBox { FloatBox { cell = cells.NullCell<floatBoxData>() } }
+
+fn floatBoxFields() floatBoxData {
+
+    floatBoxData {
+        values = samples.NoSingles()
+    }
+}
+
+fn freshFloatBox() FloatBox {
+
+    FloatBox { cell = cells.NewCell(floatBoxFields()) }
+}
+
+fn NewFloatBox() FloatBox {
+    const made = freshFloatBox()
+    made
+}
+
+struct peopleViewData {
+    flow Option<sit.FlowBox>
+    status Option<sit.Label>
+    scanBtn Option<sit.Button>
+    spinner Option<sit.Spinner>
+    empty Option<sinty.WelcomePage>
+    bar Option<sit.Box>
+    scanning bool
+    cancel streams.Cancellable
+    catalog Catalog
+    personActivatedEvent cells.Signal<PersonRecord>
+    messageEvent cells.Signal<String>
+    collectionCreatedEvent cells.Signal<CollectionRecord>
+}
+
+struct PeopleView implements cells.Handle<PeopleView> {
+    native Option<sit.Box>
+    cell cells.Cell<peopleViewData>
+
+    fn Clone(self) PeopleView { PeopleView { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other PeopleView) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Flow(self) sit.FlowBox { cells.Read(self.cell, fn(data peopleViewData) sit.FlowBox { values.Must(data.flow) }) }
+
+    fn SetFlow(self, value sit.FlowBox) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.flow = .Some(value) }) }
+
+    fn Status(self) sit.Label { cells.Read(self.cell, fn(data peopleViewData) sit.Label { values.Must(data.status) }) }
+
+    fn SetStatus(self, value sit.Label) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.status = .Some(value) }) }
+
+    fn ScanBtn(self) sit.Button { cells.Read(self.cell, fn(data peopleViewData) sit.Button { values.Must(data.scanBtn) }) }
+
+    fn SetScanBtn(self, value sit.Button) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.scanBtn = .Some(value) }) }
+
+    fn Spinner(self) sit.Spinner { cells.Read(self.cell, fn(data peopleViewData) sit.Spinner { values.Must(data.spinner) }) }
+
+    fn SetSpinner(self, value sit.Spinner) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.spinner = .Some(value) }) }
+
+    fn Empty(self) sinty.WelcomePage { cells.Read(self.cell, fn(data peopleViewData) sinty.WelcomePage { values.Must(data.empty) }) }
+
+    fn SetEmpty(self, value sinty.WelcomePage) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.empty = .Some(value) }) }
+
+    fn Bar(self) sit.Box { cells.Read(self.cell, fn(data peopleViewData) sit.Box { values.Must(data.bar) }) }
+
+    fn SetBar(self, value sit.Box) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.bar = .Some(value) }) }
+
+    fn Scanning(self) bool { cells.Read(self.cell, fn(data peopleViewData) bool { data.scanning }) }
+
+    fn SetScanning(self, value bool) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.scanning = value }) }
+
+    fn Cancel(self) streams.Cancellable { cells.Read(self.cell, fn(data peopleViewData) streams.Cancellable { data.cancel.Clone() }) }
+
+    fn SetCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.cancel = value.Clone() }) }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data peopleViewData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data peopleViewData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn OnPersonActivated(self, $handler fn(PersonRecord) void) u64 { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<PersonRecord> { data.personActivatedEvent.Clone() }).Connect($handler) }
+
+    fn EmitPersonActivated(self, person PersonRecord) void { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<PersonRecord> { data.personActivatedEvent.Clone() }).Emit(person) }
+
+    fn ForgetPersonActivated(self, id u64) void { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<PersonRecord> { data.personActivatedEvent.Clone() }).Disconnect(id) }
+
+    fn OnMessage(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<String> { data.messageEvent.Clone() }).Connect($handler) }
+
+    fn EmitMessage(self, text String) void { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<String> { data.messageEvent.Clone() }).Emit(text) }
+
+    fn ForgetMessage(self, id u64) void { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id) }
+
+    fn OnCollectionCreated(self, $handler fn(CollectionRecord) void) u64 { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<CollectionRecord> { data.collectionCreatedEvent.Clone() }).Connect($handler) }
+
+    fn EmitCollectionCreated(self, collection CollectionRecord) void { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<CollectionRecord> { data.collectionCreatedEvent.Clone() }).Emit(collection) }
+
+    fn ForgetCollectionCreated(self, id u64) void { cells.Read(self.cell, fn(data peopleViewData) cells.Signal<CollectionRecord> { data.collectionCreatedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data peopleViewData) cells.Signal<PersonRecord> { data.personActivatedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data peopleViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data peopleViewData) cells.Signal<CollectionRecord> { data.collectionCreatedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn ToggleScan(self) void {
+        if self.Scanning() {
+            self.Stop()
+            return
+        }
+        self.Catalog().SetMeta("ui.people-enabled", "1")
+        self.Scan(false)
+    }
+
+    fn Refresh(self) void {
+        var c Option<sit.WidgetRef> = .None
+        while true {
+            c = self.Flow().GetFirstChild()
+            if !(!c.IsNone()) break
+            self.Flow().Remove(values.Must(c))
+        }
+        const counts = cells.LongMap<i32>(fn(value i32) i32 { value })
+        const sample = cells.LongMap<FaceRecord>(fn(value FaceRecord) FaceRecord { value.Clone() })
+        for f in self.Catalog().Faces().Values().Items() {
+            if f.PersonId() == 0 continue
+            counts.Set(f.PersonId(), (values.ValueOr<i32>(counts.Get(f.PersonId()), 0) if counts.Has(f.PersonId()) else 0) + 1)
+            if !sample.Has(f.PersonId()) {
+                sample.Set(f.PersonId(), f.Clone())
+            }
+        }
+        const people = cells.Handles<PersonRecord>()
+        for p in self.Catalog().People().Values().Items() {
+            if counts.Has(p.IdValue()) {
+                people.Add(p.Clone())
+            }
+        }
+        people.Sort(fn(a PersonRecord, b PersonRecord) i32 capture(counts) {
+            if (a.Name() == "") != (b.Name() == "") {
+                return 1 if a.Name() == "" else -1
+            }
+            return values.ValueOr<i32>(counts.Get(b.IdValue()), 0) - values.ValueOr<i32>(counts.Get(a.IdValue()), 0)
+        })
+        for p2 in people.Items() {
+            self.Flow().Append(self.Tile(p2, values.ValueOr<i32>(counts.Get(p2.IdValue()), 0), values.ValueOr<FaceRecord>(sample.Get(p2.IdValue()), NoFaceRecord())))
+        }
+        self.Empty().Root.SetVisible(people.Size() == 0 && !self.Scanning())
+        self.Bar().SetVisible(!self.Empty().Root.GetVisible())
+        var scanned = 0
+        var total = 0
+        for r in self.Catalog().Photos().Values().Items() {
+            if r.MasterId() != 0 || r.Kind() == "video" continue
+            total += 1
+            if self.Catalog().FacesScanned(r) {
+                scanned += 1
+            }
+        }
+        if !self.Scanning() {
+            self.Status().SetLabel(i18n.Fill1(i18n.TrNIn("singularity-photos", "%d person", "%d people", people.Size()), format.I32(people.Size())) + ", " + i18n.Fill2(i18n.TrIn("singularity-photos", "%d of %d photos scanned"), format.I32(scanned), format.I32(total)))
+        }
+    }
+
+    fn Tile(self, person PersonRecord, count i32, face FaceRecord) sit.WidgetRef {
+        const btn = sit.NewButton()
+        btn.AddCssClass("flat")
+        const box = sit.NewBox(sit.Orientation.Vertical, 6)
+        const pic = sit.NewImage()
+        pic.SetPixelSize(96)
+        pic.AddCssClass("photos-face")
+        pic.SetOverflow(sit.Overflow.Hidden)
+        pic.SetHalign(sit.Align.Center)
+        box.Append(pic)
+        const name = sit.NewLabel(person.Name() if person.Name() != "" else i18n.TrIn("singularity-photos", "Add Name"))
+        if person.Name() == "" {
+            name.AddCssClass("dim-label")
+        }
+        name.SetEllipsize(sit.EllipsizeMode.End)
+        name.SetMaxWidthChars(14)
+        box.Append(name)
+        const n = sit.NewLabel(i18n.Fill1(i18n.TrNIn("singularity-photos", "%d photo", "%d photos", count), format.I32(count)))
+        n.AddCssClass("caption")
+        n.AddCssClass("dim-label")
+        box.Append(n)
+        btn.SetChild(box)
+        const owner = self.Clone()
+        const person2 = person.Clone()
+        discard btn.OnClicked(fn() void capture($owner, $person2) {
+            owner.EmitPersonActivated(person2)
+        })
+        const ctx = sit.NewGestureClick()
+        ctx.SetButton(3)
+        const owner2 = self.Clone()
+        const person3 = person.Clone()
+        discard ctx.OnPressed(fn(np i32, x f64, y f64) void capture($owner2, btn, $person3) {
+            owner2.ShowMenu(btn.AsWidget(), person3, x, y)
+        })
+        btn.AddController(ctx)
+        self.LoadFace(pic, face)
+        return btn.AsWidget()
+    }
+
+    fn Enabled(self) bool {
+        return cells.IsText(self.Catalog().GetMeta("ui.people-enabled"), "1")
+    }
+
+    fn AutoScan(self) void {
+        if !self.Enabled() || self.Scanning() return
+        for r in self.Catalog().Photos().Values().Items() {
+            if r.MasterId() != 0 || r.Missing() || r.Kind() == "video" continue
+            if !self.Catalog().FacesScanned(r) {
+                self.Scan(true)
+                return
+            }
+        }
+    }
+
+    fn CreatePersonCollection(self, person PersonRecord) void {
+        const rules = NewSmartRules()
+        rules.Rules().Add(NewSmartRule("person", "is", person.Name()))
+        const c = self.Catalog().CreateCollection(person.Name(), "smart", 0, rules.ToJson())
+        self.EmitCollectionCreated(c)
+    }
+
+    fn ShowMenu(self, w sit.WidgetRef, person PersonRecord, x f64, y f64) void {
+        const menu = sinty.NewContextMenu(w)
+        const r = sit.Rectangle { X = 0 Y = 0 Width = 0 Height = 0 }
+        r.X = values.IntOfF64(x)
+        r.Y = values.IntOfF64(y)
+        r.Height = 1
+        r.Width = r.Height
+        menu.Popover.SetPointingTo(.Some(r))
+        const owner2 = self.Clone()
+        const person3 = person.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Rename…"), "document-edit-symbolic", fn() void capture($owner2, $person3) {
+            const win = values.Must(owner2.base().GetRoot()).AsWindow()
+            if win.IsNone() return
+            const owner = owner2.Clone()
+            const person2 = person3.Clone()
+            AskText(values.Must(win), i18n.TrIn("singularity-photos", "Name This Person"), i18n.TrIn("singularity-photos", "Name"), person3.Name(), i18n.TrIn("singularity-photos", "Save"), NewTextAction(fn(name String) void capture($owner, $person2) {
+                var same = NoPersonRecord()
+                for p in owner.Catalog().People().Values().Items() {
+                    if !p.Same(person2) && strings.Equal(values.Down(p.Name()), values.Down(name)) {
+                        same = p.Clone()
+                    }
+                }
+                if !same.IsNull() {
+                    owner.Catalog().MergePeople(same, person2)
+                } else {
+                    owner.Catalog().RenamePerson(person2, name)
+                }
+                owner.Refresh()
+            }))
+        })
+        const owner4 = self.Clone()
+        const person4 = person.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Review Faces…"), "system-users-symbolic", fn() void capture($owner4, $person4) {
+            const win = values.Must(owner4.base().GetRoot()).AsWindow()
+            if !win.IsNone() {
+                const owner3 = owner4.Clone()
+                NewFacesDialog(values.Must(win), owner4.Catalog(), person4, NewFacesChanged(fn() void capture($owner3) {
+                    owner3.Refresh()
+                })).Present()
+            }
+        })
+        const owner5 = self.Clone()
+        const person5 = person.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Show Photos"), "image-x-generic-symbolic", fn() void capture($owner5, $person5) {
+            owner5.EmitPersonActivated(person5)
+        })
+        if person.Name() != "" {
+            const owner6 = self.Clone()
+            const person6 = person.Clone()
+            menu.AddItem(i18n.TrIn("singularity-photos", "Create Smart Collection"), "edit-find-symbolic", fn() void capture($owner6, $person6) {
+                owner6.CreatePersonCollection(person6)
+            })
+        }
+        const owner6 = self.Clone()
+        const person6 = person.Clone()
+        menu.AddItem(i18n.TrIn("singularity-photos", "Not a Person"), "action-unavailable-symbolic", fn() void capture($owner6, $person6) {
+            owner6.Catalog().Begin()
+            for f in owner6.Catalog().PersonFaces(person6.IdValue()).Items() {
+                owner6.Catalog().SetFaceState(f, -1)
+            }
+            owner6.Catalog().PrunePeople()
+            owner6.Catalog().Commit()
+            owner6.Refresh()
+        })
+        const merge = menu.AddSubmenu(i18n.TrIn("singularity-photos", "Merge Into"), "")
+        for p in self.Catalog().People().Values().Items() {
+            if p.Same(person) || p.Name() == "" continue
+            const target = p.Clone()
+            const owner7 = self.Clone()
+            const target2 = target.Clone()
+            const person7 = person.Clone()
+            merge.AddItem(p.Name(), "", fn() void capture($owner7, $target2, $person7) {
+                owner7.Catalog().MergePeople(target2, person7)
+                owner7.Refresh()
+            })
+        }
+        menu.Popup()
+    }
+
+    fn LoadFace(self, pic sit.Image, face FaceRecord) void {
+        const r = values.ValueOr<PhotoRecord>(self.Catalog().Photos().Get(face.PhotoId()), NoPhotoRecord())
+        if r.IsNull() return
+        const path = r.Path()
+        const fx = face.X()
+        const fy = face.Y()
+        const fw = face.Width()
+        const fh = face.Height()
+        const path2 = strings.Copy(path)
+        fibers.Start(fn() void capture($path2, fx, fw, fy, fh, pic) {
+            var tex Option<sit.Texture> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = model.Scaled(path2, 900, 900) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const pb = got.Clone()
+                const pad = 0.25
+                const x = values.IntOfF64(numeric.Clamp((fx - fw * pad) * f64.From(pb.Width()), 0.0, f64.From(pb.Width() - 1)))
+                const y = values.IntOfF64(numeric.Clamp((fy - fh * pad) * f64.From(pb.Height()), 0.0, f64.From(pb.Height() - 1)))
+                const w = values.IntOfF64(numeric.Clamp(fw * (1.0 + pad * 2.0) * f64.From(pb.Width()), 1.0, f64.From(pb.Width() - x)))
+                const h = values.IntOfF64(numeric.Clamp(fh * (1.0 + pad * 2.0) * f64.From(pb.Height()), 1.0, f64.From(pb.Height() - y)))
+                const side = numeric.MinInt(w, h)
+                tex = .Some(rasters.TextureFromPixbuf(unported("library_people_view:234", "new Gdk.Pixbuf (Gdk.Pixbuf.subpixbuf)").Scaled(192, 192)))
+                break
+            }
+            if true {
+                pic.SetFromPaintable(values.Must(tex))
+            }
+            return
+        })
+    }
+
+    fn Stop(self) void {
+        if !self.Cancel().IsNull() {
+            self.Cancel().Cancel()
+        }
+    }
+
+    fn Scan(self, quiet bool) void {
+        if self.Scanning() return
+        const todo = cells.Handles<PhotoRecord>()
+        for r in self.Catalog().Photos().Values().Items() {
+            if r.MasterId() != 0 || r.Missing() || r.Kind() == "video" continue
+            if !self.Catalog().FacesScanned(r) {
+                todo.Add(r.Clone())
+            }
+        }
+        if todo.Size() == 0 {
+            discard Cluster(self.Catalog(), PeopleViewClusterThreshold())
+            self.Refresh()
+            if !quiet {
+                self.EmitMessage(i18n.TrIn("singularity-photos", "Every photo has already been scanned"))
+            }
+            return
+        }
+        self.SetScanning(true)
+        self.Empty().Root.SetVisible(false)
+        self.Bar().SetVisible(true)
+        self.SetCancel(streams.NewCancellable())
+        const c = self.Cancel()
+        self.ScanBtn().SetLabel(i18n.TrIn("singularity-photos", "Stop"))
+        self.Spinner().SetSpinning(true)
+        const total = todo.Size()
+        const items = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+        items.Resize(total, 0)
+        const ids = items.Clone()
+        const paths = values.TextsFilled(total, "")
+        for i in range(0, total, 1) {
+            ids.Set(i, todo.At(i).IdValue())
+            paths.Set(i, todo.At(i).Path())
+        }
+        const c2 = c.Clone()
+        const ids2 = ids.Clone()
+        const paths2 = paths.Clone()
+        const owner2 = self.Clone()
+        fibers.Start(fn() void capture(total, $c2, $ids2, $paths2, $owner2, quiet) {
+            const background = sinty.EnterBackgroundWork()
+            var found = 0
+            var i = 0
+            while i < total && !c2.IsCancelled() {
+                const res = NewFaceScanResult()
+                res.SetPhotoId(ids2.At(i))
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got = model.CodecsLoad(platform.FileForPath(paths2.At(i)), 1024) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    const photo = got.Clone()
+                    res.SetBoxes(model.Detect(photo.Image()))
+                    for b in res.Boxes().Items() {
+                        const fb = NewFloatBox()
+                        fb.SetValues(model.Descriptor(photo.Image(), b))
+                        res.Descriptors().Add(fb.Clone())
+                    }
+                    break
+                }
+                found += res.Boxes().Size()
+                const done = i + 1
+                const soFar = found
+                const owner = owner2.Clone()
+                const res2 = res.Clone()
+                sit.GetUiDispatcher().Post(fn() void capture($owner, $res2, done, total, soFar) {
+                    const r2 = values.ValueOr<PhotoRecord>(owner.Catalog().Photos().Get(res2.PhotoId()), NoPhotoRecord())
+                    if !r2.IsNull() {
+                        var k = 0
+                        while k < res2.Boxes().Size() {
+                            discard owner.Catalog().AddFace(r2, res2.Boxes().At(k), res2.Descriptors().At(k).Values())
+                            k += 1
+                        }
+                        owner.Catalog().MarkFacesScanned(r2)
+                    }
+                    owner.Status().SetLabel(i18n.Fill3(i18n.TrIn("singularity-photos", "Scanning %d of %d photos, %d faces found"), format.I32(done), format.I32(total), format.I32(soFar)))
+                })
+                i += 1
+            }
+            background.Finish()
+            if true {
+                owner2.SetScanning(false)
+                owner2.ScanBtn().SetLabel(i18n.TrIn("singularity-photos", "Find People"))
+                owner2.Spinner().SetSpinning(false)
+                discard Cluster(owner2.Catalog(), PeopleViewClusterThreshold())
+                owner2.Refresh()
+                if owner2.Catalog().Faces().Size() == 0 && !quiet {
+                    owner2.EmitMessage(i18n.TrIn("singularity-photos", "No faces were found"))
+                }
+            }
+            return
+        })
+    }
+}
+
+fn NoPeopleView() PeopleView { PeopleView { native = .None cell = cells.NullCell<peopleViewData>() } }
+
+fn peopleViewFields() peopleViewData {
+
+    peopleViewData {
+        flow = .None
+        status = .None
+        scanBtn = .None
+        spinner = .None
+        empty = .None
+        bar = .None
+        scanning = false
+        cancel = streams.NoCancellable()
+        catalog = NoCatalog()
+        personActivatedEvent = cells.NewSignal<PersonRecord>()
+        messageEvent = cells.NewSignal<String>()
+        collectionCreatedEvent = cells.NewSignal<CollectionRecord>()
+    }
+}
+
+fn freshPeopleView() PeopleView {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    PeopleView { native = .Some(base) cell = cells.NewCell(peopleViewFields()) }
+}
+
+fn NewPeopleView(catalog Catalog) PeopleView {
+    const made = freshPeopleView()
+    made.SetCatalog(catalog.Clone())
+    made.base().SetOrientation(sit.Orientation.Vertical)
+    made.base().SetSpacing(8)
+    made.base().SetHexpand(true)
+    made.base().SetVexpand(true)
+    made.SetBar(sit.NewBox(sit.Orientation.Horizontal, 8))
+    made.Bar().SetMarginEnd(16)
+    made.Bar().SetMarginStart(made.Bar().GetMarginEnd())
+    sinty.ApplyBubbleInset(made.Bar(), 56, 8)
+    made.SetStatus(sit.NewLabel(""))
+    made.Status().AddCssClass("dim-label")
+    made.Status().SetHexpand(true)
+    made.Status().SetXalign(0)
+    made.Status().SetWrap(true)
+    made.Bar().Append(made.Status())
+    made.SetSpinner(sit.NewSpinner())
+    made.Bar().Append(made.Spinner())
+    made.SetScanBtn(sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Find People")))
+    made.ScanBtn().AddCssClass("suggested-action")
+    made.ScanBtn().SetTooltipText(i18n.TrIn("singularity-photos", "Faces are found and grouped on this computer, nothing is sent over the network"))
+    const owner = made.Clone()
+    discard made.ScanBtn().OnClicked(fn() void capture($owner) {
+        owner.ToggleScan()
+    })
+    made.Bar().Append(made.ScanBtn())
+    made.base().Append(made.Bar())
+    const overlay = sit.NewOverlay()
+    overlay.SetVexpand(true)
+    made.SetFlow(sit.NewFlowBox())
+    made.Flow().SetSelectionMode(sit.SelectionMode.None)
+    made.Flow().SetHomogeneous(true)
+    made.Flow().SetMinChildrenPerLine(2)
+    made.Flow().SetMaxChildrenPerLine(10)
+    made.Flow().SetHalign(sit.Align.Start)
+    made.Flow().SetColumnSpacing(12)
+    made.Flow().SetRowSpacing(12)
+    made.Flow().SetMarginEnd(16)
+    made.Flow().SetMarginStart(made.Flow().GetMarginEnd())
+    made.Flow().SetValign(sit.Align.Start)
+    const scroll = sit.NewScrolledWindow()
+    const policy = scroll.GetPolicy()
+    scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+    scroll.SetChild(made.Flow())
+    overlay.SetChild(scroll)
+    made.SetEmpty(sinty.NewWelcomePage("", "", ""))
+    made.Empty().SetSection(true)
+    made.Empty().SetAppIconName("avatar-default")
+    made.Empty().SetTitle(i18n.TrIn("singularity-photos", "People"))
+    made.Empty().SetSubtitle(i18n.TrIn("singularity-photos", "No people found yet. Faces are found and grouped on this computer, nothing is sent over the network."))
+    const owner2 = made.Clone()
+    made.Empty().AddAction("edit-find", i18n.TrIn("singularity-photos", "Find People"), i18n.TrIn("singularity-photos", "Look for faces in your photos and group them"), fn() void capture($owner2) {
+        owner2.ToggleScan()
+    })
+    made.Empty().Root.SetVexpand(true)
+    overlay.AddOverlay(made.Empty().Root)
+    made.base().Append(overlay)
+    made.Refresh()
+    made
+}
+
+fn PeopleViewClusterThreshold() f64 { 0.6 }
+
+struct facesDialogData {
+    parent Option<sit.Window>
+    catalog Catalog
+    person PersonRecord
+    changed FacesChanged
+    dlg Option<sinty.AppDialog>
+    flow Option<sit.FlowBox>
+}
+
+struct FacesDialog implements cells.Handle<FacesDialog> {
+    cell cells.Cell<facesDialogData>
+
+    fn Clone(self) FacesDialog { FacesDialog { cell = self.cell.Clone() } }
+
+    fn Same(self, other FacesDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Parent(self) sit.Window { cells.Read(self.cell, fn(data facesDialogData) sit.Window { values.Must(data.parent) }) }
+
+    fn SetParent(self, value sit.Window) void { self.cell.Edit(fn(&data facesDialogData) void capture(value) { data.parent = .Some(value) }) }
+
+    fn Catalog(self) Catalog { cells.Read(self.cell, fn(data facesDialogData) Catalog { data.catalog.Clone() }) }
+
+    fn SetCatalog(self, value Catalog) void { self.cell.Edit(fn(&data facesDialogData) void capture(value) { data.catalog = value.Clone() }) }
+
+    fn Person(self) PersonRecord { cells.Read(self.cell, fn(data facesDialogData) PersonRecord { data.person.Clone() }) }
+
+    fn SetPerson(self, value PersonRecord) void { self.cell.Edit(fn(&data facesDialogData) void capture(value) { data.person = value.Clone() }) }
+
+    fn Changed(self) FacesChanged { cells.Read(self.cell, fn(data facesDialogData) FacesChanged { data.changed.Clone() }) }
+
+    fn SetChanged(self, value FacesChanged) void { self.cell.Edit(fn(&data facesDialogData) void capture(value) { data.changed = value.Clone() }) }
+
+    fn Dlg(self) sinty.AppDialog { cells.Read(self.cell, fn(data facesDialogData) sinty.AppDialog { values.Must(data.dlg) }) }
+
+    fn SetDlg(self, value sinty.AppDialog) void { self.cell.Edit(fn(&data facesDialogData) void capture(value) { data.dlg = .Some(value) }) }
+
+    fn Flow(self) sit.FlowBox { cells.Read(self.cell, fn(data facesDialogData) sit.FlowBox { values.Must(data.flow) }) }
+
+    fn SetFlow(self, value sit.FlowBox) void { self.cell.Edit(fn(&data facesDialogData) void capture(value) { data.flow = .Some(value) }) }
+
+    fn Present(self) void {
+        self.SetDlg(LibraryDialogsMake(self.Parent(), self.Person().Name() if self.Person().Name() != "" else i18n.TrIn("singularity-photos", "Unnamed Person"), 640))
+        self.Dlg().Window.SetDefaultSize(640, 560)
+        const box = Body(self.Dlg())
+        const hint = sit.NewLabel(i18n.TrIn("singularity-photos", "Confirm the faces that are this person, move the others to the right person or mark them as not this person. Confirmed faces guide the next grouping."))
+        hint.SetWrap(true)
+        hint.SetXalign(0)
+        hint.AddCssClass("dim-label")
+        box.Append(hint)
+        self.SetFlow(sit.NewFlowBox())
+        self.Flow().SetSelectionMode(sit.SelectionMode.None)
+        self.Flow().SetHomogeneous(true)
+        self.Flow().SetMinChildrenPerLine(3)
+        self.Flow().SetMaxChildrenPerLine(5)
+        self.Flow().SetRowSpacing(12)
+        self.Flow().SetColumnSpacing(self.Flow().GetRowSpacing())
+        const scroll = sit.NewScrolledWindow()
+        const policy = scroll.GetPolicy()
+        scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+        scroll.SetVexpand(true)
+        scroll.SetChild(self.Flow())
+        box.Append(scroll)
+        const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        bar.SetHalign(sit.Align.End)
+        bar.SetMarginEnd(18)
+        bar.SetMarginStart(bar.GetMarginEnd())
+        bar.SetMarginBottom(16)
+        const close = sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Close"))
+        const owner = self.Clone()
+        discard close.OnClicked(fn() void capture($owner) {
+            owner.Dlg().CloseDialog()
+        })
+        self.Dlg().SetCancelButton(close)
+        bar.Append(close)
+        self.Dlg().Content.Append(bar)
+        self.Rebuild()
+        self.Dlg().OpenDialog()
+    }
+
+    fn Rebuild(self) void {
+        var c Option<sit.WidgetRef> = .None
+        while true {
+            c = self.Flow().GetFirstChild()
+            if !(!c.IsNone()) break
+            self.Flow().Remove(values.Must(c))
+        }
+        const list = self.Catalog().PersonFaces(self.Person().IdValue())
+        if list.Size() == 0 {
+            self.Dlg().CloseDialog()
+            self.Changed().Call()
+            return
+        }
+        for f in list.Items() {
+            self.Flow().Append(self.Tile(f))
+        }
+    }
+
+    fn Tile(self, face FaceRecord) sit.WidgetRef {
+        const box = sit.NewBox(sit.Orientation.Vertical, 6)
+        const pic = sit.NewImage()
+        pic.SetPixelSize(96)
+        pic.AddCssClass("photos-face")
+        pic.SetOverflow(sit.Overflow.Hidden)
+        pic.SetHalign(sit.Align.Center)
+        box.Append(pic)
+        const stateValue = sit.NewLabel(i18n.TrIn("singularity-photos", "Confirmed") if face.Confirmed() else i18n.TrIn("singularity-photos", "Suggested"))
+        stateValue.AddCssClass("caption")
+        if !face.Confirmed() {
+            stateValue.AddCssClass("dim-label")
+        }
+        box.Append(stateValue)
+        const actions = sit.NewBox(sit.Orientation.Horizontal, 2)
+        actions.SetHalign(sit.Align.Center)
+        const ok = sit.NewButtonFromIconName("object-select-symbolic")
+        ok.AddCssClass("flat")
+        ok.SetTooltipText(i18n.TrIn("singularity-photos", "This Is the Person"))
+        ok.SetSensitive(!face.Confirmed())
+        const owner = self.Clone()
+        const face2 = face.Clone()
+        discard ok.OnClicked(fn() void capture($owner, $face2) {
+            owner.Catalog().SetFaceState(face2, 1)
+            owner.Rebuild()
+            owner.Changed().Call()
+        })
+        actions.Append(ok)
+        const no = sit.NewButtonFromIconName("action-unavailable-symbolic")
+        no.AddCssClass("flat")
+        no.SetTooltipText(i18n.TrIn("singularity-photos", "Not This Person"))
+        const owner2 = self.Clone()
+        const face3 = face.Clone()
+        discard no.OnClicked(fn() void capture($owner2, $face3) {
+            owner2.Catalog().SetFaceState(face3, -1)
+            owner2.Catalog().PrunePeople()
+            owner2.Rebuild()
+            owner2.Changed().Call()
+        })
+        actions.Append(no)
+        const move = sit.NewButtonFromIconName("system-users-symbolic")
+        move.AddCssClass("flat")
+        move.SetTooltipText(i18n.TrIn("singularity-photos", "Move to Another Person"))
+        const face7 = face.Clone()
+        const owner6 = self.Clone()
+        discard move.OnClicked(fn() void capture(move, $face7, $owner6) {
+            const menu = sinty.NewContextMenu(move)
+            const owner4 = owner6.Clone()
+            const face5 = face7.Clone()
+            menu.AddItem(i18n.TrIn("singularity-photos", "New Person…"), "list-add-symbolic", fn() void capture($owner4, $face5) {
+                const owner3 = owner4.Clone()
+                const face4 = face5.Clone()
+                AskText(owner4.Dlg(), i18n.TrIn("singularity-photos", "New Person"), i18n.TrIn("singularity-photos", "Name"), "", i18n.TrIn("singularity-photos", "Create"), NewTextAction(fn(name String) void capture($owner3, $face4) {
+                    const found = owner3.Catalog().FindPerson(name)
+                    const target = found.Clone() if !found.IsNull() else owner3.Catalog().CreatePerson(name)
+                    owner3.Catalog().MoveFace(face4, target.IdValue())
+                    owner3.Rebuild()
+                    owner3.Changed().Call()
+                }))
+            })
+            for p in owner6.Catalog().People().Values().Items() {
+                if p.Same(owner6.Person()) || p.Name() == "" continue
+                const target = p.Clone()
+                const owner5 = owner6.Clone()
+                const face6 = face7.Clone()
+                const target2 = target.Clone()
+                menu.AddItem(p.Name(), "", fn() void capture($owner5, $face6, $target2) {
+                    owner5.Catalog().MoveFace(face6, target2.IdValue())
+                    owner5.Rebuild()
+                    owner5.Changed().Call()
+                })
+            }
+            menu.Popup()
+        })
+        actions.Append(move)
+        box.Append(actions)
+        const r = values.ValueOr<PhotoRecord>(self.Catalog().Photos().Get(face.PhotoId()), NoPhotoRecord())
+        if !r.IsNull() {
+            const path = r.Path()
+            const fx = face.X()
+            const fy = face.Y()
+            const fw = face.Width()
+            const fh = face.Height()
+            const path2 = strings.Copy(path)
+            fibers.Start(fn() void capture($path2, fx, fw, fy, fh, pic) {
+                var tex Option<sit.Texture> = .None
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got = model.Scaled(path2, 900, 900) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    const pb = got.Clone()
+                    const pad = 0.25
+                    const x = values.IntOfF64(numeric.Clamp((fx - fw * pad) * f64.From(pb.Width()), 0.0, f64.From(pb.Width() - 1)))
+                    const y = values.IntOfF64(numeric.Clamp((fy - fh * pad) * f64.From(pb.Height()), 0.0, f64.From(pb.Height() - 1)))
+                    const w = values.IntOfF64(numeric.Clamp(fw * (1.0 + pad * 2.0) * f64.From(pb.Width()), 1.0, f64.From(pb.Width() - x)))
+                    const h = values.IntOfF64(numeric.Clamp(fh * (1.0 + pad * 2.0) * f64.From(pb.Height()), 1.0, f64.From(pb.Height() - y)))
+                    const side = numeric.MinInt(w, h)
+                    tex = .Some(rasters.TextureFromPixbuf(unported("library_people_view:454", "new Gdk.Pixbuf (Gdk.Pixbuf.subpixbuf)").Scaled(192, 192)))
+                    break
+                }
+                if true {
+                    pic.SetFromPaintable(values.Must(tex))
+                }
+                return
+            })
+        }
+        return box.AsWidget()
+    }
+}
+
+fn NoFacesDialog() FacesDialog { FacesDialog { cell = cells.NullCell<facesDialogData>() } }
+
+fn facesDialogFields() facesDialogData {
+
+    facesDialogData {
+        parent = .None
+        catalog = NoCatalog()
+        person = NoPersonRecord()
+        changed = NoFacesChanged()
+        dlg = .None
+        flow = .None
+    }
+}
+
+fn freshFacesDialog() FacesDialog {
+
+    FacesDialog { cell = cells.NewCell(facesDialogFields()) }
+}
+
+fn NewFacesDialog(parent sit.Window, catalog Catalog, person PersonRecord, changed FacesChanged) FacesDialog {
+    const made = freshFacesDialog()
+    made.SetParent(parent)
+    made.SetCatalog(catalog.Clone())
+    made.SetPerson(person.Clone())
+    made.SetChanged(changed.Clone())
+    made
+}

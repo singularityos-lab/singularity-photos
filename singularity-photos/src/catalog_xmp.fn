@@ -1,0 +1,98 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.numeric
+import sinty.values
+import std.format
+import std.text as strings
+
+fn LabelToXmp(label String) String {
+    if label == "red" return "Red"
+    if label == "yellow" return "Yellow"
+    if label == "green" return "Green"
+    if label == "blue" return "Blue"
+    if label == "purple" return "Purple"
+    return ""
+}
+
+fn LabelFromXmp(valueValue String) String {
+    const v = values.Down(cells.Strip(valueValue))
+    for l in ColorLabels().Items() {
+        if l == v return strings.Copy(l)
+    }
+    return ""
+}
+
+fn FormatGps(valueValue f64, latitude bool) String {
+    const a = numeric.Abs(valueValue)
+    const deg = values.IntOfF64(a)
+    const minutes = (a - f64.From(deg)) * 60.0
+    const hemi = ("N" if valueValue >= 0.0 else "S") if latitude else ("E" if valueValue >= 0.0 else "W")
+    return format.I32(deg) + "," + values.Fixed(minutes, 6) + hemi
+}
+
+fn Fill(packet model.XmpPacket, r PhotoRecord, catalog Catalog) void {
+    packet.ApplySimple(model.XmpPacketNsXmp(), "xmp", "Rating", format.I32(-1 if r.Flag() == PickFlag.Reject.Value() else r.Rating()))
+    const label = LabelToXmp(r.Label())
+    if label != "" {
+        packet.ApplySimple(model.XmpPacketNsXmp(), "xmp", "Label", label)
+    } else {
+        packet.Remove(model.XmpPacketNsXmp(), "Label")
+    }
+    packet.ApplySimple(model.XmpPacketNsSinty(), "sinty", "Pick", format.I32(r.Flag()))
+    packet.SetList(model.XmpPacketNsDc(), "dc", "subject", "Bag", catalog.KeywordNames(r))
+    packet.SetList(model.XmpPacketNsLr(), "lr", "hierarchicalSubject", "Bag", catalog.KeywordPaths(r))
+    if r.Title() != "" {
+        packet.SetLangAlt(model.XmpPacketNsDc(), "dc", "title", r.Title())
+    }
+    if r.Caption() != "" {
+        packet.SetLangAlt(model.XmpPacketNsDc(), "dc", "description", r.Caption())
+    }
+    if r.Creator() != "" {
+        packet.SetList(model.XmpPacketNsDc(), "dc", "creator", "Seq", cells.TextsOf([r.Creator()]))
+    }
+    if r.Copyright() != "" {
+        packet.SetLangAlt(model.XmpPacketNsDc(), "dc", "rights", r.Copyright())
+    }
+    if r.City() != "" {
+        packet.ApplySimple(model.XmpPacketNsPhotoshop(), "photoshop", "City", r.City())
+    }
+    if r.Country() != "" {
+        packet.ApplySimple(model.XmpPacketNsPhotoshop(), "photoshop", "Country", r.Country())
+    }
+    if r.Location() != "" {
+        packet.ApplySimple(model.XmpPacketNsIptc(), "Iptc4xmpCore", "Location", r.Location())
+    }
+    if r.HasGps() {
+        packet.ApplySimple(model.XmpPacketNsExif(), "exif", "GPSLatitude", FormatGps(r.Latitude(), true))
+        packet.ApplySimple(model.XmpPacketNsExif(), "exif", "GPSLongitude", FormatGps(r.Longitude(), false))
+    }
+}
+
+fn CatalogXmpWrite(r PhotoRecord, catalog Catalog) bool {
+    if r.IsVirtualCopy() || r.Missing() return false
+    const file = r.File()
+    var failure Option<values.Fault> = .None
+    while true {
+        const packet = model.XmpSidecarLoad(file)
+        Fill(packet, r, catalog)
+        const got = model.XmpSidecarSave(file, packet, false) else fault {
+            failure = .Some(fault)
+            break
+        }
+        return true
+    }
+    match failure {
+        Some(e): {
+            values.Warn("Photos: cannot write metadata for " + r.Path() + ": " + e.Message)
+            return false
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn Automatic() bool {
+    return model.EditStoreWriteXmpEnabled()
+}

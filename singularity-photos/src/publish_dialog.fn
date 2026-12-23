@@ -1,0 +1,497 @@
+package photos
+
+import sinty
+import sinty.cells
+import sinty.collections
+import sinty.collections as col
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct sourcePublishTargetData {
+    source PhotoSource
+    collection String
+}
+
+struct SourcePublishTarget implements cells.Handle<SourcePublishTarget> {
+    base PublishTarget
+    cell cells.Cell<sourcePublishTargetData>
+
+    fn Clone(self) SourcePublishTarget { SourcePublishTarget { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other SourcePublishTarget) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Source(self) PhotoSource { cells.Read(self.cell, fn(data sourcePublishTargetData) PhotoSource { data.source.Clone() }) }
+
+    fn SetSource(self, value PhotoSource) void { self.cell.Edit(fn(&data sourcePublishTargetData) void capture(value) { data.source = value.Clone() }) }
+
+    fn Collection(self) String { cells.Read(self.cell, fn(data sourcePublishTargetData) String { strings.Copy(data.collection) }) }
+
+    fn SetCollection(self, value String) void { self.cell.Edit(fn(&data sourcePublishTargetData) void capture(value) { data.collection = strings.Copy(value) }) }
+
+    fn IdValue(self) String {
+        return "source:" + self.Source().Account().Id() + ":" + self.Collection()
+    }
+
+    fn Title(self) String {
+        return self.Source().Account().DisplayName() + " (" + self.Source().Title() + ")"
+    }
+
+    fn CanReplace(self) bool {
+        return self.Source().CanReplace()
+    }
+
+    fn Put(self, name String, file platform.File, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        if self.Source().CanReplace() {
+            const got = self.Source().UploadNamed(file, name, replaceValue, cancellable) else fault { return .Err(fault) }
+            return .Ok(strings.Copy(got))
+        }
+        const named = file.GetParent().GetChild(name)
+        if !named.Equal(file) {
+            const got = platform.MoveFile(file, named, 1) else fault { return .Err(fault) }
+        }
+        var failure = values.NoFault()
+        var failure2 Option<values.Fault> = .None
+        while true {
+            const done = self.Source().Upload(named, cancellable) else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure2 {
+            Some(e): {
+                failure = e.Clone()
+            }
+            None: {}
+        }
+        if !named.Equal(file) {
+            const got = platform.MoveFile(named, file, 1) else fault { return .Err(fault) }
+        }
+        if !failure.IsNull() {
+            return .Err(failure.Clone())
+        }
+        return .Ok(strings.Copy(name))
+    }
+
+    fn Remove(self, name String, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        .Ok(true)
+    }
+}
+
+fn NoSourcePublishTarget() SourcePublishTarget { SourcePublishTarget { base = NoPublishTarget() cell = cells.NullCell<sourcePublishTargetData>() } }
+
+fn sourcePublishTargetFields() sourcePublishTargetData {
+
+    sourcePublishTargetData {
+        source = NoPhotoSource()
+        collection = ""
+    }
+}
+
+fn freshSourcePublishTarget() SourcePublishTarget {
+    const cell0 = cells.NewCell(sourcePublishTargetFields())
+    SourcePublishTarget { base = PublishTarget { cell = cells.NewCell(publishTargetFields()) sort = .SourcePublishTarget(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewSourcePublishTarget(source PhotoSource, collection String) SourcePublishTarget {
+    const made = freshSourcePublishTarget()
+    made.SetSource(source.Clone())
+    made.SetCollection(strings.Copy(collection))
+    made
+}
+
+struct publishDialogData {
+    files cells.List<platform.File>
+    davAccounts cells.List<sinty.Account>
+    sources cells.List<PhotoSource>
+    presets cells.List<ExportPreset>
+    accountDd IndexChoiceRow
+    presetDd IndexChoiceRow
+    collectionRow Option<sinty.EntryRow>
+    removeRow Option<sinty.SwitchRow>
+    urlRow Option<sinty.EntryRow>
+    userRow Option<sinty.EntryRow>
+    passwordRow Option<sinty.ActionRow>
+    passwordEntry Option<sit.PasswordEntry>
+    stateLabel Option<sit.Label>
+    progress Option<sit.ProgressBar>
+    publishButton Option<sit.Button>
+    running streams.Cancellable
+}
+
+struct PublishDialog implements cells.Handle<PublishDialog> {
+    native Option<sinty.AppDialog>
+    cell cells.Cell<publishDialogData>
+
+    fn Clone(self) PublishDialog { PublishDialog { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other PublishDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.AppDialog { values.Must(self.native) }
+
+    fn Files(self) cells.List<platform.File> { cells.Read(self.cell, fn(data publishDialogData) cells.List<platform.File> { data.files.Clone() }) }
+
+    fn SetFiles(self, value cells.List<platform.File>) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.files = value.Clone() }) }
+
+    fn DavAccounts(self) cells.List<sinty.Account> { cells.Read(self.cell, fn(data publishDialogData) cells.List<sinty.Account> { data.davAccounts.Clone() }) }
+
+    fn SetDavAccounts(self, value cells.List<sinty.Account>) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.davAccounts = value.Clone() }) }
+
+    fn Sources(self) cells.List<PhotoSource> { cells.Read(self.cell, fn(data publishDialogData) cells.List<PhotoSource> { data.sources.Clone() }) }
+
+    fn SetSources(self, value cells.List<PhotoSource>) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.sources = value.Clone() }) }
+
+    fn Presets(self) cells.List<ExportPreset> { cells.Read(self.cell, fn(data publishDialogData) cells.List<ExportPreset> { data.presets.Clone() }) }
+
+    fn SetPresets(self, value cells.List<ExportPreset>) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.presets = value.Clone() }) }
+
+    fn AccountDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data publishDialogData) IndexChoiceRow { data.accountDd.Clone() }) }
+
+    fn SetAccountDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.accountDd = value.Clone() }) }
+
+    fn PresetDd(self) IndexChoiceRow { cells.Read(self.cell, fn(data publishDialogData) IndexChoiceRow { data.presetDd.Clone() }) }
+
+    fn SetPresetDd(self, value IndexChoiceRow) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.presetDd = value.Clone() }) }
+
+    fn CollectionRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data publishDialogData) sinty.EntryRow { values.Must(data.collectionRow) }) }
+
+    fn SetCollectionRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.collectionRow = .Some(value) }) }
+
+    fn RemoveRow(self) sinty.SwitchRow { cells.Read(self.cell, fn(data publishDialogData) sinty.SwitchRow { values.Must(data.removeRow) }) }
+
+    fn SetRemoveRow(self, value sinty.SwitchRow) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.removeRow = .Some(value) }) }
+
+    fn UrlRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data publishDialogData) sinty.EntryRow { values.Must(data.urlRow) }) }
+
+    fn SetUrlRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.urlRow = .Some(value) }) }
+
+    fn UserRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data publishDialogData) sinty.EntryRow { values.Must(data.userRow) }) }
+
+    fn SetUserRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.userRow = .Some(value) }) }
+
+    fn PasswordRow(self) sinty.ActionRow { cells.Read(self.cell, fn(data publishDialogData) sinty.ActionRow { values.Must(data.passwordRow) }) }
+
+    fn SetPasswordRow(self, value sinty.ActionRow) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.passwordRow = .Some(value) }) }
+
+    fn PasswordEntry(self) sit.PasswordEntry { cells.Read(self.cell, fn(data publishDialogData) sit.PasswordEntry { values.Must(data.passwordEntry) }) }
+
+    fn SetPasswordEntry(self, value sit.PasswordEntry) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.passwordEntry = .Some(value) }) }
+
+    fn StateLabel(self) sit.Label { cells.Read(self.cell, fn(data publishDialogData) sit.Label { values.Must(data.stateLabel) }) }
+
+    fn SetStateLabel(self, value sit.Label) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.stateLabel = .Some(value) }) }
+
+    fn Progress(self) sit.ProgressBar { cells.Read(self.cell, fn(data publishDialogData) sit.ProgressBar { values.Must(data.progress) }) }
+
+    fn SetProgress(self, value sit.ProgressBar) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.progress = .Some(value) }) }
+
+    fn PublishButton(self) sit.Button { cells.Read(self.cell, fn(data publishDialogData) sit.Button { values.Must(data.publishButton) }) }
+
+    fn SetPublishButton(self, value sit.Button) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.publishButton = .Some(value) }) }
+
+    fn Running(self) streams.Cancellable { cells.Read(self.cell, fn(data publishDialogData) streams.Cancellable { data.running.Clone() }) }
+
+    fn SetRunning(self, value streams.Cancellable) void { self.cell.Edit(fn(&data publishDialogData) void capture(value) { data.running = value.Clone() }) }
+
+    fn ServerIndex(self) i32 {
+        return self.DavAccounts().Size() + self.Sources().Size()
+    }
+
+    fn Build(self, collection String) void {
+        const box = sit.NewBox(sit.Orientation.Vertical, 12)
+        box.SetMarginEnd(18)
+        box.SetMarginStart(box.GetMarginEnd())
+        box.SetMarginTop(6)
+        box.SetVexpand(true)
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Service"))
+        var names = cells.Texts()
+        for a in self.DavAccounts().Items() {
+            names.Add(a.DisplayName() + " (Nextcloud)")
+        }
+        for s in self.Sources().Items() {
+            names.Add(s.Account().DisplayName() + " (" + s.Title() + ")")
+        }
+        names.Add(i18n.TrIn("singularity-photos", "A WebDAV Server"))
+        var result IndexChoiceRow = NoIndexChoiceRow()
+        const outcome = OutputRowsChoice(i18n.TrIn("singularity-photos", "Publish To"), names, 0, &result)
+        self.SetAccountDd(result.Clone())
+        group.AddRow(outcome.base().AsWidget())
+        self.SetUrlRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Server Address"), ""))
+        self.UrlRow().Entry.SetText(Get("url"))
+        group.AddRow(self.UrlRow().AsWidget())
+        self.SetUserRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "User Name"), ""))
+        self.UserRow().Entry.SetText(Get("user"))
+        group.AddRow(self.UserRow().AsWidget())
+        self.SetPasswordRow(sinty.NewActionRow(i18n.TrIn("singularity-photos", "Password"), ""))
+        self.PasswordRow().Row.SetActivatable(false)
+        self.SetPasswordEntry(sit.NewPasswordEntry())
+        self.PasswordEntry().SetShowPeekIcon(true)
+        self.PasswordEntry().SetHexpand(true)
+        self.PasswordEntry().SetValign(sit.Align.Center)
+        self.PasswordRow().AddSuffix(self.PasswordEntry())
+        group.AddRow(self.PasswordRow().AsWidget())
+        box.Append(group.AsWidget())
+        const content = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Collection"))
+        self.SetCollectionRow(sinty.NewEntryRow(i18n.TrIn("singularity-photos", "Name"), ""))
+        self.CollectionRow().Entry.SetText(strings.Copy(collection) if collection != "" else i18n.TrIn("singularity-photos", "Photos"))
+        content.AddRow(self.CollectionRow().AsWidget())
+        var presetNames = cells.Texts()
+        var web = 0
+        for i in range(0, self.Presets().Size(), 1) {
+            presetNames.Add(self.Presets().At(i).Settings().Name())
+            if self.Presets().At(i).IdValue() == "web" {
+                web = i
+            }
+        }
+        var result2 IndexChoiceRow = NoIndexChoiceRow()
+        const outcome2 = OutputRowsChoice(i18n.TrIn("singularity-photos", "Export With"), presetNames, web, &result2)
+        self.SetPresetDd(result2.Clone())
+        content.AddRow(outcome2.base().AsWidget())
+        self.SetRemoveRow(sinty.NewSwitchRow(i18n.TrIn("singularity-photos", "Remove Photos No Longer in the Collection"), "", false))
+        content.AddRow(self.RemoveRow().AsWidget())
+        box.Append(content.AsWidget())
+        self.SetStateLabel(sit.NewLabel(""))
+        self.StateLabel().SetXalign(0)
+        self.StateLabel().SetWrap(true)
+        self.StateLabel().AddCssClass("dim-label")
+        self.StateLabel().SetMarginStart(12)
+        box.Append(self.StateLabel())
+        self.base().Content.Append(box)
+        self.SetProgress(sit.NewProgressBar())
+        self.Progress().SetMarginEnd(18)
+        self.Progress().SetMarginStart(self.Progress().GetMarginEnd())
+        self.Progress().SetVisible(false)
+        self.Progress().SetShowText(true)
+        self.base().Content.Append(self.Progress())
+        const bar = sit.NewBox(sit.Orientation.Horizontal, 8)
+        bar.SetMarginEnd(18)
+        bar.SetMarginStart(bar.GetMarginEnd())
+        bar.SetMarginBottom(16)
+        bar.SetMarginTop(8)
+        const spacer = sit.NewBox(sit.Orientation.Horizontal, 0)
+        spacer.SetHexpand(true)
+        bar.Append(spacer)
+        const cancel = self.base().AddCancelButton("")
+        const owner = self.Clone()
+        discard cancel.OnClicked(fn() void capture($owner) {
+            if !owner.Running().IsNull() {
+                owner.Running().Cancel()
+            }
+        })
+        bar.Append(cancel)
+        self.SetPublishButton(sit.NewButtonWithLabel(i18n.TrIn("singularity-photos", "Publish")))
+        self.PublishButton().AddCssClass("suggested-action")
+        const owner3 = self.Clone()
+        discard self.PublishButton().OnClicked(fn() void capture($owner3) {
+            const owner2 = owner3.Clone()
+            fibers.Start(fn() void capture($owner2) {
+                owner2.Publish()
+            })
+        })
+        bar.Append(self.PublishButton())
+        self.base().Content.Append(bar)
+        const owner4 = self.Clone()
+        discard self.AccountDd().OnNotify("selected-index", fn() void capture($owner4) {
+            owner4.UpdateState()
+        })
+        const owner5 = self.Clone()
+        discard self.PresetDd().OnNotify("selected-index", fn() void capture($owner5) {
+            owner5.UpdateState()
+        })
+        const owner6 = self.Clone()
+        discard self.CollectionRow().Row.OnNotify("text", fn() void capture($owner6) {
+            owner6.UpdateState()
+        })
+        const owner7 = self.Clone()
+        discard self.UrlRow().Row.OnNotify("text", fn() void capture($owner7) {
+            owner7.UpdateState()
+        })
+        const owner8 = self.Clone()
+        discard self.UserRow().Row.OnNotify("text", fn() void capture($owner8) {
+            owner8.UpdateState()
+        })
+        self.UpdateState()
+    }
+
+    fn Settings(self) ExportSettings {
+        return self.Presets().At(numeric.ClampInt(values.IntOfU32(self.PresetDd().SelectedIndex()), 0, self.Presets().Size() - 1)).Settings().Copy()
+    }
+
+    fn Collection(self) String {
+        return PublishSessionSafeName(self.CollectionRow().Entry.GetText())
+    }
+
+    fn Target(self) PublishTarget {
+        const i = values.IntOfU32(self.AccountDd().SelectedIndex())
+        if i < self.DavAccounts().Size() return DavPublishTargetForAccount(self.DavAccounts().At(i), self.Collection()).base.Clone()
+        if i < self.ServerIndex() return NewSourcePublishTarget(self.Sources().At(i - self.DavAccounts().Size()), self.Collection()).base.Clone()
+        var url = cells.Strip(self.UrlRow().Entry.GetText())
+        if !strings.StartsWith(url, "http") return NoPublishTarget()
+        if !strings.EndsWith(url, "/") {
+            url += "/"
+        }
+        const dav = NewWebDav(url + "Singularity Photos/Published/" + WebDavEscapePath(self.Collection()), NewBasicDavTransport(cells.Strip(self.UserRow().Entry.GetText()), self.PasswordEntry().GetText()).base)
+        return NewDavPublishTarget(dav, "webdav:" + url + "|" + cells.Strip(self.UserRow().Entry.GetText()) + ":" + self.Collection(), url).base.Clone()
+    }
+
+    fn UpdateState(self) void {
+        const server = values.IntOfU32(self.AccountDd().SelectedIndex()) == self.ServerIndex()
+        self.UrlRow().Row.SetVisible(server)
+        self.UserRow().Row.SetVisible(server)
+        self.PasswordRow().Row.SetVisible(server)
+        const t = self.Target()
+        if t.IsNull() {
+            self.StateLabel().SetLabel(i18n.TrIn("singularity-photos", "Enter the address of the WebDAV server"))
+            self.PublishButton().SetSensitive(false)
+            return
+        }
+        self.RemoveRow().Action.Row.SetVisible(t.CanReplace())
+        const l = NewPublishLedger(t.IdValue())
+        const s = self.Settings()
+        var fresh = 0
+        var changed = 0
+        var done = 0
+        for f in self.Files().Items() {
+            const subject = l.State(f, s)
+            match subject {
+                New: {
+                    fresh += 1
+                }
+                Changed: {
+                    changed += 1
+                }
+                _: {
+                    done += 1
+                }
+            }
+        }
+        var text = i18n.Fill3(i18n.TrIn("singularity-photos", "%d new, %d changed since the last publish, %d already published"), format.I32(fresh), format.I32(changed), format.I32(done))
+        if !t.CanReplace() && changed > 0 {
+            text += "\n" + i18n.TrIn("singularity-photos", "This service cannot replace a photo, so changed photos are added as new ones")
+        }
+        self.StateLabel().SetLabel(text)
+        self.PublishButton().SetSensitive(self.Running().IsNull() && (fresh + changed > 0 || self.RemoveRow().GetActive() && l.Count() > done))
+    }
+
+    fn Publish(self) void {
+        if !self.Running().IsNull() return
+        const t = self.Target()
+        if t.IsNull() return
+        if values.IntOfU32(self.AccountDd().SelectedIndex()) == self.ServerIndex() {
+            Set("url", cells.Strip(self.UrlRow().Entry.GetText()))
+            Set("user", cells.Strip(self.UserRow().Entry.GetText()))
+        }
+        self.SetRunning(streams.NewCancellable())
+        const cancellable = self.Running()
+        const session = NewPublishSession(t, self.Settings())
+        session.SetRemoveMissing(self.RemoveRow().AsWidget().GetVisible() && self.RemoveRow().GetActive())
+        self.PublishButton().SetSensitive(false)
+        self.Progress().SetVisible(true)
+        var report = NoPublishReport()
+        var failure Option<String> = .None
+        var failure2 Option<values.Fault> = .None
+        while true {
+            const owner = self.Clone()
+            const got = session.Run(self.Files(), cancellable, NewPublishProgress(fn(done i32, total i32, current String) void capture($owner) {
+                owner.Progress().SetFraction(f64.From(done) / f64.From(total) if total > 0 else 1.0)
+                owner.Progress().SetText(current)
+            })) else fault {
+                failure2 = .Some(fault)
+                break
+            }
+            report = got.Clone()
+            break
+        }
+        match failure2 {
+            Some(e): {
+                failure = .Some(strings.Copy(e.Message))
+            }
+            None: {}
+        }
+        self.SetRunning(streams.NoCancellable())
+        self.Progress().SetVisible(false)
+        if !report.IsNull() && report.Errors().Size() == 0 && !cancellable.IsCancelled() {
+            OutputRowsToast(self.base().Window.GetTransientFor(), i18n.Fill(i18n.TrIn("singularity-photos", "Published %d, replaced %d, removed %d on %s"), values.TextList([format.I32(report.Published()), format.I32(report.Replaced()), format.I32(report.Removed()), t.Title()])))
+            self.base().CloseDialog()
+            return
+        }
+        if !report.IsNull() {
+            self.StateLabel().SetLabel(i18n.Fill(i18n.TrIn("singularity-photos", "%d published, %d replaced, %d failed. %s"), values.TextList([format.I32(report.Published()), format.I32(report.Replaced()), format.I32(report.Errors().Size()), (report.Errors().At(0) if report.Errors().Size() > 0 else "")])))
+        } else {
+            self.StateLabel().SetLabel(i18n.Fill1(i18n.TrIn("singularity-photos", "Publishing failed: %s"), cells.Or(failure, "")))
+        }
+        self.PublishButton().SetSensitive(true)
+    }
+}
+
+fn NoPublishDialog() PublishDialog { PublishDialog { native = .None cell = cells.NullCell<publishDialogData>() } }
+
+fn publishDialogFields() publishDialogData {
+
+    publishDialogData {
+        files = cells.NullList<platform.File>()
+        davAccounts = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() }, fn(left sinty.Account, right sinty.Account) bool { false })
+        sources = cells.Handles<PhotoSource>()
+        presets = cells.NullList<ExportPreset>()
+        accountDd = NoIndexChoiceRow()
+        presetDd = NoIndexChoiceRow()
+        collectionRow = .None
+        removeRow = .None
+        urlRow = .None
+        userRow = .None
+        passwordRow = .None
+        passwordEntry = .None
+        stateLabel = .None
+        progress = .None
+        publishButton = .None
+        running = streams.NoCancellable()
+    }
+}
+
+fn freshPublishDialog() PublishDialog {
+    const base = sinty.NewApplicationDialog(.None, "", 460, true)
+    PublishDialog { native = .Some(base) cell = cells.NewCell(publishDialogFields()) }
+}
+
+fn NewPublishDialog(parent sit.Window, files cells.List<platform.File>, collection String) PublishDialog {
+    const made = freshPublishDialog()
+    unported("output_publish_dialog:66", "base constructor")
+    made.SetFiles(files.Copy())
+    made.base().Window.SetTransientFor(parent)
+    made.base().Window.SetTitle(i18n.TrIn("singularity-photos", "Publish Photos"))
+    made.base().Window.SetDefaultSize(500, 560)
+    made.SetPresets(All())
+    const found = sinty.AccountsManagerDefault().GetAccountsFor(sinty.AccountsCapability.Photos)
+    const each = cells.NewList<sinty.Account>(fn(value sinty.Account) sinty.Account { value.Clone() })
+    for at in range(0, found.Len(), 1) {
+        each.Add(col.At(found, at))
+    }
+    for account in each.Items() {
+        if PhotoSourceApiOf(account) == "nextcloud" {
+            made.DavAccounts().Add(account)
+            continue
+        }
+        const s = PhotoSourceForAccount(account)
+        if !s.IsNull() {
+            made.Sources().Add(s.Clone())
+        }
+    }
+    made.Build(collection)
+    made
+}

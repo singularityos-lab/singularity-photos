@@ -1,0 +1,256 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.collections as col
+import sinty.drawing
+import sinty.imaging
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+
+/// Returns the colour space all work happens in.
+fn Primaries() rasters.Primaries { rasters.PrimariesOf(engine.WorkingPrimaries()) }
+
+fn Profile() rasters.IccProfile { rasters.IccProfileOf(engine.WorkingProfile()) }
+
+/// Returns the matrix from the working space to linear sRGB.
+fn ToSrgbMatrix() samples.Doubles { rasters.DoublesOf(imaging.PrimariesConversion(engine.WorkingPrimaries(), imaging.Rec709())) }
+
+fn FromLinearSrgb(img rasters.FloatImage) void { changeImage(img, fn(&image imaging.FloatImage) void { engine.FromLinearSrgb(&image) }) }
+
+fn ToLinearSrgb(img rasters.FloatImage) void { changeImage(img, fn(&image imaging.FloatImage) void { engine.ToLinearSrgb(&image) }) }
+
+fn EncodeSrgb(img rasters.FloatImage) void { changeImage(img, fn(&image imaging.FloatImage) void { engine.EncodeSrgb(&image) }) }
+
+/// Returns a copy with the numbers of an sRGB picture.
+fn ToSrgbEncoded(working rasters.FloatImage) rasters.FloatImage { rasters.FloatImageOf(engine.ToSrgbEncoded(working.Image())) }
+
+/// Returns a copy in the colours of a profile.
+fn ToProfile(working rasters.FloatImage, target rasters.IccProfile, intent rasters.RenderingIntent) rasters.FloatImage {
+    const image = working.Image()
+    const profile = target.Profile()
+    const how = intent.Intent()
+    rasters.FloatImageOf(heavy<imaging.FloatImage>(fn() imaging.FloatImage capture($image, $profile, how) { engine.ToProfile(image, profile, how) }))
+}
+
+/// Returns the texture that shows an image, in the colours of the display when it has a transform.
+fn ToDisplayTexture(working rasters.FloatImage, display rasters.ColorTransform) sit.Texture {
+    if !display.IsNull() && display.Valid() {
+        const img = working.Copy()
+        display.Apply(img)
+        return img.ToTexture(false)
+    }
+    ToTexture8(working)
+}
+
+fn WorkingSpaceLuminance(r f64, g f64, b f64) f64 { engine.WorkingLuminance(r, g, b) }
+
+/// Reads a texture into the working space.
+fn FromTexture(texture sit.Texture) rasters.FloatImage { rasters.FloatImageOf(engine.WorkingFromTexture(texture)) }
+
+fn ToTexture16(working rasters.FloatImage) sit.Texture {
+    const img = working.Copy()
+    ToLinearSrgb(img)
+    img.ToTexture16(true)
+}
+
+fn ToTexture8(working rasters.FloatImage) sit.Texture {
+    const img = working.Copy()
+    ToLinearSrgb(img)
+    img.ToTexture(true)
+}
+
+fn LumaEncoded(er f64, eg f64, eb f64) f64 { engine.LumaEncoded(er, eg, eb) }
+
+fn region(img rasters.FloatImage, x0 i32, y0 i32, w i32, h i32, change fn(&imaging.FloatImage) void) void {
+    if w < 0 || h < 0 || (x0 == 0 && y0 == 0 && w == img.Width() && h == img.Height()) {
+        changeImage(img, change)
+        return
+    }
+    if w == 0 || h == 0 return
+    const part = img.Cropped(x0, y0, w, h)
+    changeImage(part, change)
+    img.Paste(part, x0, y0)
+}
+
+/// Turns a region of a working image into encoded numbers; a negative size means all of it.
+fn WorkingToEncoded(img rasters.FloatImage, x0 i32, y0 i32, w i32, h i32) void {
+    region(img, x0, y0, w, h, fn(&image imaging.FloatImage) void { engine.WorkingToEncoded(&image) })
+}
+
+/// Turns a region of encoded numbers back into the working space; a negative size means all of it.
+fn EncodedToWorking(img rasters.FloatImage, x0 i32, y0 i32, w i32, h i32) void {
+    region(img, x0, y0, w, h, fn(&image imaging.FloatImage) void { engine.EncodedToWorking(&image) })
+}
+
+fn PixelToEncoded(r f64, g f64, b f64, &er f64, &eg f64, &eb f64) void {
+    const made = engine.PixelToEncoded(imaging.Rgba { R = r G = g B = b A = 1.0 })
+    er = made.R
+    eg = made.G
+    eb = made.B
+}
+
+fn PixelToWorking(er f64, eg f64, eb f64, &r f64, &g f64, &b f64) void {
+    const made = engine.PixelToWorking(imaging.Rgba { R = er G = eg B = eb A = 1.0 })
+    r = made.R
+    g = made.G
+    b = made.B
+}
+
+/// Splits a colour into hue in degrees, saturation and lightness.
+fn RetouchColorRgbToHsl(r f64, g f64, b f64, &h f64, &s f64, &l f64) void {
+    const made = engine.RetouchRgbToHsl(r, g, b)
+    h = made.H
+    s = made.S
+    l = made.L
+}
+
+fn RetouchColorHslToRgb(h f64, s f64, l f64, &r f64, &g f64, &b f64) void {
+    const made = engine.RetouchHslToRgb(h, s, l)
+    r = made.R
+    g = made.G
+    b = made.B
+}
+
+/// Applies the tone settings of a layer to encoded pixels.
+fn ApplyLayer(encoded rasters.FloatImage, p EditParams) void {
+    const params = plainParams(p)
+    changeImage(encoded, fn(&image imaging.FloatImage) void capture(params) { engine.DevelopLayer(&image, params) })
+}
+
+fn sharedFile(path String) platform.File { platform.FileForPath(path) }
+
+/// Returns the file that shows a photo with its edits, rendering it when needed.
+fn DisplayFile(original platform.File, variant String) platform.File {
+    const path = pathOf(original)
+    const which = variant + ""
+    sharedFile(heavy<String>(fn() String capture($path, $which) { engine.DisplayFile(path, which) }))
+}
+
+/// Loads the picture that shows a photo with its edits, upright.
+fn LoadDisplayTexture(original platform.File) Result<sit.Texture, values.Fault> {
+    const path = pathOf(DisplayFile(original, ""))
+    match engine.LoadDisplayTexture(path) {
+        Ok(texture): .Ok(texture)
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+/// Returns a file to draw on: the photo, its edited picture or an upright copy.
+fn MarkupSource(original platform.File) platform.File {
+    const path = pathOf(original)
+    sharedFile(heavy<String>(fn() String capture($path) { engine.MarkupSource(path) }))
+}
+
+/// Renders a photo into the cache; there is no file when it cannot be rendered.
+fn RenderToCache(original platform.File, p EditParams, variant String) platform.File {
+    const path = pathOf(original)
+    const which = variant + ""
+    const params = optionalParams(p)
+    const made = heavy<Option<String>>(fn() Option<String> capture($path, $params, $which) { engine.RenderToCache(path, params, which) })
+    const found = made else { return platform.NoFile() }
+    sharedFile(found)
+}
+
+fn SaveWorking(working rasters.FloatImage, target platform.File) Result<bool, values.Fault> {
+    const image = working.Image()
+    const path = pathOf(target)
+    fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($image, $path) { engine.SaveWorking(image, path) }))
+}
+
+/// Loads a picture upright, scaled to fit in a box.
+fn Scaled(path String, width i32, height i32) Result<drawing.Picture, values.Fault> {
+    const name = path + ""
+    const made = heavy<Result<imaging.FloatImage, engine.PhotoError>>(fn() Result<imaging.FloatImage, engine.PhotoError> capture($name, width, height) { engine.ScaledPicture(name, width, height) })
+    const image = imageResult(made) else fault { return .Err(fault) }
+    .Ok(drawing.PictureOfRows(image.Width(), image.Height(), 4, image.ToRgba8(false)))
+}
+
+fn CompressionNone() i32 { 0 }
+
+fn CompressionZip() i32 { 3 }
+
+/// Writes an OpenEXR file of whole or half precision.
+fn ExrWrite(img rasters.FloatImage, path String, half bool, compression i32, primaries Option<rasters.Primaries>) Result<bool, values.Fault> {
+    const image = img.Image()
+    const name = path + ""
+    const lights = match primaries {
+        Some(found): Option<imaging.Primaries>.Some(found.Lights())
+        None: Option<imaging.Primaries>.None
+    }
+    fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($image, $name, half, compression, lights) { engine.WriteExr(image, name, half, compression, lights) }))
+}
+
+/// Writes a DNG file with linear pixels.
+fn WriteLinear(working rasters.FloatImage, target platform.File, meta PhotoMetadata, float32 bool) Result<bool, values.Fault> {
+    const image = working.Image()
+    const path = pathOf(target)
+    const facts = plainMetadata(meta)
+    fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($image, $path, $facts, float32) { engine.WriteLinearDng(image, path, facts, float32) }))
+}
+
+fn HeifCanEncode(avif bool) bool { engine.HeifCanEncode(avif) }
+
+fn JxlAvailable() bool { engine.JxlAvailable() }
+
+/// What an exported picture says of itself.
+struct EmbeddedMetadata {
+    exif values.Octets
+    xmp String
+    icc values.Octets
+
+    fn Clone(self) EmbeddedMetadata { EmbeddedMetadata { exif = self.exif.Clone() xmp = self.xmp + "" icc = self.icc.Clone() } }
+
+    /// Returns the EXIF block, starting at its TIFF header.
+    fn ExifTiff(self) values.Octets { self.exif.Clone() }
+
+    fn Xmp(self) String { self.xmp + "" }
+
+    fn Icc(self) values.Octets { self.icc.Clone() }
+}
+
+fn EmbeddedMetadataBuild(m PhotoMetadata, mode String, width i32, height i32, ppi i32) EmbeddedMetadata {
+    const made = engine.BuildEmbedded(plainMetadata(m), mode, width, height, ppi)
+    EmbeddedMetadata { exif = bytesOf(made.ExifTiff) xmp = made.Xmp + "" icc = bytesOf(made.Icc) }
+}
+
+fn EmbeddedMetadataJpegXmpSegment(xmp String) values.Octets { bytesOf(engine.XmpSegment(xmp)) }
+
+fn EmbeddedMetadataInjectJpeg(jpeg values.Octets, segments cells.List<values.Octets>) values.Octets {
+    var parts = col.NewVec<numeric.Octets>()
+    for segment in segments.Items() { parts.Push(octetsOf(segment)) }
+    bytesOf(engine.InjectJpeg(octetsOf(jpeg), parts))
+}
+
+/// Lists the colour profiles that fit the camera of a raw photo.
+fn List(raw RawData) cells.List<String> {
+    if raw.IsNull() return cells.Texts()
+    listOf(engine.ListCameraProfiles(raw.plain()))
+}
+
+fn CameraProfilesLabel(name String) String { engine.CameraProfileLabel(name) }
+
+fn Matrix() String { "matrix" }
+
+/// Lists the lens profiles that fit a photo.
+fn FindProfiles(meta PhotoMetadata) cells.List<String> { listOf(engine.FindLensProfiles(plainMetadata(meta))) }
+
+/// Turns raw pixels into the working space with the given white.
+fn Develop(raw RawData, rMul f64, gMul f64, bMul f64, highlightMode String) rasters.FloatImage {
+    const plain = raw.plain()
+    const mode = highlightMode + ""
+    rasters.FloatImageOf(heavy<imaging.FloatImage>(fn() imaging.FloatImage capture($plain, $mode, rMul, gMul, bMul) {
+        engine.DevelopRaw(plain, engine.Multipliers { R = rMul G = gMul B = bMul }, mode)
+    }))
+}
+
+/// Finds the temperature and tint for which some factors make white neutral.
+fn TemperatureFor(raw RawData, r f64, g f64, b f64, &temperature f64, &tint f64) void {
+    const found = engine.TemperatureFor(raw.plain(), engine.Multipliers { R = r G = g B = b })
+    temperature = found.Temperature
+    tint = found.Tint
+}

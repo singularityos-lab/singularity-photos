@@ -1,0 +1,249 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.collections as col
+import sinty.imaging
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import std.text as strings
+
+struct rawDataData {
+    raw engine.RawData
+}
+
+/// A decoded raw file before white balance, for several owners.
+struct RawData implements cells.Handle<RawData> {
+    cell cells.Cell<rawDataData>
+
+    fn Clone(self) RawData { RawData { cell = self.cell.Clone() } }
+
+    fn Same(self, other RawData) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn plain(self) engine.RawData { cells.Read(self.cell, fn(data rawDataData) engine.RawData { data.raw.Copy() }) }
+
+    fn Camera(self) rasters.FloatImage { rasters.FloatImageOf(self.plain().Camera) }
+
+    /// Returns the matrix from camera colours to XYZ, nine numbers.
+    fn CameraToXyz(self) samples.Doubles { rasters.DoublesOf(self.plain().CameraToXyz) }
+
+    fn XyzToCamera(self) samples.Doubles { rasters.DoublesOf(self.plain().XyzToCamera) }
+
+    fn AsShotTemperature(self) f64 { cells.Read(self.cell, fn(data rawDataData) f64 { data.raw.AsShotTemperature }) }
+
+    fn AsShotTint(self) f64 { cells.Read(self.cell, fn(data rawDataData) f64 { data.raw.AsShotTint }) }
+
+    fn Decoder(self) String { cells.Read(self.cell, fn(data rawDataData) String { strings.Copy(data.raw.Decoder) }) }
+
+    fn CfaPattern(self) String { cells.Read(self.cell, fn(data rawDataData) String { strings.Copy(data.raw.CfaPattern) }) }
+
+    fn BaselineExposure(self) f64 { cells.Read(self.cell, fn(data rawDataData) f64 { data.raw.BaselineExposure }) }
+
+    fn CameraProfileName(self) String { cells.Read(self.cell, fn(data rawDataData) String { strings.Copy(data.raw.CameraProfileName) }) }
+}
+
+fn NoRawData() RawData { RawData { cell = cells.NullCell<rawDataData>() } }
+
+/// Shares raw data of the engine.
+fn RawDataOf(raw engine.RawData) RawData { RawData { cell = cells.NewCell<rawDataData>(rawDataData { raw = raw.Copy() }) } }
+
+struct decodedLayerData {
+    layer engine.DecodedLayer
+}
+
+/// One layer of a layered file, for several owners.
+struct DecodedLayer implements cells.Handle<DecodedLayer> {
+    cell cells.Cell<decodedLayerData>
+
+    fn Clone(self) DecodedLayer { DecodedLayer { cell = self.cell.Clone() } }
+
+    fn Same(self, other DecodedLayer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn plain(self) engine.DecodedLayer { cells.Read(self.cell, fn(data decodedLayerData) engine.DecodedLayer { data.layer.Clone() }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data decodedLayerData) String { strings.Copy(data.layer.Name) }) }
+
+    fn Image(self) rasters.FloatImage { rasters.FloatImageOf(self.plain().Image) }
+
+    fn X(self) i32 { self.plain().X }
+
+    fn Y(self) i32 { self.plain().Y }
+
+    fn Opacity(self) f64 { self.plain().Opacity }
+
+    fn Mode(self) rasters.BlendMode { rasters.BlendModeOf(imaging.BlendModeIndex(self.plain().Mode)) }
+
+    fn Visible(self) bool { self.plain().Visible }
+
+    fn Mask(self) samples.Singles { singlesOr(self.plain().Mask) }
+
+    fn MaskX(self) i32 { self.plain().MaskX }
+
+    fn MaskY(self) i32 { self.plain().MaskY }
+
+    fn MaskWidth(self) i32 { self.plain().MaskWidth }
+
+    fn MaskHeight(self) i32 { self.plain().MaskHeight }
+
+    fn GroupDepth(self) i32 { self.plain().GroupDepth }
+
+    fn GroupStart(self) bool { self.plain().GroupStart }
+
+    fn GroupEnd(self) bool { self.plain().GroupEnd }
+}
+
+struct decodedPhotoData {
+    image rasters.FloatImage
+    raw RawData
+    profile rasters.IccProfile
+    meta PhotoMetadata
+    format String
+    fullWidth i32
+    fullHeight i32
+    layers cells.List<DecodedLayer>
+}
+
+/// A photo in the working colour space with what its file says of it, for several owners.
+struct DecodedPhoto implements cells.Handle<DecodedPhoto> {
+    cell cells.Cell<decodedPhotoData>
+
+    fn Clone(self) DecodedPhoto { DecodedPhoto { cell = self.cell.Clone() } }
+
+    fn Same(self, other DecodedPhoto) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Image(self) rasters.FloatImage { cells.Read(self.cell, fn(data decodedPhotoData) rasters.FloatImage { data.image.Clone() }) }
+
+    fn SetImage(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data decodedPhotoData) void capture(value) { data.image = value.Clone() }) }
+
+    fn Raw(self) RawData { cells.Read(self.cell, fn(data decodedPhotoData) RawData { data.raw.Clone() }) }
+
+    fn SetRaw(self, value RawData) void { self.cell.Edit(fn(&data decodedPhotoData) void capture(value) { data.raw = value.Clone() }) }
+
+    fn Profile(self) rasters.IccProfile { cells.Read(self.cell, fn(data decodedPhotoData) rasters.IccProfile { data.profile.Clone() }) }
+
+    fn SetProfile(self, value rasters.IccProfile) void { self.cell.Edit(fn(&data decodedPhotoData) void capture(value) { data.profile = value.Clone() }) }
+
+    fn Meta(self) PhotoMetadata { cells.Read(self.cell, fn(data decodedPhotoData) PhotoMetadata { data.meta.Clone() }) }
+
+    fn SetMeta(self, value PhotoMetadata) void { self.cell.Edit(fn(&data decodedPhotoData) void capture(value) { data.meta = value.Clone() }) }
+
+    fn Format(self) String { cells.Read(self.cell, fn(data decodedPhotoData) String { strings.Copy(data.format) }) }
+
+    fn SetFormat(self, value String) void { self.cell.Edit(fn(&data decodedPhotoData) void capture(value) { data.format = strings.Copy(value) }) }
+
+    fn FullWidth(self) i32 { cells.Read(self.cell, fn(data decodedPhotoData) i32 { data.fullWidth }) }
+
+    fn SetFullWidth(self, value i32) void { self.cell.Edit(fn(&data decodedPhotoData) void capture(value) { data.fullWidth = value }) }
+
+    fn FullHeight(self) i32 { cells.Read(self.cell, fn(data decodedPhotoData) i32 { data.fullHeight }) }
+
+    fn SetFullHeight(self, value i32) void { self.cell.Edit(fn(&data decodedPhotoData) void capture(value) { data.fullHeight = value }) }
+
+    fn Layers(self) cells.List<DecodedLayer> { cells.Read(self.cell, fn(data decodedPhotoData) cells.List<DecodedLayer> { data.layers.Clone() }) }
+
+    /// Returns how much smaller than the file the image was decoded.
+    fn Scale(self) f64 { f64.From(self.Image().Width()) / f64.From(self.FullWidth()) if self.FullWidth() > 0 else 1.0 }
+
+    fn IsRaw(self) bool { !self.Raw().IsNull() }
+
+    /// Returns the photo for the engine, sharing the pixels.
+    fn plain(self) engine.DecodedPhoto {
+        var made = engine.NewDecodedPhoto(self.Image().Image())
+        const raw = self.Raw()
+        if !raw.IsNull() { made.Raw = .Some(raw.plain()) }
+        const profile = self.Profile()
+        if !profile.IsNull() { made.Profile = .Some(profile.Profile()) }
+        made.Meta = plainMetadata(self.Meta())
+        made.Format = self.Format()
+        made.FullWidth = self.FullWidth()
+        made.FullHeight = self.FullHeight()
+        made
+    }
+}
+
+fn NoDecodedPhoto() DecodedPhoto { DecodedPhoto { cell = cells.NullCell<decodedPhotoData>() } }
+
+/// Makes a photo around an image at its full size.
+fn NewDecodedPhoto(image rasters.FloatImage) DecodedPhoto {
+    DecodedPhoto {
+        cell = cells.NewCell<decodedPhotoData>(decodedPhotoData {
+            image = image.Clone()
+            raw = NoRawData()
+            profile = rasters.NoIccProfile()
+            meta = NewPhotoMetadata()
+            format = ""
+            fullWidth = image.Width()
+            fullHeight = image.Height()
+            layers = cells.NullList<DecodedLayer>()
+        })
+    }
+}
+
+fn rawOr(raw Option<engine.RawData>) RawData {
+    match raw {
+        Some(found): RawDataOf(found)
+        None: NoRawData()
+    }
+}
+
+fn profileOr(profile Option<imaging.IccProfile>) rasters.IccProfile {
+    match profile {
+        Some(found): rasters.IccProfileOf(found)
+        None: rasters.NoIccProfile()
+    }
+}
+
+fn layersOr(layers Option<col.Vec<engine.DecodedLayer>>) cells.List<DecodedLayer> {
+    match layers {
+        Some(found): {
+            const made = cells.Handles<DecodedLayer>()
+            found.Each(fn(_index i32, layer engine.DecodedLayer) void capture(made) {
+                made.Add(DecodedLayer { cell = cells.NewCell<decodedLayerData>(decodedLayerData { layer = layer.Clone() }) })
+            })
+            made
+        }
+        None: cells.NullList<DecodedLayer>()
+    }
+}
+
+/// Shares a photo of the engine.
+fn DecodedPhotoOf(photo engine.DecodedPhoto) DecodedPhoto {
+    DecodedPhoto {
+        cell = cells.NewCell<decodedPhotoData>(decodedPhotoData {
+            image = rasters.FloatImageOf(photo.Image)
+            raw = rawOr(photo.Raw)
+            profile = profileOr(photo.Profile)
+            meta = metadataOf(photo.Meta)
+            format = strings.Copy(photo.Format)
+            fullWidth = photo.FullWidth
+            fullHeight = photo.FullHeight
+            layers = layersOr(photo.Layers)
+        })
+    }
+}
+
+/// Reads and decodes a photo, not larger than a side when that is above 0.
+fn CodecsLoad(file platform.File, maxSide i32) Result<DecodedPhoto, values.Fault> {
+    const path = pathOf(file)
+    const made = heavy<Result<engine.DecodedPhoto, engine.PhotoError>>(fn() Result<engine.DecodedPhoto, engine.PhotoError> capture($path, maxSide) { engine.LoadPhoto(path, maxSide) })
+    match made {
+        Ok(photo): .Ok(DecodedPhotoOf(photo))
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+fn Extension(name String) String { engine.Extension(name) }
+
+fn IsRawName(name String) bool { engine.IsRawName(name) }
+
+fn IsSupportedName(name String) bool { engine.IsSupportedName(name) }

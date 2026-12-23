@@ -1,0 +1,148 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.platform
+import sinty.values
+
+struct xmpPacketData {
+    packet engine.XmpPacket
+}
+
+/// The properties of an XMP packet, for several owners.
+struct XmpPacket implements cells.Handle<XmpPacket> {
+    cell cells.Cell<xmpPacketData>
+
+    fn Clone(self) XmpPacket { XmpPacket { cell = self.cell.Clone() } }
+
+    fn Same(self, other XmpPacket) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn plain(self) engine.XmpPacket { cells.Read(self.cell, fn(data xmpPacketData) engine.XmpPacket { data.packet.Copy() }) }
+
+    fn change(self, change fn(&engine.XmpPacket) void) void {
+        self.cell.Edit(fn(&data xmpPacketData) void capture(change) { change(&data.packet) })
+    }
+
+    fn ApplySimple(self, ns String, prefix String, name String, value String) void {
+        self.change(fn(&packet engine.XmpPacket) void capture(ns, prefix, name, value) { packet.SetSimple(ns, prefix, name, value) })
+    }
+
+    fn GetSimple(self, ns String, name String) Option<String> { self.plain().GetSimple(ns, name) }
+
+    fn Remove(self, ns String, name String) void { self.change(fn(&packet engine.XmpPacket) void capture(ns, name) { packet.Remove(ns, name) }) }
+
+    fn Has(self, ns String, name String) bool { self.plain().Has(ns, name) }
+
+    fn SetList(self, ns String, prefix String, name String, kind String, items cells.List<String>) void {
+        const list = textsOf(items)
+        self.change(fn(&packet engine.XmpPacket) void capture(ns, prefix, name, kind, list) { packet.SetList(ns, prefix, name, kind, list) })
+    }
+
+    fn GetList(self, ns String, name String) cells.List<String> { listOf(self.plain().GetList(ns, name)) }
+
+    fn ListKind(self, ns String, name String) String { self.plain().ListKind(ns, name) }
+
+    fn SetLangAlt(self, ns String, prefix String, name String, value String) void {
+        self.change(fn(&packet engine.XmpPacket) void capture(ns, prefix, name, value) { packet.SetLangAlt(ns, prefix, name, value) })
+    }
+
+    fn GetLangAlt(self, ns String, name String) Option<String> { self.plain().GetLangAlt(ns, name) }
+
+    fn ApplyRaw(self, ns String, prefix String, name String, xml String) void {
+        self.change(fn(&packet engine.XmpPacket) void capture(ns, prefix, name, xml) { packet.SetRaw(ns, prefix, name, xml) })
+    }
+
+    fn GetRaw(self, ns String, name String) Option<String> { self.plain().GetRaw(ns, name) }
+
+    fn IsEmpty(self) bool { self.plain().IsEmpty() }
+
+    fn PropertyKeys(self) cells.List<String> { listOf(self.plain().PropertyKeys()) }
+
+    fn Merge(self, other XmpPacket) void {
+        const more = other.plain()
+        self.change(fn(&packet engine.XmpPacket) void capture(more) { packet.Merge(more) })
+    }
+
+    fn Copy(self) XmpPacket { XmpPacketOf(self.plain()) }
+
+    fn Serialize(self) String { self.plain().Serialize() }
+}
+
+fn NoXmpPacket() XmpPacket { XmpPacket { cell = cells.NullCell<xmpPacketData>() } }
+
+/// Shares a packet of the engine.
+fn XmpPacketOf(packet engine.XmpPacket) XmpPacket { XmpPacket { cell = cells.NewCell<xmpPacketData>(xmpPacketData { packet = packet.Copy() }) } }
+
+fn NewXmpPacket() XmpPacket { XmpPacketOf(engine.NewXmpPacket()) }
+
+fn XmpPacketNsCrs() String { "http://ns.adobe.com/camera-raw-settings/1.0/" }
+
+fn XmpPacketNsDc() String { "http://purl.org/dc/elements/1.1/" }
+
+fn XmpPacketNsExif() String { "http://ns.adobe.com/exif/1.0/" }
+
+fn XmpPacketNsIptc() String { "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/" }
+
+fn XmpPacketNsLr() String { "http://ns.adobe.com/lightroom/1.0/" }
+
+fn XmpPacketNsPhotoshop() String { "http://ns.adobe.com/photoshop/1.0/" }
+
+fn XmpPacketNsSinty() String { "https://sinty.dev/ns/photos/1.0/" }
+
+fn XmpPacketNsXmp() String { "http://ns.adobe.com/xap/1.0/" }
+
+fn XmpPacketParse(xml String) Result<XmpPacket, values.Fault> {
+    match engine.ParseXmp(xml) {
+        Ok(packet): .Ok(XmpPacketOf(packet))
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+/// Returns the packet kept beside a photo or in the folder of the app, or an empty one.
+fn XmpSidecarLoad(photo platform.File) XmpPacket { XmpPacketOf(engine.LoadSidecar(pathOf(photo))) }
+
+/// Returns the packet of a photo: what the file holds, then what its sidecar changes.
+fn LoadCombined(photo platform.File) XmpPacket { XmpPacketOf(engine.LoadCombinedXmp(pathOf(photo))) }
+
+fn Beside(photo platform.File) platform.File { platform.FileForPath(engine.SidecarBeside(pathOf(photo))) }
+
+fn Exists(photo platform.File) bool { engine.SidecarExists(pathOf(photo)) }
+
+fn XmpSidecarFind(photo platform.File) platform.File {
+    const found = engine.FindSidecar(pathOf(photo)) else { return platform.NoFile() }
+    platform.FileForPath(found)
+}
+
+/// Writes a packet beside a photo, or into the folder of the app when that place cannot be written.
+fn XmpSidecarSave(photo platform.File, packet XmpPacket, merge bool) Result<platform.File, values.Fault> {
+    match engine.SaveSidecar(pathOf(photo), packet.plain(), merge) {
+        Ok(path): .Ok(platform.FileForPath(path))
+        Err(error): .Err(FaultOf(error))
+    }
+}
+
+/// Reads develop settings of other programs; groups receives which settings were there.
+fn CrsMappingRead(x XmpPacket, &groups cells.List<String>) EditParams {
+    const found = engine.ReadCrs(x.plain())
+    groups = listOf(found.Groups)
+    paramsOf(found.Params)
+}
+
+fn CrsMappingWrite(p EditParams, x XmpPacket, isRaw bool) void {
+    const params = plainParams(p)
+    x.change(fn(&packet engine.XmpPacket) void capture(params, isRaw) { engine.WriteCrs(params, &packet, isRaw) })
+}
+
+fn Clear(x XmpPacket) void { x.change(fn(&packet engine.XmpPacket) void { engine.ClearCrs(&packet) }) }
+
+fn HasSettings(x XmpPacket) bool { engine.HasCrsSettings(x.plain()) }
+
+/// Reads what a photo says of itself.
+fn MetadataReaderRead(file platform.File) PhotoMetadata {
+    const path = pathOf(file)
+    metadataOf(engine.ReadMetadata(path))
+}

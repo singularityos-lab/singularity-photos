@@ -1,0 +1,524 @@
+package photos
+
+import sinty
+import sinty.accountweb
+import sinty.appcore
+import sinty.cells
+import sinty.i18n
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct davReplyData {
+    status u32
+    body values.Octets
+    etag String
+}
+
+struct DavReply implements cells.Handle<DavReply> {
+    cell cells.Cell<davReplyData>
+
+    fn Clone(self) DavReply { DavReply { cell = self.cell.Clone() } }
+
+    fn Same(self, other DavReply) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Status(self) u32 { cells.Read(self.cell, fn(data davReplyData) u32 { data.status }) }
+
+    fn SetStatus(self, value u32) void { self.cell.Edit(fn(&data davReplyData) void capture(value) { data.status = value }) }
+
+    fn Body(self) values.Octets { cells.Read(self.cell, fn(data davReplyData) values.Octets { data.body.Clone() }) }
+
+    fn SetBody(self, value values.Octets) void { self.cell.Edit(fn(&data davReplyData) void capture(value) { data.body = value.Clone() }) }
+
+    fn Etag(self) String { cells.Read(self.cell, fn(data davReplyData) String { strings.Copy(data.etag) }) }
+
+    fn SetEtag(self, value String) void { self.cell.Edit(fn(&data davReplyData) void capture(value) { data.etag = strings.Copy(value) }) }
+
+    fn Ok(self) bool {
+        return self.Status() >= 200 && self.Status() < 300
+    }
+}
+
+fn NoDavReply() DavReply { DavReply { cell = cells.NullCell<davReplyData>() } }
+
+fn davReplyFields() davReplyData {
+
+    davReplyData {
+        status = 0
+        body = values.NoOctets()
+        etag = ""
+    }
+}
+
+fn freshDavReply() DavReply {
+
+    DavReply { cell = cells.NewCell(davReplyFields()) }
+}
+
+fn NewDavReply(status u32, body values.Octets, etag String) DavReply {
+    const made = freshDavReply()
+    made.SetStatus(status)
+    made.SetBody(body.Clone())
+    made.SetEtag(strings.Copy(etag))
+    made
+}
+
+struct basicDavTransportData {
+    session appcore.HttpSession
+    user String
+    password String
+}
+
+struct BasicDavTransport implements cells.Handle<BasicDavTransport> {
+    base DavTransport
+    cell cells.Cell<basicDavTransportData>
+
+    fn Clone(self) BasicDavTransport { BasicDavTransport { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other BasicDavTransport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Session(self) appcore.HttpSession { cells.Read(self.cell, fn(data basicDavTransportData) appcore.HttpSession { data.session.Clone() }) }
+
+    fn SetSession(self, value appcore.HttpSession) void { self.cell.Edit(fn(&data basicDavTransportData) void capture(value) { data.session = value.Clone() }) }
+
+    fn User(self) String { cells.Read(self.cell, fn(data basicDavTransportData) String { strings.Copy(data.user) }) }
+
+    fn SetUser(self, value String) void { self.cell.Edit(fn(&data basicDavTransportData) void capture(value) { data.user = strings.Copy(value) }) }
+
+    fn Password(self) String { cells.Read(self.cell, fn(data basicDavTransportData) String { strings.Copy(data.password) }) }
+
+    fn SetPassword(self, value String) void { self.cell.Edit(fn(&data basicDavTransportData) void capture(value) { data.password = strings.Copy(value) }) }
+
+    fn Send(self, method String, url String, headers cells.Map<String, String>, body values.Octets, contentType Option<String>, cancellable streams.Cancellable) Result<DavReply, values.Fault> {
+        const msg = appcore.NewHttpMessage(method, url)
+        if msg.IsNull() {
+            return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", i18n.Fill1(i18n.TrIn("singularity-photos", "The address %s is not valid"), url)))
+        }
+        if self.User() != "" {
+            msg.GetRequestHeaders().Replace("Authorization", "Basic " + values.EncodeBase64(values.OctetsOfText(self.User() + ":" + self.Password())))
+        }
+        if !headers.IsNull() {
+            unported("output_webdav:39", "call GLib.HashTable.foreach on GLib.HashTable<string,string>?")
+        }
+        if !body.IsNull() {
+            msg.SetRequestBodyFromBytes(cells.Or(contentType, "application/octet-stream"), body)
+        }
+        const got = appcore.ReadBody(self.Session(), msg, i64.From(32 * 1024 * 1024)) else fault { return .Err(fault) }
+        const data = got.Clone()
+        if msg.StatusCode() == 401 {
+            return .Err(values.NewFault("GLib.IOError.PERMISSION_DENIED", i18n.TrIn("singularity-photos", "The server rejected the user name or password")))
+        }
+        return .Ok(NewDavReply(msg.StatusCode(), data, cells.Or(msg.GetResponseHeaders().GetOne("ETag"), "")))
+    }
+}
+
+fn NoBasicDavTransport() BasicDavTransport { BasicDavTransport { base = NoDavTransport() cell = cells.NullCell<basicDavTransportData>() } }
+
+fn basicDavTransportFields() basicDavTransportData {
+
+    basicDavTransportData {
+        session = appcore.NewHttpSession()
+        user = ""
+        password = ""
+    }
+}
+
+fn freshBasicDavTransport() BasicDavTransport {
+    const cell0 = cells.NewCell(basicDavTransportFields())
+    BasicDavTransport { base = DavTransport { cell = cells.NewCell(davTransportFields()) sort = .BasicDavTransport(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewBasicDavTransport(user String, password String) BasicDavTransport {
+    const made = freshBasicDavTransport()
+    made.SetUser(strings.Copy(user))
+    made.SetPassword(strings.Copy(password))
+    made.Session().SetUserAgent("Singularity Photos")
+    made.Session().SetTimeout(60)
+    made
+}
+
+struct accountDavTransportData {
+    http accountweb.HttpClient
+}
+
+struct AccountDavTransport implements cells.Handle<AccountDavTransport> {
+    base DavTransport
+    cell cells.Cell<accountDavTransportData>
+
+    fn Clone(self) AccountDavTransport { AccountDavTransport { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other AccountDavTransport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Http(self) accountweb.HttpClient { cells.Read(self.cell, fn(data accountDavTransportData) accountweb.HttpClient { data.http.Clone() }) }
+
+    fn SetHttp(self, value accountweb.HttpClient) void { self.cell.Edit(fn(&data accountDavTransportData) void capture(value) { data.http = value.Clone() }) }
+
+    fn Send(self, method String, url String, headers cells.Map<String, String>, body values.Octets, contentType Option<String>, cancellable streams.Cancellable) Result<DavReply, values.Fault> {
+        const got = self.Http().Send(method, url, contentType, body, headers, cancellable) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(NewDavReply(r.Status(), r.Body(), cells.Or(r.Header("ETag"), "")))
+    }
+}
+
+fn NoAccountDavTransport() AccountDavTransport { AccountDavTransport { base = NoDavTransport() cell = cells.NullCell<accountDavTransportData>() } }
+
+fn accountDavTransportFields() accountDavTransportData {
+
+    accountDavTransportData {
+        http = accountweb.NoHttpClient()
+    }
+}
+
+fn freshAccountDavTransport() AccountDavTransport {
+    const cell0 = cells.NewCell(accountDavTransportFields())
+    AccountDavTransport { base = DavTransport { cell = cells.NewCell(davTransportFields()) sort = .AccountDavTransport(cell0.Clone()) } cell = cell0 }
+}
+
+fn NewAccountDavTransport(account sinty.Account) AccountDavTransport {
+    const made = freshAccountDavTransport()
+    made.SetHttp(accountweb.NewHttpClient(account, sinty.AccountsCapability.Photos))
+    made
+}
+
+struct webDavData {
+    made cells.Set<String>
+    baseUrl String
+    transport DavTransport
+}
+
+struct WebDav implements cells.Handle<WebDav> {
+    cell cells.Cell<webDavData>
+
+    fn Clone(self) WebDav { WebDav { cell = self.cell.Clone() } }
+
+    fn Same(self, other WebDav) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Made(self) cells.Set<String> { cells.Read(self.cell, fn(data webDavData) cells.Set<String> { data.made.Clone() }) }
+
+    fn SetMade(self, value cells.Set<String>) void { self.cell.Edit(fn(&data webDavData) void capture(value) { data.made = value.Clone() }) }
+
+    fn BaseUrl(self) String { cells.Read(self.cell, fn(data webDavData) String { strings.Copy(data.baseUrl) }) }
+
+    fn SetBaseUrl(self, value String) void { self.cell.Edit(fn(&data webDavData) void capture(value) { data.baseUrl = strings.Copy(value) }) }
+
+    fn Transport(self) DavTransport { cells.Read(self.cell, fn(data webDavData) DavTransport { data.transport.Clone() }) }
+
+    fn SetTransport(self, value DavTransport) void { self.cell.Edit(fn(&data webDavData) void capture(value) { data.transport = value.Clone() }) }
+
+    fn UrlFor(self, rel String) String {
+        return self.BaseUrl() + WebDavEscapePath(rel)
+    }
+
+    fn List(self, cancellable streams.Cancellable) Result<cells.Map<String, String>, values.Fault> {
+        const map = cells.TextTable()
+        const headers = cells.TextTable()
+        headers.Set("Depth", "infinity")
+        const got = self.Transport().Send("PROPFIND", self.BaseUrl(), headers, values.OctetsOfText(WebDavProps()), .Some("application/xml; charset=utf-8"), cancellable) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        if reply.Status() == 404 return .Ok(map)
+        if reply.Status() != 207 {
+            return .Err(values.NewFault("GLib.IOError.FAILED", i18n.Fill1(i18n.TrIn("singularity-photos", "The server answered %u to a folder listing"), format.U32(reply.Status()))))
+        }
+        const xml = cells.NewWriter()
+        xml.Append(cells.Substring(reply.Body().Text(), 0, values.IntOfI64(i64.From(reply.Body().Size()))))
+        const got2 = accountweb.MultistatusParse(xml.Text()) else fault { return .Err(fault) }
+        const ms = got2.Clone()
+        const got3 = appcore.ParseUri(self.BaseUrl()) else fault { return .Err(fault) }
+        const basePath = cells.Or(platform.UriUnescape(got3.GetPath(), ""), "")
+        for r in ms.Responses().Items() {
+            if r.IsType(accountweb.NsDav(), "collection") continue
+            var chosen String = ""
+            if strings.Contains(r.Href(), "://") {
+                const got4 = appcore.ParseUri(r.Href()) else fault { return .Err(fault) }
+                chosen = got4.GetPath()
+            } else {
+                chosen = r.Href()
+            }
+            const href = strings.Copy(chosen)
+            const path = cells.OrEmpty(values.EitherText(platform.UriUnescape(href, ""), .Some(strings.Copy(href))))
+            if !strings.StartsWith(path, basePath) continue
+            map.Set(cells.Substring(path, cells.Length(basePath), -1), WebDavCleanEtag(r.Text(accountweb.NsDav(), "getetag")))
+        }
+        return .Ok(map)
+    }
+
+    fn Get(self, rel String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        const got = self.Transport().Send("GET", self.UrlFor(rel), cells.NullMap<String, String>(), values.NoOctets(), .None, cancellable) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        if !reply.Ok() {
+            return .Err(values.NewFault("GLib.IOError.FAILED", i18n.Fill2(i18n.TrIn("singularity-photos", "The server answered %u when reading %s"), format.U32(reply.Status()), rel)))
+        }
+        return .Ok(reply.Body())
+    }
+
+    fn EnsureParents(self, rel String, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const parts = cells.Split(rel, "/", 0)
+        var acc = ""
+        for i in range(-1, parts.Size() - 1, 1) {
+            if i >= 0 {
+                acc = parts.At(i) if acc == "" else acc + "/" + parts.At(i)
+            }
+            const url = self.BaseUrl() if i < 0 else self.UrlFor(acc) + "/"
+            if self.Made().Has(url) continue
+            const done = self.Mkcol(url, 0, cancellable) else fault { return .Err(fault) }
+            discard done
+            discard self.Made().Add(strings.Copy(url))
+        }
+        .Ok(true)
+    }
+
+    fn Mkcol(self, url String, depth i32, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const got = self.Transport().Send("MKCOL", url, cells.NullMap<String, String>(), values.NoOctets(), .None, cancellable) else fault { return .Err(fault) }
+        var reply = got.Clone()
+        if reply.Ok() || reply.Status() == 405 || reply.Status() == 301 return .Ok(true)
+        if reply.Status() == 409 && depth < 16 {
+            const up = WebDavParentUrl(url)
+            if !up.IsNone() {
+                const done = self.Mkcol(cells.OrEmpty(up), depth + 1, cancellable) else fault { return .Err(fault) }
+                discard done
+                const got2 = self.Transport().Send("MKCOL", url, cells.NullMap<String, String>(), values.NoOctets(), .None, cancellable) else fault { return .Err(fault) }
+                reply = got2.Clone()
+                if reply.Ok() || reply.Status() == 405 return .Ok(true)
+            }
+        }
+        return .Err(values.NewFault("GLib.IOError.FAILED", i18n.Fill1(i18n.TrIn("singularity-photos", "The server answered %u when creating a folder"), format.U32(reply.Status()))))
+    }
+
+    fn Put(self, rel String, data values.Octets, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        const done = self.EnsureParents(rel, cancellable) else fault { return .Err(fault) }
+        discard done
+        var headers = cells.NullMap<String, String>()
+        if !replaceValue {
+            headers = cells.TextTable()
+            headers.Set("If-None-Match", "*")
+        }
+        const got = self.Transport().Send("PUT", self.UrlFor(rel), headers, data, .Some("application/octet-stream"), cancellable) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        if reply.Status() == 412 {
+            return .Err(values.NewFault("GLib.IOError.EXISTS", i18n.Fill1(i18n.TrIn("singularity-photos", "%s already exists on the server"), rel)))
+        }
+        if !reply.Ok() {
+            return .Err(values.NewFault("GLib.IOError.FAILED", i18n.Fill2(i18n.TrIn("singularity-photos", "The server answered %u when saving %s"), format.U32(reply.Status()), rel)))
+        }
+        return .Ok(WebDavCleanEtag(reply.Etag()))
+    }
+
+    fn Delete(self, rel String, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        const got = self.Transport().Send("DELETE", self.UrlFor(rel), cells.NullMap<String, String>(), values.NoOctets(), .None, cancellable) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        if !reply.Ok() && reply.Status() != 404 {
+            return .Err(values.NewFault("GLib.IOError.FAILED", i18n.Fill2(i18n.TrIn("singularity-photos", "The server answered %u when deleting %s"), format.U32(reply.Status()), rel)))
+        }
+        .Ok(true)
+    }
+}
+
+fn NoWebDav() WebDav { WebDav { cell = cells.NullCell<webDavData>() } }
+
+fn webDavFields() webDavData {
+
+    webDavData {
+        made = cells.TextSet()
+        baseUrl = ""
+        transport = NoDavTransport()
+    }
+}
+
+fn freshWebDav() WebDav {
+
+    WebDav { cell = cells.NewCell(webDavFields()) }
+}
+
+fn NewWebDav(baseUrl String, transport DavTransport) WebDav {
+    const made = freshWebDav()
+    made.SetBaseUrl(strings.Copy(baseUrl) if strings.EndsWith(baseUrl, "/") else baseUrl + "/")
+    made.SetTransport(transport.Clone())
+    made
+}
+
+fn WebDavProps() String { "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/></d:prop></d:propfind>" }
+
+fn WebDavForAccount(account sinty.Account, folder String) WebDav {
+    var server = account.Server()
+    while strings.EndsWith(server, "/") {
+        server = cells.Substring(server, 0, cells.Length(server) - 1)
+    }
+    var root = cells.Or(account.GetEndpoint("webdav"), server + "/remote.php/dav/files/" + account.Identity() + "/")
+    if !strings.EndsWith(root, "/") {
+        root += "/"
+    }
+    return NewWebDav(root + WebDavEscapePath(folder) + "/", NewAccountDavTransport(account).base)
+}
+
+fn WebDavEscapePath(rel String) String {
+    var parts = cells.Texts()
+    for p in cells.Split(rel, "/", 0).Items() {
+        if p != "" {
+            parts.Add(platform.UriEscape(p, "", false))
+        }
+    }
+    return cells.Join("/", parts)
+}
+
+fn WebDavCleanEtag(e String) String {
+    return cells.Strip(values.Replaced(values.Replaced(e, "\"", ""), "W/", ""))
+}
+
+fn WebDavParentUrl(url String) Option<String> {
+    const u = cells.Substring(url, 0, cells.Length(url) - 1) if strings.EndsWith(url, "/") else strings.Copy(url)
+    const slash = values.LastIndexOfChar(u, 47, 0)
+    const scheme = cells.IndexOf(u, "://", 0)
+    if slash <= scheme + 3 return .None
+    return .Some(cells.Substring(u, 0, slash + 1))
+}
+
+struct davTransportData {
+    made bool
+}
+
+enum davTransportSort {
+    Plain
+    BasicDavTransport(cells.Cell<basicDavTransportData>)
+    AccountDavTransport(cells.Cell<accountDavTransportData>)
+}
+
+methods davTransportSort {
+    fn Clone(self) davTransportSort {
+        match self {
+            Plain: .Plain
+            BasicDavTransport(held): .BasicDavTransport(held.Clone())
+            AccountDavTransport(held): .AccountDavTransport(held.Clone())
+        }
+    }
+
+    fn asBasicDavTransport(self, node DavTransport) BasicDavTransport {
+        match self {
+            BasicDavTransport(held): BasicDavTransport { base = node.Clone() cell = held.Clone() }
+            _: NoBasicDavTransport()
+        }
+    }
+
+    fn isBasicDavTransport(self) bool {
+        match self {
+            BasicDavTransport(_held): true
+            _: false
+        }
+    }
+
+    fn asAccountDavTransport(self, node DavTransport) AccountDavTransport {
+        match self {
+            AccountDavTransport(held): AccountDavTransport { base = node.Clone() cell = held.Clone() }
+            _: NoAccountDavTransport()
+        }
+    }
+
+    fn isAccountDavTransport(self) bool {
+        match self {
+            AccountDavTransport(_held): true
+            _: false
+        }
+    }
+}
+
+struct DavTransport implements cells.Handle<DavTransport> {
+    cell cells.Cell<davTransportData>
+    sort davTransportSort
+
+    fn Clone(self) DavTransport { DavTransport { cell = self.cell.Clone() sort = self.sort.Clone() } }
+
+    fn Same(self, other DavTransport) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Send(self, method String, url String, headers cells.Map<String, String>, body values.Octets, contentType Option<String>, cancellable streams.Cancellable) Result<DavReply, values.Fault> {
+        if self.IsAccountDavTransport() return self.AsAccountDavTransport().Send(method, url, headers, body, contentType, cancellable)
+        if self.IsBasicDavTransport() return self.AsBasicDavTransport().Send(method, url, headers, body, contentType, cancellable)
+        panic("abstract")
+    }
+
+    fn AsBasicDavTransport(self) BasicDavTransport { self.sort.asBasicDavTransport(self) }
+
+    fn IsBasicDavTransport(self) bool { self.sort.isBasicDavTransport() }
+
+    fn AsAccountDavTransport(self) AccountDavTransport { self.sort.asAccountDavTransport(self) }
+
+    fn IsAccountDavTransport(self) bool { self.sort.isAccountDavTransport() }
+}
+
+fn NoDavTransport() DavTransport { DavTransport { cell = cells.NullCell<davTransportData>() sort = .Plain } }
+
+fn davTransportFields() davTransportData {
+
+    davTransportData {
+        made = true
+    }
+}
+
+fn Path() String {
+    return values.JoinPath([values.UserConfigDirectory(), "singularity-photos", "webdav.ini"])
+}
+
+fn Get(key String) String {
+    const kf = platform.NewKeyFile()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = kf.LoadFromFile(Path(), 0) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const got2 = kf.GetString("webdav", key) else fault {
+            failure = .Some(fault)
+            break
+        }
+        return strings.Copy(got2)
+    }
+    match failure {
+        Some(e): {
+            return ""
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn Set(key String, valueValue String) void {
+    const kf = platform.NewKeyFile()
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = kf.LoadFromFile(Path(), 0) else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+    kf.SetString("webdav", key, valueValue)
+    var failure2 Option<values.Fault> = .None
+    while true {
+        discard values.MakeDirectories(values.DirectoryName(Path()))
+        const got = kf.SaveToFile(Path()) else fault {
+            failure2 = .Some(fault)
+            break
+        }
+        break
+    }
+}

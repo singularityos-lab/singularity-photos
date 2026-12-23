@@ -1,0 +1,338 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+
+struct dabFuncData {
+    run fn(f64, f64) void
+}
+
+struct DabFunc implements cells.Handle<DabFunc> {
+    cell cells.Cell<dabFuncData>
+
+    fn Clone(self) DabFunc { DabFunc { cell = self.cell.Clone() } }
+
+    fn Same(self, other DabFunc) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, x f64, y f64) void { self.cell.With(fn(data dabFuncData) void capture(x, y) { runDabFunc(data.run, x, y) }) }
+}
+
+fn NoDabFunc() DabFunc { DabFunc { cell = cells.NullCell<dabFuncData>() } }
+
+fn NewDabFunc($run fn(f64, f64) void) DabFunc { DabFunc { cell = cells.NewCell<dabFuncData>(dabFuncData { run = run }) } }
+
+fn runDabFunc(call fn(f64, f64) void, x f64, y f64) void { call(x, y) }
+
+fn Falloff(d f64, radius f64, hardness f64) f64 {
+    if d >= radius return 0.0
+    const inner = radius * numeric.Clamp(hardness, 0.0, 0.999)
+    if d <= inner return 1.0
+    const t = (d - inner) / (radius - inner)
+    return values.Single(1.0 - t * t * (3.0 - 2.0 * t))
+}
+
+fn PaintDab(img rasters.FloatImage, ox i32, oy i32, cx f64, cy f64, radius f64, hardness f64, r f64, g f64, b f64, opacity f64, selection samples.Singles, selW i32, erase bool) void {
+    const x0 = values.IntOfF64(numeric.Floor(cx - radius))
+    const x1 = values.IntOfF64(numeric.Ceil(cx + radius))
+    const y0 = values.IntOfF64(numeric.Floor(cy - radius))
+    const y1 = values.IntOfF64(numeric.Ceil(cy + radius))
+    for y in range(y0, y1 + 1, 1) {
+        const ly = y - oy
+        if ly < 0 || ly >= img.Height() continue
+        for x in range(x0, x1 + 1, 1) {
+            const lx = x - ox
+            if lx < 0 || lx >= img.Width() continue
+            const d = numeric.Sqrt((f64.From(x) + 0.5 - cx) * (f64.From(x) + 0.5 - cx) + (f64.From(y) + 0.5 - cy) * (f64.From(y) + 0.5 - cy))
+            var wgt = values.Single(Falloff(d, radius, hardness) * opacity)
+            if !selection.IsNull() && x >= 0 && y >= 0 && x < selW && values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(selW)), values.UlongOfI32(x)) < values.UlongOfI32(selection.Size()) {
+                wgt = values.Single(wgt * selection.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(selW)), values.UlongOfI32(x)))))
+            }
+            if wgt <= 0.0 continue
+            const i = img.Offset(lx, ly)
+            if erase {
+                img.Data().Set(values.IntOfU64(values.AddU64(i, 3)), values.Single(img.Data().At(values.IntOfU64(values.AddU64(i, 3))) * values.Single(1.0 - wgt)))
+                continue
+            }
+            const a = img.Data().At(values.IntOfU64(values.AddU64(i, 3)))
+            const na = values.Single(a + values.Single(wgt * values.Single(1.0 - a)))
+            if na <= 9.999999974752427e-07 continue
+            img.Data().Set(values.IntOfU64(i), values.Single(values.Single(values.Single(values.Single(img.Data().At(values.IntOfU64(i)) * a) * values.Single(1.0 - wgt)) + values.Single(r * wgt)) / na))
+            img.Data().Set(values.IntOfU64(values.AddU64(i, 1)), values.Single(values.Single(values.Single(values.Single(img.Data().At(values.IntOfU64(values.AddU64(i, 1))) * a) * values.Single(1.0 - wgt)) + values.Single(g * wgt)) / na))
+            img.Data().Set(values.IntOfU64(values.AddU64(i, 2)), values.Single(values.Single(values.Single(values.Single(img.Data().At(values.IntOfU64(values.AddU64(i, 2))) * a) * values.Single(1.0 - wgt)) + values.Single(b * wgt)) / na))
+            img.Data().Set(values.IntOfU64(values.AddU64(i, 3)), na)
+        }
+    }
+}
+
+fn MaskDab(mask samples.Singles, w i32, h i32, cx f64, cy f64, radius f64, hardness f64, valueValue f64, opacity f64) void {
+    const x0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(cx - radius)))
+    const x1 = numeric.MinInt(w - 1, values.IntOfF64(numeric.Ceil(cx + radius)))
+    const y0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(cy - radius)))
+    const y1 = numeric.MinInt(h - 1, values.IntOfF64(numeric.Ceil(cy + radius)))
+    for y in range(y0, y1 + 1, 1) {
+        for x in range(x0, x1 + 1, 1) {
+            const d = numeric.Sqrt((f64.From(x) + 0.5 - cx) * (f64.From(x) + 0.5 - cx) + (f64.From(y) + 0.5 - cy) * (f64.From(y) + 0.5 - cy))
+            const wgt = values.Single(Falloff(d, radius, hardness) * opacity)
+            if wgt <= 0.0 continue
+            const i = values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x))
+            mask.Set(values.IntOfU64(i), values.Single(mask.At(values.IntOfU64(i)) + values.Single(values.Single(valueValue - mask.At(values.IntOfU64(i))) * wgt)))
+        }
+    }
+}
+
+fn CloneDab(dst rasters.FloatImage, ox i32, oy i32, src rasters.FloatImage, cx f64, cy f64, sdx f64, sdy f64, radius f64, hardness f64, opacity f64, selection samples.Singles, selW i32, strokeMask samples.Singles) void {
+    const x0 = values.IntOfF64(numeric.Floor(cx - radius))
+    const x1 = values.IntOfF64(numeric.Ceil(cx + radius))
+    const y0 = values.IntOfF64(numeric.Floor(cy - radius))
+    const y1 = values.IntOfF64(numeric.Ceil(cy + radius))
+    for y in range(y0, y1 + 1, 1) {
+        const ly = y - oy
+        if ly < 0 || ly >= dst.Height() continue
+        for x in range(x0, x1 + 1, 1) {
+            const lx = x - ox
+            if lx < 0 || lx >= dst.Width() continue
+            const sx = f64.From(x) + 0.5 + sdx
+            const sy = f64.From(y) + 0.5 + sdy
+            if sx < 0.0 || sy < 0.0 || sx >= f64.From(src.Width()) || sy >= f64.From(src.Height()) continue
+            const d = numeric.Sqrt((f64.From(x) + 0.5 - cx) * (f64.From(x) + 0.5 - cx) + (f64.From(y) + 0.5 - cy) * (f64.From(y) + 0.5 - cy))
+            var wgt = values.Single(Falloff(d, radius, hardness) * opacity)
+            if !selection.IsNull() && x >= 0 && y >= 0 && x < selW {
+                wgt = values.Single(wgt * selection.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(selW)), values.UlongOfI32(x)))))
+            }
+            if wgt <= 0.0 continue
+            if !strokeMask.IsNull() {
+                const mi = values.AddU64(values.MulU64(values.UlongOfI32(ly), values.UlongOfI32(dst.Width())), values.UlongOfI32(lx))
+                strokeMask.Set(values.IntOfU64(mi), values.Single(numeric.Max(strokeMask.At(values.IntOfU64(mi)), wgt)))
+            }
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var a = 0.0
+            src.Sample(sx, sy, &r, &g, &b, &a)
+            const i = dst.Offset(lx, ly)
+            dst.Data().Set(values.IntOfU64(i), values.Single(dst.Data().At(values.IntOfU64(i)) + values.Single(values.Single(r - dst.Data().At(values.IntOfU64(i))) * wgt)))
+            dst.Data().Set(values.IntOfU64(values.AddU64(i, 1)), values.Single(dst.Data().At(values.IntOfU64(values.AddU64(i, 1))) + values.Single(values.Single(g - dst.Data().At(values.IntOfU64(values.AddU64(i, 1)))) * wgt)))
+            dst.Data().Set(values.IntOfU64(values.AddU64(i, 2)), values.Single(dst.Data().At(values.IntOfU64(values.AddU64(i, 2))) + values.Single(values.Single(b - dst.Data().At(values.IntOfU64(values.AddU64(i, 2)))) * wgt)))
+            dst.Data().Set(values.IntOfU64(values.AddU64(i, 3)), values.Single(dst.Data().At(values.IntOfU64(values.AddU64(i, 3))) + values.Single(values.Single(a - dst.Data().At(values.IntOfU64(values.AddU64(i, 3)))) * wgt)))
+        }
+    }
+}
+
+fn Stroke(x0 f64, y0 f64, x1 f64, y1 f64, spacing f64, dab DabFunc) void {
+    const len = numeric.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0))
+    const n = numeric.MaxInt(1, values.IntOfF64(numeric.Ceil(len / numeric.Max(0.5, spacing))))
+    for i in range(1, n + 1, 1) {
+        const t = f64.From(i) / f64.From(n)
+        dab.Call(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+    }
+}
+
+fn FrequencySeparation(doc model.RetouchDocument, layer model.RetouchLayer, radius f64) cells.List<model.RetouchLayer> {
+    const src = doc.RenderLayerPixels(layer)
+    const encoded = src.Copy()
+    model.WorkingToEncoded(encoded, 0, 0, -1, -1)
+    const low = rasters.Gaussian(encoded, radius, false)
+    const high = encoded.Copy()
+    const n = high.PixelCount()
+    var i u64 = 0
+    while i < n {
+        for c in range(0, 3, 1) {
+            high.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))), numeric.Clamp(values.Single(values.Single(values.Single(encoded.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))) - low.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))) / 2.0) + 0.5), 0.0, 1.0))
+        }
+        high.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), encoded.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3))))
+        low.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), encoded.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3))))
+        i = values.AddU64(i, 1)
+    }
+    model.EncodedToWorking(low, 0, 0, -1, -1)
+    model.EncodedToWorking(high, 0, 0, -1, -1)
+    const lowLayer = model.NewRetouchLayer(i18n.TrIn("singularity-photos", "Low Frequency"), model.RetouchLayerKind.Raster)
+    lowLayer.SetPixels(low.Clone())
+    const highLayer = model.NewRetouchLayer(i18n.TrIn("singularity-photos", "High Frequency"), model.RetouchLayerKind.Raster)
+    highLayer.SetPixels(high.Clone())
+    highLayer.SetMode(rasters.BlendMode.LinearLight)
+    const items = cells.Handles<model.RetouchLayer>()
+    items.Add(lowLayer.Clone())
+    items.Add(highLayer.Clone())
+    return items.Clone()
+}
+
+fn SelectionInLayer(doc model.RetouchDocument, layer model.RetouchLayer, selection samples.Singles) samples.Singles {
+    const w = layer.Pixels().Width()
+    const h = layer.Pixels().Height()
+    const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
+    for y in range(0, h, 1) {
+        const dy = y + layer.Y()
+        if dy < 0 || dy >= doc.Height() continue
+        for x in range(0, w, 1) {
+            const dx = x + layer.X()
+            if dx < 0 || dx >= doc.Width() continue
+            plane.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x))), selection.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(dy), values.UlongOfI32(doc.Width())), values.UlongOfI32(dx)))))
+        }
+    }
+    return plane.Copy()
+}
+
+fn ContentAwareFill(doc model.RetouchDocument, layer model.RetouchLayer, selection samples.Singles) void {
+    const mask = SelectionInLayer(doc, layer, selection)
+    const hard = samples.NewSingles(mask.Size())
+    var i u64 = 0
+    while i < values.UlongOfI32(mask.Size()) {
+        hard.Set(values.IntOfU64(i), 1.0 if mask.At(values.IntOfU64(i)) > 0.019999999552965164 else 0.0)
+        i = values.AddU64(i, 1)
+    }
+    const grown = Expand(hard, layer.Pixels().Width(), layer.Pixels().Height(), 2.0)
+    model.FillRegion(layer.Pixels(), grown)
+}
+
+fn FillVariant(img rasters.FloatImage, mask samples.Singles, variant i32, &ox i32, &oy i32) rasters.FloatImage {
+    const w = img.Width()
+    const h = img.Height()
+    var bx = 0
+    var by = 0
+    var bw = 0
+    var bh = 0
+    ox = 0
+    oy = 0
+    if !Bounds(mask, w, h, &bx, &by, &bw, &bh) return img.Copy()
+    if variant == 0 {
+        const full = img.Copy()
+        model.FillRegion(full, mask)
+        return full
+    }
+    const rand = platform.NewRandWithSeed(values.UintOfI32(variant * 7919 + bw * 31 + bh))
+    const reach = 1.0 + f64.From(variant) * 0.6 + rand.NextDouble() * 0.8
+    const side = values.IntOfF64(f64.From(numeric.MaxInt(bw, bh)) * reach) + 24
+    const jx = values.IntOfF64((rand.NextDouble() - 0.5) * f64.From(side))
+    const jy = values.IntOfF64((rand.NextDouble() - 0.5) * f64.From(side))
+    const x0 = numeric.ClampInt(bx - side + jx, 0, bx)
+    const y0 = numeric.ClampInt(by - side + jy, 0, by)
+    const x1 = numeric.ClampInt(bx + bw + side + jx, bx + bw, w)
+    const y1 = numeric.ClampInt(by + bh + side + jy, by + bh, h)
+    const cw = x1 - x0
+    const ch = y1 - y0
+    var crop = img.Cropped(x0, y0, cw, ch)
+    var cropMask = model.RetouchDocumentCropPlane(mask, w, x0, y0, cw, ch)
+    const flip = variant % 2 == 1
+    if flip {
+        crop = crop.FlippedHorizontal()
+        const flipped = samples.NewSingles(cropMask.Size())
+        for y in range(0, ch, 1) {
+            for x in range(0, cw, 1) {
+                flipped.Set(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(cw)), values.UlongOfI32(cw - 1 - x))), cropMask.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(cw)), values.UlongOfI32(x)))))
+            }
+        }
+        cropMask = flipped.Copy()
+    }
+    model.FillRegion(crop, cropMask)
+    if flip {
+        crop = crop.FlippedHorizontal()
+    }
+    ox = x0
+    oy = y0
+    return crop
+}
+
+fn ApplyVariant(img rasters.FloatImage, mask samples.Singles, piece rasters.FloatImage, ox i32, oy i32) void {
+    const w = img.Width()
+    var y = 0
+    while y < piece.Height() {
+        var x = 0
+        while x < piece.Width() {
+            const m = mask.At(values.IntOfU64(values.AddU64(values.AddU64(values.MulU64(values.UlongOfI32(y + oy), values.UlongOfI32(w)), values.UlongOfI32(x)), values.UlongOfI32(ox))))
+            if m <= 0.0 {
+                x += 1
+                continue
+            }
+            const d = img.Offset(x + ox, y + oy)
+            const s2 = piece.Offset(x, y)
+            for c in range(0, 4, 1) {
+                img.Data().Set(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c))), values.Single(img.Data().At(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c)))) + values.Single(values.Single(piece.Data().At(values.IntOfU64(values.AddU64(s2, values.UlongOfI32(c)))) - img.Data().At(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c))))) * m)))
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn Patch(doc model.RetouchDocument, layer model.RetouchLayer, selection samples.Singles, dx i32, dy i32) void {
+    const mask = SelectionInLayer(doc, layer, selection)
+    const before = layer.Pixels().Copy()
+    const img = layer.Pixels()
+    const w = img.Width()
+    const h = img.Height()
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const m = mask.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(w)), values.UlongOfI32(x))))
+            if m <= 0.0 continue
+            const sx = numeric.ClampInt(x + dx, 0, w - 1)
+            const sy = numeric.ClampInt(y + dy, 0, h - 1)
+            const d = img.Offset(x, y)
+            const s = before.Offset(sx, sy)
+            for c in range(0, 4, 1) {
+                img.Data().Set(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c))), values.Single(img.Data().At(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c)))) + values.Single(values.Single(before.Data().At(values.IntOfU64(values.AddU64(s, values.UlongOfI32(c)))) - img.Data().At(values.IntOfU64(values.AddU64(d, values.UlongOfI32(c))))) * m)))
+            }
+        }
+    }
+    const hard = samples.NewSingles(mask.Size())
+    var i u64 = 0
+    while i < values.UlongOfI32(mask.Size()) {
+        hard.Set(values.IntOfU64(i), 1.0 if mask.At(values.IntOfU64(i)) > 0.019999999552965164 else 0.0)
+        i = values.AddU64(i, 1)
+    }
+    model.HealRegion(img, hard, dx, dy)
+}
+
+fn FillSelection(layer model.RetouchLayer, doc model.RetouchDocument, selection samples.Singles, r f64, g f64, b f64, a f64) void {
+    const mask = SelectionInLayer(doc, layer, selection)
+    const img = layer.Pixels()
+    var i u64 = 0
+    while i < values.UlongOfI32(mask.Size()) {
+        const m = mask.At(values.IntOfU64(i))
+        if m <= 0.0 {
+            i = values.AddU64(i, 1)
+            continue
+        }
+        img.Data().Set(values.IntOfU64(values.MulU64(i, 4)), values.Single(img.Data().At(values.IntOfU64(values.MulU64(i, 4))) + values.Single(values.Single(r - img.Data().At(values.IntOfU64(values.MulU64(i, 4)))) * m)))
+        img.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1)), values.Single(img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))) + values.Single(values.Single(g - img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1)))) * m)))
+        img.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2)), values.Single(img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))) + values.Single(values.Single(b - img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2)))) * m)))
+        img.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), values.Single(img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3))) + values.Single(values.Single(a - img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)))) * m)))
+        i = values.AddU64(i, 1)
+    }
+}
+
+fn ClearSelection(layer model.RetouchLayer, doc model.RetouchDocument, selection samples.Singles) void {
+    const mask = SelectionInLayer(doc, layer, selection)
+    var i u64 = 0
+    while i < values.UlongOfI32(mask.Size()) {
+        layer.Pixels().Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), values.Single(layer.Pixels().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3))) * values.Single(1.0 - mask.At(values.IntOfU64(i)))))
+        i = values.AddU64(i, 1)
+    }
+}
+
+fn LayerFromSelection(doc model.RetouchDocument, layer model.RetouchLayer, selection samples.Singles, cut bool) model.RetouchLayer {
+    const mask = SelectionInLayer(doc, layer, selection)
+    const copyImg = layer.Pixels().Copy()
+    var i u64 = 0
+    while i < values.UlongOfI32(mask.Size()) {
+        copyImg.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), values.Single(copyImg.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3))) * mask.At(values.IntOfU64(i))))
+        if cut {
+            layer.Pixels().Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3)), values.Single(layer.Pixels().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 3))) * values.Single(1.0 - mask.At(values.IntOfU64(i)))))
+        }
+        i = values.AddU64(i, 1)
+    }
+    const nl = model.NewRetouchLayer(i18n.TrIn("singularity-photos", "Cut Layer") if cut else i18n.TrIn("singularity-photos", "Layer via Copy"), model.RetouchLayerKind.Raster)
+    nl.SetPixels(copyImg.Clone())
+    nl.SetX(layer.X())
+    nl.SetY(layer.Y())
+    return nl
+}

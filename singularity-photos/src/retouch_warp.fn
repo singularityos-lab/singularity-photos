@@ -1,0 +1,453 @@
+package photos
+
+import sinty.cells
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+
+enum LiquifyBrush {
+    Forward
+    Pucker
+    Bloat
+    TwirlClockwise
+    TwirlCounter
+    Reconstruct
+    Smooth
+    Freeze
+    Thaw
+}
+
+methods LiquifyBrush {
+    fn Value(self) i32 {
+        match self {
+            Forward: 0
+            Pucker: 1
+            Bloat: 2
+            TwirlClockwise: 3
+            TwirlCounter: 4
+            Reconstruct: 5
+            Smooth: 6
+            Freeze: 7
+            Thaw: 8
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn LiquifyBrushOf(value i32) LiquifyBrush {
+    if value == 1 return LiquifyBrush.Pucker
+    if value == 2 return LiquifyBrush.Bloat
+    if value == 3 return LiquifyBrush.TwirlClockwise
+    if value == 4 return LiquifyBrush.TwirlCounter
+    if value == 5 return LiquifyBrush.Reconstruct
+    if value == 6 return LiquifyBrush.Smooth
+    if value == 7 return LiquifyBrush.Freeze
+    if value == 8 return LiquifyBrush.Thaw
+    LiquifyBrush.Forward
+}
+
+struct retouchLiquifyData {
+    dx samples.Singles
+    dy samples.Singles
+    freeze samples.Singles
+    source rasters.FloatImage
+    gridW i32
+    gridH i32
+    step i32
+}
+
+struct RetouchLiquify implements cells.Handle<RetouchLiquify> {
+    cell cells.Cell<retouchLiquifyData>
+
+    fn Clone(self) RetouchLiquify { RetouchLiquify { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchLiquify) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Dx(self) samples.Singles { cells.Read(self.cell, fn(data retouchLiquifyData) samples.Singles { data.dx.Clone() }) }
+
+    fn SetDx(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchLiquifyData) void capture(value) { data.dx = value.Clone() }) }
+
+    fn Dy(self) samples.Singles { cells.Read(self.cell, fn(data retouchLiquifyData) samples.Singles { data.dy.Clone() }) }
+
+    fn SetDy(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchLiquifyData) void capture(value) { data.dy = value.Clone() }) }
+
+    fn Freeze(self) samples.Singles { cells.Read(self.cell, fn(data retouchLiquifyData) samples.Singles { data.freeze.Clone() }) }
+
+    fn SetFreeze(self, value samples.Singles) void { self.cell.Edit(fn(&data retouchLiquifyData) void capture(value) { data.freeze = value.Clone() }) }
+
+    fn Source(self) rasters.FloatImage { cells.Read(self.cell, fn(data retouchLiquifyData) rasters.FloatImage { data.source.Clone() }) }
+
+    fn SetSource(self, value rasters.FloatImage) void { self.cell.Edit(fn(&data retouchLiquifyData) void capture(value) { data.source = value.Clone() }) }
+
+    fn GridW(self) i32 { cells.Read(self.cell, fn(data retouchLiquifyData) i32 { data.gridW }) }
+
+    fn SetGridW(self, value i32) void { self.cell.Edit(fn(&data retouchLiquifyData) void capture(value) { data.gridW = value }) }
+
+    fn GridH(self) i32 { cells.Read(self.cell, fn(data retouchLiquifyData) i32 { data.gridH }) }
+
+    fn SetGridH(self, value i32) void { self.cell.Edit(fn(&data retouchLiquifyData) void capture(value) { data.gridH = value }) }
+
+    fn Step(self) i32 { cells.Read(self.cell, fn(data retouchLiquifyData) i32 { data.step }) }
+
+    fn SetStep(self, value i32) void { self.cell.Edit(fn(&data retouchLiquifyData) void capture(value) { data.step = value }) }
+
+    fn IsIdentity(self) bool {
+        var i u64 = 0
+        while i < values.UlongOfI32(self.Dx().Size()) {
+            if self.Dx().At(values.IntOfU64(i)) != 0.0 || self.Dy().At(values.IntOfU64(i)) != 0.0 return false
+            i = values.AddU64(i, 1)
+        }
+        return true
+    }
+
+    fn Reset(self) void {
+        var i u64 = 0
+        while i < values.UlongOfI32(self.Dx().Size()) {
+            self.Dx().Set(values.IntOfU64(i), 0.0)
+            self.Dy().Set(values.IntOfU64(i), 0.0)
+            i = values.AddU64(i, 1)
+        }
+    }
+
+    fn ApplyBrush(self, brush LiquifyBrush, cx f64, cy f64, moveX f64, moveY f64, radius f64, pressure f64) void {
+        const gr = radius / f64.From(self.Step())
+        const gcx = cx / f64.From(self.Step())
+        const gcy = cy / f64.From(self.Step())
+        const x0 = numeric.MaxInt(0, values.IntOfF64(gcx - gr))
+        const x1 = numeric.MinInt(self.GridW() - 1, values.IntOfF64(gcx + gr) + 1)
+        const y0 = numeric.MaxInt(0, values.IntOfF64(gcy - gr))
+        const y1 = numeric.MinInt(self.GridH() - 1, values.IntOfF64(gcy + gr) + 1)
+        const oldDx = self.Dx().Copy() if brush == LiquifyBrush.Forward || brush == LiquifyBrush.Smooth else samples.NoSingles()
+        const oldDy = self.Dy().Copy() if !oldDx.IsNull() else samples.NoSingles()
+        for y in range(y0, y1 + 1, 1) {
+            for x in range(x0, x1 + 1, 1) {
+                const ddx = f64.From(x) - gcx
+                const ddy = f64.From(y) - gcy
+                const d2 = (ddx * ddx + ddy * ddy) / (gr * gr)
+                if d2 >= 1.0 continue
+                const i = values.AddU64(values.MulU64(values.UlongOfI32(y), values.UlongOfI32(self.GridW())), values.UlongOfI32(x))
+                var wgt = (1.0 - d2) * (1.0 - d2) * pressure
+                if brush == LiquifyBrush.Freeze {
+                    self.Freeze().Set(values.IntOfU64(i), values.Single(numeric.Min(1.0, self.Freeze().At(values.IntOfU64(i)) + wgt)))
+                    continue
+                }
+                if brush == LiquifyBrush.Thaw {
+                    self.Freeze().Set(values.IntOfU64(i), values.Single(numeric.Max(0.0, self.Freeze().At(values.IntOfU64(i)) - wgt)))
+                    continue
+                }
+                wgt *= values.Single(1.0 - self.Freeze().At(values.IntOfU64(i)))
+                if wgt <= 0.0 continue
+                const px = ddx * f64.From(self.Step())
+                const py = ddy * f64.From(self.Step())
+                if brush == LiquifyBrush.Forward {
+                    const sx = f64.From(x) - wgt * moveX / f64.From(self.Step())
+                    const sy = f64.From(y) - wgt * moveY / f64.From(self.Step())
+                    self.Dx().Set(values.IntOfU64(i), values.Single(self.Sample(oldDx, sx, sy) - values.Single(wgt * moveX)))
+                    self.Dy().Set(values.IntOfU64(i), values.Single(self.Sample(oldDy, sx, sy) - values.Single(wgt * moveY)))
+                }
+                if brush == LiquifyBrush.Pucker {
+                    self.Dx().Set(values.IntOfU64(i), values.Single(self.Dx().At(values.IntOfU64(i)) + values.Single(wgt * 0.08 * px)))
+                    self.Dy().Set(values.IntOfU64(i), values.Single(self.Dy().At(values.IntOfU64(i)) + values.Single(wgt * 0.08 * py)))
+                }
+                if brush == LiquifyBrush.Bloat {
+                    self.Dx().Set(values.IntOfU64(i), values.Single(self.Dx().At(values.IntOfU64(i)) - values.Single(wgt * 0.08 * px)))
+                    self.Dy().Set(values.IntOfU64(i), values.Single(self.Dy().At(values.IntOfU64(i)) - values.Single(wgt * 0.08 * py)))
+                }
+                if brush == LiquifyBrush.TwirlClockwise || brush == LiquifyBrush.TwirlCounter {
+                    const a = f64.From(-1 if brush == LiquifyBrush.TwirlClockwise else 1) * wgt * 0.08
+                    const qx = px + self.Dx().At(values.IntOfU64(i))
+                    const qy = py + self.Dy().At(values.IntOfU64(i))
+                    const rx = qx * numeric.Cos(a) - qy * numeric.Sin(a)
+                    const ry = qx * numeric.Sin(a) + qy * numeric.Cos(a)
+                    self.Dx().Set(values.IntOfU64(i), values.Single(rx - px))
+                    self.Dy().Set(values.IntOfU64(i), values.Single(ry - py))
+                }
+                if brush == LiquifyBrush.Reconstruct {
+                    self.Dx().Set(values.IntOfU64(i), values.Single(self.Dx().At(values.IntOfU64(i)) * values.Single(1.0 - wgt * 0.25)))
+                    self.Dy().Set(values.IntOfU64(i), values.Single(self.Dy().At(values.IntOfU64(i)) * values.Single(1.0 - wgt * 0.25)))
+                }
+                if brush == LiquifyBrush.Smooth {
+                    var ax = 0.0
+                    var ay = 0.0
+                    var n = 0
+                    var yy = numeric.MaxInt(0, y - 1)
+                    while yy <= numeric.MinInt(self.GridH() - 1, y + 1) {
+                        var xx = numeric.MaxInt(0, x - 1)
+                        while xx <= numeric.MinInt(self.GridW() - 1, x + 1) {
+                            ax = values.Single(ax + oldDx.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(yy), values.UlongOfI32(self.GridW())), values.UlongOfI32(xx)))))
+                            ay = values.Single(ay + oldDy.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(yy), values.UlongOfI32(self.GridW())), values.UlongOfI32(xx)))))
+                            n += 1
+                            xx += 1
+                        }
+                        yy += 1
+                    }
+                    self.Dx().Set(values.IntOfU64(i), values.Single(self.Dx().At(values.IntOfU64(i)) + values.Single(values.Single(wgt * 0.5) * values.Single(values.Single(ax / f64.From(n)) - self.Dx().At(values.IntOfU64(i))))))
+                    self.Dy().Set(values.IntOfU64(i), values.Single(self.Dy().At(values.IntOfU64(i)) + values.Single(values.Single(wgt * 0.5) * values.Single(values.Single(ay / f64.From(n)) - self.Dy().At(values.IntOfU64(i))))))
+                }
+            }
+        }
+    }
+
+    fn Sample(self, field samples.Singles, x f64, y f64) f64 {
+        var x2 = x
+        var y2 = y
+        x2 = numeric.Clamp(x2, 0.0, f64.From(self.GridW() - 1))
+        y2 = numeric.Clamp(y2, 0.0, f64.From(self.GridH() - 1))
+        const x0 = values.IntOfF64(x2)
+        const y0 = values.IntOfF64(y2)
+        const x1 = numeric.MinInt(x0 + 1, self.GridW() - 1)
+        const y1 = numeric.MinInt(y0 + 1, self.GridH() - 1)
+        const tx = values.Single(x2 - f64.From(x0))
+        const ty = values.Single(y2 - f64.From(y0))
+        const a = values.Single(values.Single(field.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y0), values.UlongOfI32(self.GridW())), values.UlongOfI32(x0)))) * values.Single(1.0 - tx)) + values.Single(field.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y0), values.UlongOfI32(self.GridW())), values.UlongOfI32(x1)))) * tx))
+        const b = values.Single(values.Single(field.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y1), values.UlongOfI32(self.GridW())), values.UlongOfI32(x0)))) * values.Single(1.0 - tx)) + values.Single(field.At(values.IntOfU64(values.AddU64(values.MulU64(values.UlongOfI32(y1), values.UlongOfI32(self.GridW())), values.UlongOfI32(x1)))) * tx))
+        return values.Single(values.Single(a * values.Single(1.0 - ty)) + values.Single(b * ty))
+    }
+
+    fn Render(self) rasters.FloatImage {
+        const w = self.Source().Width()
+        const h = self.Source().Height()
+        const outImg = rasters.NewFloatImage(w, h)
+        const owner = self.Clone()
+        const outImg2 = outImg.Clone()
+        rasters.Range(h, rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $owner, $outImg2, h) {
+            for y in range(start, end, 1) {
+                for x in range(0, w, 1) {
+                    const gx = f64.From(x) / f64.From(owner.Step())
+                    const gy = f64.From(y) / f64.From(owner.Step())
+                    const ox = owner.Sample(owner.Dx(), gx, gy)
+                    const oy = owner.Sample(owner.Dy(), gx, gy)
+                    const d = outImg2.Offset(x, y)
+                    if ox == 0.0 && oy == 0.0 {
+                        const s = owner.Source().Offset(x, y)
+                        outImg2.Data().Set(values.IntOfU64(d), owner.Source().Data().At(values.IntOfU64(s)))
+                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 1)), owner.Source().Data().At(values.IntOfU64(values.AddU64(s, 1))))
+                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 2)), owner.Source().Data().At(values.IntOfU64(values.AddU64(s, 2))))
+                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 3)), owner.Source().Data().At(values.IntOfU64(values.AddU64(s, 3))))
+                        continue
+                    }
+                    var r = 0.0
+                    var g = 0.0
+                    var b = 0.0
+                    var a = 0.0
+                    const sx = f64.From(x) + 0.5 + ox
+                    const sy = f64.From(y) + 0.5 + oy
+                    if sx < 0.0 || sy < 0.0 || sx > f64.From(w) || sy > f64.From(h) {
+                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 3)), 0.0)
+                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 2)), outImg2.Data().At(values.IntOfU64(values.AddU64(d, 3))))
+                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 1)), outImg2.Data().At(values.IntOfU64(values.AddU64(d, 2))))
+                        outImg2.Data().Set(values.IntOfU64(d), outImg2.Data().At(values.IntOfU64(values.AddU64(d, 1))))
+                        continue
+                    }
+                    owner.Source().Sample(sx, sy, &r, &g, &b, &a)
+                    outImg2.Data().Set(values.IntOfU64(d), r)
+                    outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 1)), g)
+                    outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 2)), b)
+                    outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 3)), a)
+                }
+            }
+        }), 8)
+        return outImg
+    }
+}
+
+fn NoRetouchLiquify() RetouchLiquify { RetouchLiquify { cell = cells.NullCell<retouchLiquifyData>() } }
+
+fn retouchLiquifyFields() retouchLiquifyData {
+
+    retouchLiquifyData {
+        dx = samples.NoSingles()
+        dy = samples.NoSingles()
+        freeze = samples.NoSingles()
+        source = rasters.NoFloatImage()
+        gridW = 0
+        gridH = 0
+        step = 0
+    }
+}
+
+fn freshRetouchLiquify() RetouchLiquify {
+
+    RetouchLiquify { cell = cells.NewCell(retouchLiquifyFields()) }
+}
+
+fn NewRetouchLiquify(source rasters.FloatImage) RetouchLiquify {
+    const made = freshRetouchLiquify()
+    made.SetSource(source.Clone())
+    made.SetStep(numeric.MaxInt(1, numeric.MaxInt(source.Width(), source.Height()) / 1024))
+    made.SetGridW((source.Width() + made.Step() - 1) / made.Step() + 1)
+    made.SetGridH((source.Height() + made.Step() - 1) / made.Step() + 1)
+    made.SetDx(samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(made.GridW()), values.UlongOfI32(made.GridH())))))
+    made.SetDy(samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(made.GridW()), values.UlongOfI32(made.GridH())))))
+    made.SetFreeze(samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(made.GridW()), values.UlongOfI32(made.GridH())))))
+    made
+}
+
+fn Homography(src samples.Doubles, dst samples.Doubles) samples.Doubles {
+    const a = samples.NewDoubles(64)
+    const bvec = samples.NewDoubles(8)
+    for i in range(0, 4, 1) {
+        const x = src.At(i * 2)
+        const y = src.At(i * 2 + 1)
+        const u = dst.At(i * 2)
+        const v = dst.At(i * 2 + 1)
+        const r1 = samples.DoublesOf([x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y])
+        const r2 = samples.DoublesOf([0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y])
+        for j in range(0, 8, 1) {
+            a.Set(i * 2 * 8 + j, r1.At(j))
+            a.Set((i * 2 + 1) * 8 + j, r2.At(j))
+        }
+        bvec.Set(i * 2, u)
+        bvec.Set(i * 2 + 1, v)
+    }
+    for c in range(0, 8, 1) {
+        var pivot = c
+        for r in range(c + 1, 8, 1) {
+            if numeric.Abs(a.At(r * 8 + c)) > numeric.Abs(a.At(pivot * 8 + c)) {
+                pivot = r
+            }
+        }
+        if pivot != c {
+            for j in range(0, 8, 1) {
+                const t = a.At(c * 8 + j)
+                a.Set(c * 8 + j, a.At(pivot * 8 + j))
+                a.Set(pivot * 8 + j, t)
+            }
+            const t2 = bvec.At(c)
+            bvec.Set(c, bvec.At(pivot))
+            bvec.Set(pivot, t2)
+        }
+        const diag = a.At(c * 8 + c)
+        if numeric.Abs(diag) < 1e-12 return samples.DoublesOf([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+        for r in range(0, 8, 1) {
+            if r == c continue
+            const f = a.At(r * 8 + c) / diag
+            if f == 0.0 continue
+            for j in range(c, 8, 1) {
+                a.Set(r * 8 + j, a.At(r * 8 + j) - f * a.At(c * 8 + j))
+            }
+            bvec.Set(r, bvec.At(r) - f * bvec.At(c))
+        }
+    }
+    const hm = samples.NewDoubles(9)
+    for i in range(0, 8, 1) {
+        hm.Set(i, bvec.At(i) / a.At(i * 8 + i))
+    }
+    hm.Set(8, 1.0)
+    return hm.Copy()
+}
+
+fn Project(hm samples.Doubles, x f64, y f64, &u f64, &v f64) void {
+    var wz = hm.At(6) * x + hm.At(7) * y + hm.At(8)
+    if numeric.Abs(wz) < 1e-12 {
+        wz = 1e-12
+    }
+    u = (hm.At(0) * x + hm.At(1) * y + hm.At(2)) / wz
+    v = (hm.At(3) * x + hm.At(4) * y + hm.At(5)) / wz
+}
+
+fn MeshFromQuad(corners samples.Doubles, subdivisions i32) samples.Doubles {
+    const unit = samples.DoublesOf([0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0])
+    const hm = Homography(unit, corners)
+    const n = subdivisions + 1
+    const pts = samples.NewDoubles(n * n * 2)
+    for j in range(0, n, 1) {
+        for i in range(0, n, 1) {
+            var u = 0.0
+            var v = 0.0
+            Project(hm, f64.From(i) / f64.From(subdivisions), f64.From(j) / f64.From(subdivisions), &u, &v)
+            pts.Set((j * n + i) * 2, u)
+            pts.Set((j * n + i) * 2 + 1, v)
+        }
+    }
+    return pts.Copy()
+}
+
+fn MeshFromGrid(control samples.Doubles, cols i32, rows i32, subdivisions i32) samples.Doubles {
+    const n = subdivisions + 1
+    const pts = samples.NewDoubles(n * n * 2)
+    for j in range(0, n, 1) {
+        for i in range(0, n, 1) {
+            const u = f64.From(i) / f64.From(subdivisions) * f64.From(cols)
+            const v = f64.From(j) / f64.From(subdivisions) * f64.From(rows)
+            const ci = numeric.MinInt(values.IntOfF64(u), cols - 1)
+            const cj = numeric.MinInt(values.IntOfF64(v), rows - 1)
+            const fu = u - f64.From(ci)
+            const fv = v - f64.From(cj)
+            const stride = cols + 1
+            for k in range(0, 2, 1) {
+                const p00 = control.At((cj * stride + ci) * 2 + k)
+                const p10 = control.At((cj * stride + ci + 1) * 2 + k)
+                const p01 = control.At(((cj + 1) * stride + ci) * 2 + k)
+                const p11 = control.At(((cj + 1) * stride + ci + 1) * 2 + k)
+                pts.Set((j * n + i) * 2 + k, (p00 * (1.0 - fu) + p10 * fu) * (1.0 - fv) + (p01 * (1.0 - fu) + p11 * fu) * fv)
+            }
+        }
+    }
+    return pts.Copy()
+}
+
+fn Triangle(src rasters.FloatImage, dst rasters.FloatImage, ax f64, ay f64, au f64, av f64, bx f64, by f64, bu f64, bv f64, cx f64, cy f64, cu f64, cv f64) void {
+    const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+    if numeric.Abs(den) < 1e-9 return
+    const x0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(numeric.Min(ax, numeric.Min(bx, cx)))))
+    const x1 = numeric.MinInt(dst.Width() - 1, values.IntOfF64(numeric.Ceil(numeric.Max(ax, numeric.Max(bx, cx)))))
+    const y0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(numeric.Min(ay, numeric.Min(by, cy)))))
+    const y1 = numeric.MinInt(dst.Height() - 1, values.IntOfF64(numeric.Ceil(numeric.Max(ay, numeric.Max(by, cy)))))
+    for y in range(y0, y1 + 1, 1) {
+        const py = f64.From(y) + 0.5
+        for x in range(x0, x1 + 1, 1) {
+            const px = f64.From(x) + 0.5
+            const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / den
+            const l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / den
+            const l3 = 1.0 - l1 - l2
+            if l1 < -1e-7 || l2 < -1e-7 || l3 < -1e-7 continue
+            const u = l1 * au + l2 * bu + l3 * cu
+            const v = l1 * av + l2 * bv + l3 * cv
+            if u < 0.0 || v < 0.0 || u > f64.From(src.Width()) || v > f64.From(src.Height()) continue
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var a = 0.0
+            src.Sample(u, v, &r, &g, &b, &a)
+            const d = dst.Offset(x, y)
+            dst.Data().Set(values.IntOfU64(d), r)
+            dst.Data().Set(values.IntOfU64(values.AddU64(d, 1)), g)
+            dst.Data().Set(values.IntOfU64(values.AddU64(d, 2)), b)
+            dst.Data().Set(values.IntOfU64(values.AddU64(d, 3)), a)
+        }
+    }
+}
+
+fn RetouchMeshRender(src rasters.FloatImage, mesh samples.Doubles, subdivisions i32, outW i32, outH i32) rasters.FloatImage {
+    const dst = rasters.NewFloatImage(outW, outH)
+    dst.Fill(0.0, 0.0, 0.0, 0.0)
+    const n = subdivisions + 1
+    const sw = f64.From(src.Width())
+    const sh = f64.From(src.Height())
+    const src2 = src.Clone()
+    const dst2 = dst.Clone()
+    const mesh2 = mesh.Clone()
+    rasters.Range(subdivisions, rasters.NewRangeFunc(fn(start i32, end i32) void capture(subdivisions, n, sw, sh, $src2, $dst2, $mesh2) {
+        for j in range(start, end, 1) {
+            for i in range(0, subdivisions, 1) {
+                const a = j * n + i
+                const b = a + 1
+                const c = a + n
+                const d = c + 1
+                const ua = sw * f64.From(i) / f64.From(subdivisions)
+                const ub = sw * f64.From(i + 1) / f64.From(subdivisions)
+                const va = sh * f64.From(j) / f64.From(subdivisions)
+                const vc = sh * f64.From(j + 1) / f64.From(subdivisions)
+                Triangle(src2, dst2, mesh2.At(a * 2), mesh2.At(a * 2 + 1), ua, va, mesh2.At(b * 2), mesh2.At(b * 2 + 1), ub, va, mesh2.At(d * 2), mesh2.At(d * 2 + 1), ub, vc)
+                Triangle(src2, dst2, mesh2.At(a * 2), mesh2.At(a * 2 + 1), ua, va, mesh2.At(d * 2), mesh2.At(d * 2 + 1), ub, vc, mesh2.At(c * 2), mesh2.At(c * 2 + 1), ua, vc)
+            }
+        }
+    }), 1)
+    return dst
+}

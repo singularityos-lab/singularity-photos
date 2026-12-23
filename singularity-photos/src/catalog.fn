@@ -1,0 +1,1772 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.samples
+import sinty.sqlite
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct catalogSnapshotData {
+    photos cells.Map<i64, PhotoRecord>
+    byPath cells.Map<String, PhotoRecord>
+    folders cells.Map<i64, FolderRecord>
+    collections cells.Map<i64, CollectionRecord>
+    members cells.Map<i64, cells.List<i64>>
+    keywords cells.Map<i64, KeywordRecord>
+    keywordSets cells.Map<i64, KeywordSet>
+    faces cells.Map<i64, FaceRecord>
+    people cells.Map<i64, PersonRecord>
+}
+
+struct CatalogSnapshot implements cells.Handle<CatalogSnapshot> {
+    cell cells.Cell<catalogSnapshotData>
+
+    fn Clone(self) CatalogSnapshot { CatalogSnapshot { cell = self.cell.Clone() } }
+
+    fn Same(self, other CatalogSnapshot) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Photos(self) cells.Map<i64, PhotoRecord> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, PhotoRecord> { data.photos.Clone() }) }
+
+    fn SetPhotos(self, value cells.Map<i64, PhotoRecord>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.photos = value.Clone() }) }
+
+    fn ByPath(self) cells.Map<String, PhotoRecord> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<String, PhotoRecord> { data.byPath.Clone() }) }
+
+    fn SetByPath(self, value cells.Map<String, PhotoRecord>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.byPath = value.Clone() }) }
+
+    fn Folders(self) cells.Map<i64, FolderRecord> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, FolderRecord> { data.folders.Clone() }) }
+
+    fn SetFolders(self, value cells.Map<i64, FolderRecord>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.folders = value.Clone() }) }
+
+    fn Collections(self) cells.Map<i64, CollectionRecord> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, CollectionRecord> { data.collections.Clone() }) }
+
+    fn SetCollections(self, value cells.Map<i64, CollectionRecord>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.collections = value.Clone() }) }
+
+    fn Members(self) cells.Map<i64, cells.List<i64>> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, cells.List<i64>> { data.members.Clone() }) }
+
+    fn SetMembers(self, value cells.Map<i64, cells.List<i64>>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.members = value.Clone() }) }
+
+    fn Keywords(self) cells.Map<i64, KeywordRecord> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, KeywordRecord> { data.keywords.Clone() }) }
+
+    fn SetKeywords(self, value cells.Map<i64, KeywordRecord>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.keywords = value.Clone() }) }
+
+    fn KeywordSets(self) cells.Map<i64, KeywordSet> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, KeywordSet> { data.keywordSets.Clone() }) }
+
+    fn SetKeywordSets(self, value cells.Map<i64, KeywordSet>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.keywordSets = value.Clone() }) }
+
+    fn Faces(self) cells.Map<i64, FaceRecord> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, FaceRecord> { data.faces.Clone() }) }
+
+    fn SetFaces(self, value cells.Map<i64, FaceRecord>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.faces = value.Clone() }) }
+
+    fn People(self) cells.Map<i64, PersonRecord> { cells.Read(self.cell, fn(data catalogSnapshotData) cells.Map<i64, PersonRecord> { data.people.Clone() }) }
+
+    fn SetPeople(self, value cells.Map<i64, PersonRecord>) void { self.cell.Edit(fn(&data catalogSnapshotData) void capture(value) { data.people = value.Clone() }) }
+}
+
+fn NoCatalogSnapshot() CatalogSnapshot { CatalogSnapshot { cell = cells.NullCell<catalogSnapshotData>() } }
+
+fn catalogSnapshotFields() catalogSnapshotData {
+
+    catalogSnapshotData {
+        photos = cells.LongMap<PhotoRecord>(fn(value PhotoRecord) PhotoRecord { value.Clone() })
+        byPath = cells.TextMap<PhotoRecord>(fn(value PhotoRecord) PhotoRecord { value.Clone() })
+        folders = cells.LongMap<FolderRecord>(fn(value FolderRecord) FolderRecord { value.Clone() })
+        collections = cells.LongMap<CollectionRecord>(fn(value CollectionRecord) CollectionRecord { value.Clone() })
+        members = cells.LongMap<cells.List<i64>>(fn(value cells.List<i64>) cells.List<i64> { value.Clone() })
+        keywords = cells.LongMap<KeywordRecord>(fn(value KeywordRecord) KeywordRecord { value.Clone() })
+        keywordSets = cells.LongMap<KeywordSet>(fn(value KeywordSet) KeywordSet { value.Clone() })
+        faces = cells.LongMap<FaceRecord>(fn(value FaceRecord) FaceRecord { value.Clone() })
+        people = cells.LongMap<PersonRecord>(fn(value PersonRecord) PersonRecord { value.Clone() })
+    }
+}
+
+fn freshCatalogSnapshot() CatalogSnapshot {
+
+    CatalogSnapshot { cell = cells.NewCell(catalogSnapshotFields()) }
+}
+
+fn NewCatalogSnapshot() CatalogSnapshot {
+    const made = freshCatalogSnapshot()
+    made
+}
+
+struct catalogData {
+    db sqlite.Database
+    photos cells.Map<i64, PhotoRecord>
+    byPath cells.Map<String, PhotoRecord>
+    folders cells.Map<i64, FolderRecord>
+    collections cells.Map<i64, CollectionRecord>
+    members cells.Map<i64, cells.List<i64>>
+    keywords cells.Map<i64, KeywordRecord>
+    keywordSets cells.Map<i64, KeywordSet>
+    faces cells.Map<i64, FaceRecord>
+    people cells.Map<i64, PersonRecord>
+    batchDepth i32
+    pendingChange bool
+    copiesIndex cells.Map<i64, cells.List<PhotoRecord>>
+    dbPath String
+    loaded bool
+    changedEvent cells.Signal<bool>
+    photoChangedEvent cells.Signal<PhotoRecord>
+}
+
+struct Catalog implements cells.Handle<Catalog> {
+    cell cells.Cell<catalogData>
+
+    fn Clone(self) Catalog { Catalog { cell = self.cell.Clone() } }
+
+    fn Same(self, other Catalog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Db(self) sqlite.Database { cells.Read(self.cell, fn(data catalogData) sqlite.Database { data.db.Clone() }) }
+
+    fn SetDb(self, value sqlite.Database) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.db = value.Clone() }) }
+
+    fn Photos(self) cells.Map<i64, PhotoRecord> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, PhotoRecord> { data.photos.Clone() }) }
+
+    fn SetPhotos(self, value cells.Map<i64, PhotoRecord>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.photos = value.Clone() }) }
+
+    fn ByPath(self) cells.Map<String, PhotoRecord> { cells.Read(self.cell, fn(data catalogData) cells.Map<String, PhotoRecord> { data.byPath.Clone() }) }
+
+    fn SetByPath(self, value cells.Map<String, PhotoRecord>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.byPath = value.Clone() }) }
+
+    fn Folders(self) cells.Map<i64, FolderRecord> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, FolderRecord> { data.folders.Clone() }) }
+
+    fn SetFolders(self, value cells.Map<i64, FolderRecord>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.folders = value.Clone() }) }
+
+    fn Collections(self) cells.Map<i64, CollectionRecord> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, CollectionRecord> { data.collections.Clone() }) }
+
+    fn SetCollections(self, value cells.Map<i64, CollectionRecord>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.collections = value.Clone() }) }
+
+    fn Members(self) cells.Map<i64, cells.List<i64>> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, cells.List<i64>> { data.members.Clone() }) }
+
+    fn SetMembers(self, value cells.Map<i64, cells.List<i64>>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.members = value.Clone() }) }
+
+    fn Keywords(self) cells.Map<i64, KeywordRecord> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, KeywordRecord> { data.keywords.Clone() }) }
+
+    fn SetKeywords(self, value cells.Map<i64, KeywordRecord>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.keywords = value.Clone() }) }
+
+    fn KeywordSets(self) cells.Map<i64, KeywordSet> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, KeywordSet> { data.keywordSets.Clone() }) }
+
+    fn SetKeywordSets(self, value cells.Map<i64, KeywordSet>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.keywordSets = value.Clone() }) }
+
+    fn Faces(self) cells.Map<i64, FaceRecord> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, FaceRecord> { data.faces.Clone() }) }
+
+    fn SetFaces(self, value cells.Map<i64, FaceRecord>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.faces = value.Clone() }) }
+
+    fn People(self) cells.Map<i64, PersonRecord> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, PersonRecord> { data.people.Clone() }) }
+
+    fn SetPeople(self, value cells.Map<i64, PersonRecord>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.people = value.Clone() }) }
+
+    fn BatchDepth(self) i32 { cells.Read(self.cell, fn(data catalogData) i32 { data.batchDepth }) }
+
+    fn SetBatchDepth(self, value i32) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.batchDepth = value }) }
+
+    fn PendingChange(self) bool { cells.Read(self.cell, fn(data catalogData) bool { data.pendingChange }) }
+
+    fn SetPendingChange(self, value bool) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.pendingChange = value }) }
+
+    fn CopiesIndex(self) cells.Map<i64, cells.List<PhotoRecord>> { cells.Read(self.cell, fn(data catalogData) cells.Map<i64, cells.List<PhotoRecord>> { data.copiesIndex.Clone() }) }
+
+    fn SetCopiesIndex(self, value cells.Map<i64, cells.List<PhotoRecord>>) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.copiesIndex = value.Clone() }) }
+
+    fn DbPath(self) String { cells.Read(self.cell, fn(data catalogData) String { strings.Copy(data.dbPath) }) }
+
+    fn SetDbPath(self, value String) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.dbPath = strings.Copy(value) }) }
+
+    fn Loaded(self) bool { cells.Read(self.cell, fn(data catalogData) bool { data.loaded }) }
+
+    fn SetLoaded(self, value bool) void { self.cell.Edit(fn(&data catalogData) void capture(value) { data.loaded = value }) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data catalogData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data catalogData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data catalogData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn OnPhotoChanged(self, $handler fn(PhotoRecord) void) u64 { cells.Read(self.cell, fn(data catalogData) cells.Signal<PhotoRecord> { data.photoChangedEvent.Clone() }).Connect($handler) }
+
+    fn EmitPhotoChanged(self, record PhotoRecord) void { cells.Read(self.cell, fn(data catalogData) cells.Signal<PhotoRecord> { data.photoChangedEvent.Clone() }).Emit(record) }
+
+    fn ForgetPhotoChanged(self, id u64) void { cells.Read(self.cell, fn(data catalogData) cells.Signal<PhotoRecord> { data.photoChangedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data catalogData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data catalogData) cells.Signal<PhotoRecord> { data.photoChangedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Exec(self, sql String) Result<bool, values.Fault> {
+        var err Option<String> = .None
+        var problem = ""
+        const code = self.Db().ExecMessage(sql, &problem)
+        err = .Some(problem)
+        if code != sqlite.Ok() {
+            return .Err(values.NewFault("Singularity.Apps.Photos.CatalogError.QUERY", cells.Or(err, "") + ": " + sql))
+        }
+        .Ok(true)
+    }
+
+    fn Run(self, sql String) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = self.Exec(sql) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Photos catalog: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Prepare(self, sql String) sqlite.Statement {
+        var stmt = sqlite.NilStatement()
+        var made = sqlite.NilStatement()
+        const code = self.Db().PrepareV2(sql, &made)
+        stmt = made.Clone()
+        if code != sqlite.Ok() {
+            values.Warn("Photos catalog: " + self.Db().Errmsg() + ": " + sql)
+        }
+        return stmt
+    }
+
+    fn CreateSchema(self) Result<bool, values.Fault> {
+        const done = self.Exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);\n                CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, parent_id INTEGER DEFAULT 0);\n                CREATE TABLE IF NOT EXISTS photos (id INTEGER PRIMARY KEY, path TEXT NOT NULL, master_id INTEGER DEFAULT 0, copy_name TEXT DEFAULT '',\n                    folder_id INTEGER DEFAULT 0, size INTEGER DEFAULT 0, mtime INTEGER DEFAULT 0, hash TEXT DEFAULT '', rating INTEGER DEFAULT 0,\n                    flag INTEGER DEFAULT 0, label TEXT DEFAULT '', kind TEXT DEFAULT 'photo', captured INTEGER DEFAULT 0, added INTEGER DEFAULT 0,\n                    edited INTEGER DEFAULT 0, missing INTEGER DEFAULT 0, stack_id INTEGER DEFAULT 0, stack_pos INTEGER DEFAULT 0,\n                    camera TEXT DEFAULT '', lens TEXT DEFAULT '', iso INTEGER DEFAULT 0, aperture REAL DEFAULT 0, exposure REAL DEFAULT 0,\n                    focal REAL DEFAULT 0, has_gps INTEGER DEFAULT 0, latitude REAL DEFAULT 0, longitude REAL DEFAULT 0, title TEXT DEFAULT '',\n                    caption TEXT DEFAULT '', creator TEXT DEFAULT '', copyright TEXT DEFAULT '', location TEXT DEFAULT '', city TEXT DEFAULT '',\n                    country TEXT DEFAULT '', meta TEXT DEFAULT '', meta_mtime INTEGER DEFAULT 0);\n                CREATE INDEX IF NOT EXISTS photos_path ON photos(path);\n                CREATE INDEX IF NOT EXISTS photos_hash ON photos(hash);\n                CREATE INDEX IF NOT EXISTS photos_captured ON photos(captured);\n                CREATE INDEX IF NOT EXISTS photos_folder ON photos(folder_id);\n                CREATE TABLE IF NOT EXISTS collections (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT DEFAULT 'manual', parent_id INTEGER DEFAULT 0,\n                    rules TEXT DEFAULT '', position INTEGER DEFAULT 0);\n                CREATE TABLE IF NOT EXISTS collection_photos (collection_id INTEGER, photo_id INTEGER, position INTEGER DEFAULT 0,\n                    PRIMARY KEY (collection_id, photo_id));\n                CREATE TABLE IF NOT EXISTS keywords (id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent_id INTEGER DEFAULT 0, synonyms TEXT DEFAULT '',\n                    UNIQUE (name, parent_id));\n                CREATE TABLE IF NOT EXISTS photo_keywords (photo_id INTEGER, keyword_id INTEGER, PRIMARY KEY (photo_id, keyword_id));\n                CREATE INDEX IF NOT EXISTS photo_keywords_kw ON photo_keywords(keyword_id);\n                CREATE TABLE IF NOT EXISTS keyword_sets (id INTEGER PRIMARY KEY, name TEXT NOT NULL, keywords TEXT DEFAULT '');\n                CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, name TEXT DEFAULT '');\n                CREATE TABLE IF NOT EXISTS faces (id INTEGER PRIMARY KEY, photo_id INTEGER, x REAL, y REAL, w REAL, h REAL, descriptor TEXT DEFAULT '',\n                    person_id INTEGER DEFAULT 0);\n                CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id);") else fault { return .Err(fault) }
+        discard done
+        if !self.HasColumn("faces", "state") {
+            const done2 = self.Exec("ALTER TABLE faces ADD COLUMN state INTEGER DEFAULT 0") else fault { return .Err(fault) }
+            discard done2
+        }
+        const st = self.Prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)")
+        discard st.BindText(1, format.I32(CatalogSchemaVersion()))
+        discard st.Step()
+        .Ok(true)
+    }
+
+    fn HasColumn(self, table String, column String) bool {
+        const st = self.Prepare("PRAGMA table_info(" + table + ")")
+        while st.Step() == sqlite.Row() {
+            if cells.IsText(st.ColumnText(1), column) return true
+        }
+        return false
+    }
+
+    fn GetMeta(self, key String) Option<String> {
+        const st = self.Prepare("SELECT value FROM meta WHERE key = ?")
+        discard st.BindText(1, key)
+        if st.Step() == sqlite.Row() return st.ColumnText(0)
+        return .None
+    }
+
+    fn SetMeta(self, key String, valueValue String) void {
+        const st = self.Prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
+        discard st.BindText(1, key)
+        discard st.BindText(2, valueValue)
+        discard st.Step()
+    }
+
+    fn ReadAll(self) CatalogSnapshot {
+        const s = NewCatalogSnapshot()
+        var st = self.Prepare("SELECT " + CatalogPhotoColumns() + " FROM photos")
+        while st.Step() == sqlite.Row() {
+            const r = NewPhotoRecord()
+            var c = 0
+            const before = c
+            c += 1
+            r.SetIdValue(st.ColumnInt64(before))
+            const before2 = c
+            c += 1
+            r.SetPath(cells.Or(st.ColumnText(before2), ""))
+            const before3 = c
+            c += 1
+            r.SetMasterId(st.ColumnInt64(before3))
+            const before4 = c
+            c += 1
+            r.SetCopyName(cells.Or(st.ColumnText(before4), ""))
+            const before5 = c
+            c += 1
+            r.SetFolderId(st.ColumnInt64(before5))
+            const before6 = c
+            c += 1
+            r.SetSize(st.ColumnInt64(before6))
+            const before7 = c
+            c += 1
+            r.SetMtime(st.ColumnInt64(before7))
+            const before8 = c
+            c += 1
+            r.SetHash(cells.Or(st.ColumnText(before8), ""))
+            const before9 = c
+            c += 1
+            r.SetRating(st.ColumnInt(before9))
+            const before10 = c
+            c += 1
+            r.SetFlag(st.ColumnInt(before10))
+            const before11 = c
+            c += 1
+            r.SetLabel(cells.Or(st.ColumnText(before11), ""))
+            const before12 = c
+            c += 1
+            r.SetKind(cells.Or(st.ColumnText(before12), "photo"))
+            const before13 = c
+            c += 1
+            r.SetCaptured(st.ColumnInt64(before13))
+            const before14 = c
+            c += 1
+            r.SetAdded(st.ColumnInt64(before14))
+            const before15 = c
+            c += 1
+            r.SetEdited(st.ColumnInt(before15) != 0)
+            const before16 = c
+            c += 1
+            r.SetMissing(st.ColumnInt(before16) != 0)
+            const before17 = c
+            c += 1
+            r.SetStackId(st.ColumnInt64(before17))
+            const before18 = c
+            c += 1
+            r.SetStackPos(st.ColumnInt(before18))
+            const before19 = c
+            c += 1
+            r.SetCamera(cells.Or(st.ColumnText(before19), ""))
+            const before20 = c
+            c += 1
+            r.SetLens(cells.Or(st.ColumnText(before20), ""))
+            const before21 = c
+            c += 1
+            r.SetIso(st.ColumnInt(before21))
+            const before22 = c
+            c += 1
+            r.SetAperture(st.ColumnDouble(before22))
+            const before23 = c
+            c += 1
+            r.SetExposure(st.ColumnDouble(before23))
+            const before24 = c
+            c += 1
+            r.SetFocal(st.ColumnDouble(before24))
+            const before25 = c
+            c += 1
+            r.SetHasGps(st.ColumnInt(before25) != 0)
+            const before26 = c
+            c += 1
+            r.SetLatitude(st.ColumnDouble(before26))
+            const before27 = c
+            c += 1
+            r.SetLongitude(st.ColumnDouble(before27))
+            const before28 = c
+            c += 1
+            r.SetTitle(cells.Or(st.ColumnText(before28), ""))
+            const before29 = c
+            c += 1
+            r.SetCaption(cells.Or(st.ColumnText(before29), ""))
+            const before30 = c
+            c += 1
+            r.SetCreator(cells.Or(st.ColumnText(before30), ""))
+            const before31 = c
+            c += 1
+            r.SetCopyright(cells.Or(st.ColumnText(before31), ""))
+            const before32 = c
+            c += 1
+            r.SetLocation(cells.Or(st.ColumnText(before32), ""))
+            const before33 = c
+            c += 1
+            r.SetCity(cells.Or(st.ColumnText(before33), ""))
+            const before34 = c
+            c += 1
+            r.SetCountry(cells.Or(st.ColumnText(before34), ""))
+            const before35 = c
+            c += 1
+            r.SetMetaJson(cells.Or(st.ColumnText(before35), ""))
+            const before36 = c
+            c += 1
+            r.SetMetaMtime(st.ColumnInt64(before36))
+            s.Photos().Set(r.IdValue(), r.Clone())
+            if r.MasterId() == 0 {
+                s.ByPath().Set(r.Path(), r.Clone())
+            }
+        }
+        st = self.Prepare("SELECT id, path, parent_id FROM folders")
+        while st.Step() == sqlite.Row() {
+            const f = NewFolderRecord()
+            f.SetIdValue(st.ColumnInt64(0))
+            f.SetPath(cells.Or(st.ColumnText(1), ""))
+            f.SetParentId(st.ColumnInt64(2))
+            s.Folders().Set(f.IdValue(), f.Clone())
+        }
+        st = self.Prepare("SELECT id, name, kind, parent_id, rules, position FROM collections")
+        while st.Step() == sqlite.Row() {
+            const c = NewCollectionRecord()
+            c.SetIdValue(st.ColumnInt64(0))
+            c.SetName(cells.Or(st.ColumnText(1), ""))
+            c.SetKind(cells.Or(st.ColumnText(2), "manual"))
+            c.SetParentId(st.ColumnInt64(3))
+            c.SetRules(cells.Or(st.ColumnText(4), ""))
+            c.SetPosition(st.ColumnInt(5))
+            s.Collections().Set(c.IdValue(), c.Clone())
+            s.Members().Set(c.IdValue(), cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right }))
+        }
+        st = self.Prepare("SELECT collection_id, photo_id FROM collection_photos ORDER BY position")
+        while st.Step() == sqlite.Row() {
+            const list = values.ValueOr<cells.List<i64>>(s.Members().Get(st.ColumnInt64(0)), cells.NullList<i64>())
+            if !list.IsNull() {
+                list.Add(st.ColumnInt64(1))
+            }
+        }
+        st = self.Prepare("SELECT id, name, parent_id, synonyms FROM keywords")
+        while st.Step() == sqlite.Row() {
+            const k = NewKeywordRecord()
+            k.SetIdValue(st.ColumnInt64(0))
+            k.SetName(cells.Or(st.ColumnText(1), ""))
+            k.SetParentId(st.ColumnInt64(2))
+            k.SetSynonyms(cells.Or(st.ColumnText(3), ""))
+            s.Keywords().Set(k.IdValue(), k.Clone())
+        }
+        st = self.Prepare("SELECT photo_id, keyword_id FROM photo_keywords")
+        while st.Step() == sqlite.Row() {
+            const r = values.ValueOr<PhotoRecord>(s.Photos().Get(st.ColumnInt64(0)), NoPhotoRecord())
+            if !r.IsNull() {
+                discard r.Keywords().Add(st.ColumnInt64(1))
+            }
+        }
+        st = self.Prepare("SELECT id, name, keywords FROM keyword_sets")
+        while st.Step() == sqlite.Row() {
+            const ks = NewKeywordSet()
+            ks.SetIdValue(st.ColumnInt64(0))
+            ks.SetName(cells.Or(st.ColumnText(1), ""))
+            ks.SetKeywords(cells.Split(cells.Or(st.ColumnText(2), ""), "\n", 0))
+            s.KeywordSets().Set(ks.IdValue(), ks.Clone())
+        }
+        st = self.Prepare("SELECT id, name FROM people")
+        while st.Step() == sqlite.Row() {
+            const p = NewPersonRecord()
+            p.SetIdValue(st.ColumnInt64(0))
+            p.SetName(cells.Or(st.ColumnText(1), ""))
+            s.People().Set(p.IdValue(), p.Clone())
+        }
+        st = self.Prepare("SELECT id, photo_id, x, y, w, h, descriptor, person_id, state FROM faces")
+        while st.Step() == sqlite.Row() {
+            const f = NewFaceRecord()
+            f.SetIdValue(st.ColumnInt64(0))
+            f.SetPhotoId(st.ColumnInt64(1))
+            f.SetX(st.ColumnDouble(2))
+            f.SetY(st.ColumnDouble(3))
+            f.SetWidth(st.ColumnDouble(4))
+            f.SetHeight(st.ColumnDouble(5))
+            f.SetDescriptor(CatalogDecodeFloats(cells.Or(st.ColumnText(6), "")))
+            f.SetPersonId(st.ColumnInt64(7))
+            f.SetState(st.ColumnInt(8))
+            s.Faces().Set(f.IdValue(), f.Clone())
+        }
+        return s
+    }
+
+    fn Adopt(self, s CatalogSnapshot) void {
+        self.SetPhotos(s.Photos())
+        self.SetByPath(s.ByPath())
+        self.SetFolders(s.Folders())
+        self.SetCollections(s.Collections())
+        self.SetMembers(s.Members())
+        self.SetKeywords(s.Keywords())
+        self.SetKeywordSets(s.KeywordSets())
+        self.SetFaces(s.Faces())
+        self.SetPeople(s.People())
+        self.SetCopiesIndex(cells.NullMap<i64, cells.List<PhotoRecord>>())
+        self.SetLoaded(true)
+        self.EmitChanged()
+    }
+
+    fn Begin(self) void {
+        const before = self.BatchDepth()
+        self.SetBatchDepth(self.BatchDepth() + 1)
+        if before == 0 {
+            self.Run("BEGIN")
+        }
+    }
+
+    fn Commit(self) void {
+        if self.BatchDepth() == 0 return
+        self.SetBatchDepth(self.BatchDepth() - 1)
+        if self.BatchDepth() == 0 {
+            self.Run("COMMIT")
+            if self.PendingChange() {
+                self.SetPendingChange(false)
+                self.EmitChanged()
+            }
+        }
+    }
+
+    fn NotifyChanged(self) void {
+        if self.BatchDepth() > 0 {
+            self.SetPendingChange(true)
+        } else {
+            self.EmitChanged()
+        }
+    }
+
+    fn EnsureFolder(self, path String) FolderRecord {
+        for f in self.Folders().Values().Items() {
+            if f.Path() == path return f.Clone()
+        }
+        var parent i64 = 0
+        const parentPath = values.DirectoryName(path)
+        for f2 in self.Folders().Values().Items() {
+            if f2.Path() == parentPath {
+                parent = f2.IdValue()
+            }
+        }
+        const st = self.Prepare("INSERT INTO folders (path, parent_id) VALUES (?, ?)")
+        discard st.BindText(1, path)
+        discard st.BindInt64(2, parent)
+        discard st.Step()
+        const rec = NewFolderRecord()
+        rec.SetIdValue(self.Db().LastInsertRowid())
+        rec.SetPath(strings.Copy(path))
+        rec.SetParentId(parent)
+        self.Folders().Set(rec.IdValue(), rec.Clone())
+        for f3 in self.Folders().Values().Items() {
+            if f3.ParentId() == 0 && f3.IdValue() != rec.IdValue() && values.DirectoryName(f3.Path()) == path {
+                f3.SetParentId(rec.IdValue())
+                const up = self.Prepare("UPDATE folders SET parent_id = ? WHERE id = ?")
+                discard up.BindInt64(1, rec.IdValue())
+                discard up.BindInt64(2, f3.IdValue())
+                discard up.Step()
+            }
+        }
+        return rec
+    }
+
+    fn FolderForPath(self, path String) FolderRecord {
+        for f in self.Folders().Values().Items() {
+            if f.Path() == path return f.Clone()
+        }
+        return NoFolderRecord()
+    }
+
+    fn RemoveFolder(self, folder FolderRecord) void {
+        const st = self.Prepare("DELETE FROM folders WHERE id = ?")
+        discard st.BindInt64(1, folder.IdValue())
+        discard st.Step()
+        discard self.Folders().Unset(folder.IdValue())
+        self.NotifyChanged()
+    }
+
+    fn UpsertFile(self, path String, size i64, mtime i64, &changedFile bool) PhotoRecord {
+        changedFile = false
+        const existing = values.ValueOr<PhotoRecord>(self.ByPath().Get(path), NoPhotoRecord())
+        if !existing.IsNull() {
+            if existing.Size() != size || existing.Mtime() != mtime || existing.Missing() {
+                existing.SetSize(size)
+                existing.SetMtime(mtime)
+                existing.SetMissing(false)
+                existing.SetHash("")
+                changedFile = true
+                self.Save(existing)
+            }
+            return existing
+        }
+        const r = NewPhotoRecord()
+        r.SetPath(strings.Copy(path))
+        r.SetSize(size)
+        r.SetMtime(mtime)
+        r.SetCaptured(mtime)
+        r.SetAdded(values.RealMicros() / 1000000)
+        r.SetKind(CatalogKindFor(path))
+        r.SetFolderId(self.EnsureFolder(values.DirectoryName(path)).IdValue())
+        self.Insert(r)
+        changedFile = true
+        return r
+    }
+
+    fn Insert(self, r PhotoRecord) void {
+        const st = self.Prepare("INSERT INTO photos (path) VALUES (?)")
+        discard st.BindText(1, r.Path())
+        discard st.Step()
+        r.SetIdValue(self.Db().LastInsertRowid())
+        self.Photos().Set(r.IdValue(), r.Clone())
+        self.SetCopiesIndex(cells.NullMap<i64, cells.List<PhotoRecord>>())
+        if r.MasterId() == 0 {
+            self.ByPath().Set(r.Path(), r.Clone())
+        }
+        self.Save(r)
+    }
+
+    fn Save(self, r PhotoRecord) void {
+        const st = self.Prepare("UPDATE photos SET path = ?, master_id = ?, copy_name = ?, folder_id = ?, size = ?, mtime = ?, hash = ?, rating = ?,\n                flag = ?, label = ?, kind = ?, captured = ?, added = ?, edited = ?, missing = ?, stack_id = ?, stack_pos = ?, camera = ?, lens = ?,\n                iso = ?, aperture = ?, exposure = ?, focal = ?, has_gps = ?, latitude = ?, longitude = ?, title = ?, caption = ?, creator = ?,\n                copyright = ?, location = ?, city = ?, country = ?, meta = ?, meta_mtime = ? WHERE id = ?")
+        var c = 1
+        const before = c
+        c += 1
+        discard st.BindText(before, r.Path())
+        const before2 = c
+        c += 1
+        discard st.BindInt64(before2, r.MasterId())
+        const before3 = c
+        c += 1
+        discard st.BindText(before3, r.CopyName())
+        const before4 = c
+        c += 1
+        discard st.BindInt64(before4, r.FolderId())
+        const before5 = c
+        c += 1
+        discard st.BindInt64(before5, r.Size())
+        const before6 = c
+        c += 1
+        discard st.BindInt64(before6, r.Mtime())
+        const before7 = c
+        c += 1
+        discard st.BindText(before7, r.Hash())
+        const before8 = c
+        c += 1
+        discard st.BindInt(before8, r.Rating())
+        const before9 = c
+        c += 1
+        discard st.BindInt(before9, r.Flag())
+        const before10 = c
+        c += 1
+        discard st.BindText(before10, r.Label())
+        const before11 = c
+        c += 1
+        discard st.BindText(before11, r.Kind())
+        const before12 = c
+        c += 1
+        discard st.BindInt64(before12, r.Captured())
+        const before13 = c
+        c += 1
+        discard st.BindInt64(before13, r.Added())
+        const before14 = c
+        c += 1
+        discard st.BindInt(before14, 1 if r.Edited() else 0)
+        const before15 = c
+        c += 1
+        discard st.BindInt(before15, 1 if r.Missing() else 0)
+        const before16 = c
+        c += 1
+        discard st.BindInt64(before16, r.StackId())
+        const before17 = c
+        c += 1
+        discard st.BindInt(before17, r.StackPos())
+        const before18 = c
+        c += 1
+        discard st.BindText(before18, r.Camera())
+        const before19 = c
+        c += 1
+        discard st.BindText(before19, r.Lens())
+        const before20 = c
+        c += 1
+        discard st.BindInt(before20, r.Iso())
+        const before21 = c
+        c += 1
+        discard st.BindDouble(before21, r.Aperture())
+        const before22 = c
+        c += 1
+        discard st.BindDouble(before22, r.Exposure())
+        const before23 = c
+        c += 1
+        discard st.BindDouble(before23, r.Focal())
+        const before24 = c
+        c += 1
+        discard st.BindInt(before24, 1 if r.HasGps() else 0)
+        const before25 = c
+        c += 1
+        discard st.BindDouble(before25, r.Latitude())
+        const before26 = c
+        c += 1
+        discard st.BindDouble(before26, r.Longitude())
+        const before27 = c
+        c += 1
+        discard st.BindText(before27, r.Title())
+        const before28 = c
+        c += 1
+        discard st.BindText(before28, r.Caption())
+        const before29 = c
+        c += 1
+        discard st.BindText(before29, r.Creator())
+        const before30 = c
+        c += 1
+        discard st.BindText(before30, r.Copyright())
+        const before31 = c
+        c += 1
+        discard st.BindText(before31, r.Location())
+        const before32 = c
+        c += 1
+        discard st.BindText(before32, r.City())
+        const before33 = c
+        c += 1
+        discard st.BindText(before33, r.Country())
+        const before34 = c
+        c += 1
+        discard st.BindText(before34, r.MetaJson())
+        const before35 = c
+        c += 1
+        discard st.BindInt64(before35, r.MetaMtime())
+        const before36 = c
+        c += 1
+        discard st.BindInt64(before36, r.IdValue())
+        discard st.Step()
+        self.EmitPhotoChanged(r)
+        self.NotifyChanged()
+    }
+
+    fn FindPath(self, path String) PhotoRecord {
+        return values.ValueOr<PhotoRecord>(self.ByPath().Get(path), NoPhotoRecord())
+    }
+
+    fn GetPhoto(self, id i64) PhotoRecord {
+        return values.ValueOr<PhotoRecord>(self.Photos().Get(id), NoPhotoRecord())
+    }
+
+    fn RemovePhoto(self, r PhotoRecord) void {
+        for sql in cells.TextsOf(["DELETE FROM photos WHERE id = ?", "DELETE FROM photo_keywords WHERE photo_id = ?", "DELETE FROM collection_photos WHERE photo_id = ?", "DELETE FROM faces WHERE photo_id = ?"]).Items() {
+            const st = self.Prepare(sql)
+            discard st.BindInt64(1, r.IdValue())
+            discard st.Step()
+        }
+        discard self.Photos().Unset(r.IdValue())
+        self.SetCopiesIndex(cells.NullMap<i64, cells.List<PhotoRecord>>())
+        if values.ValueOr<PhotoRecord>(self.ByPath().Get(r.Path()), NoPhotoRecord()).Same(r) {
+            discard self.ByPath().Unset(r.Path())
+        }
+        for list in self.Members().Values().Items() {
+            discard list.Remove(r.IdValue())
+        }
+        const drop = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+        for f in self.Faces().Values().Items() {
+            if f.PhotoId() == r.IdValue() {
+                drop.Add(f.IdValue())
+            }
+        }
+        for id in drop.Items() {
+            discard self.Faces().Unset(id)
+        }
+        if r.MasterId() == 0 {
+            const copies = cells.Handles<PhotoRecord>()
+            for p in self.Photos().Values().Items() {
+                if p.MasterId() == r.IdValue() {
+                    copies.Add(p.Clone())
+                }
+            }
+            for p2 in copies.Items() {
+                self.RemovePhoto(p2)
+            }
+        }
+        self.NotifyChanged()
+    }
+
+    fn SetRating(self, r PhotoRecord, rating i32) void {
+        r.SetRating(numeric.ClampInt(rating, 0, 5))
+        self.Save(r)
+    }
+
+    fn SetFlag(self, r PhotoRecord, flag i32) void {
+        r.SetFlag(numeric.ClampInt(flag, -1, 1))
+        self.Save(r)
+    }
+
+    fn SetLabel(self, r PhotoRecord, label String) void {
+        r.SetLabel("" if r.Label() == label else strings.Copy(label))
+        self.Save(r)
+    }
+
+    fn MarkMissing(self, r PhotoRecord, missing bool) void {
+        if r.Missing() == missing return
+        r.SetMissing(missing)
+        self.Save(r)
+        for p in self.Photos().Values().Items() {
+            if p.MasterId() == r.IdValue() && p.Missing() != missing {
+                p.SetMissing(missing)
+                self.Save(p)
+            }
+        }
+    }
+
+    fn Relink(self, r PhotoRecord, newPath String) void {
+        discard self.ByPath().Unset(r.Path())
+        const old = r.Path()
+        r.SetPath(strings.Copy(newPath))
+        r.SetMissing(false)
+        r.SetFolderId(self.EnsureFolder(values.DirectoryName(newPath)).IdValue())
+        self.ByPath().Set(strings.Copy(newPath), r.Clone())
+        self.Save(r)
+        for p in self.Photos().Values().Items() {
+            if p.MasterId() == r.IdValue() {
+                p.SetPath(strings.Copy(newPath))
+                p.SetMissing(false)
+                p.SetFolderId(r.FolderId())
+                self.Save(p)
+            }
+        }
+        if old != newPath {
+            self.NotifyChanged()
+        }
+    }
+
+    fn MissingPhotos(self) cells.List<PhotoRecord> {
+        const list = cells.Handles<PhotoRecord>()
+        for r in self.Photos().Values().Items() {
+            if r.Missing() && r.MasterId() == 0 {
+                list.Add(r.Clone())
+            }
+        }
+        return list
+    }
+
+    fn EnsureHash(self, r PhotoRecord) String {
+        if r.Hash() != "" return r.Hash()
+        r.SetHash(cells.Or(CatalogFileHash(r.Path()), ""))
+        if r.Hash() != "" {
+            self.Save(r)
+        }
+        return r.Hash()
+    }
+
+    fn FindDuplicate(self, hash String, size i64) PhotoRecord {
+        for r in self.Photos().Values().Items() {
+            if r.MasterId() != 0 || r.Size() != size || r.Missing() continue
+            if self.EnsureHash(r) == hash return r.Clone()
+        }
+        return NoPhotoRecord()
+    }
+
+    fn DuplicateGroups(self) cells.List<cells.List<PhotoRecord>> {
+        const bySize = cells.LongMap<cells.List<PhotoRecord>>(fn(value cells.List<PhotoRecord>) cells.List<PhotoRecord> { value.Clone() })
+        for r in self.Photos().Values().Items() {
+            if r.MasterId() != 0 || r.Missing() continue
+            if !bySize.Has(r.Size()) {
+                bySize.Set(r.Size(), cells.Handles<PhotoRecord>())
+            }
+            values.ValueOr<cells.List<PhotoRecord>>(bySize.Get(r.Size()), cells.NullList<PhotoRecord>()).Add(r.Clone())
+        }
+        const groups = cells.Handles<cells.List<PhotoRecord>>()
+        for list in bySize.Values().Items() {
+            if list.Size() < 2 continue
+            const byHash = cells.TextMap<cells.List<PhotoRecord>>(fn(value cells.List<PhotoRecord>) cells.List<PhotoRecord> { value.Clone() })
+            for r2 in list.Items() {
+                const h = self.EnsureHash(r2)
+                if h == "" continue
+                if !byHash.Has(h) {
+                    byHash.Set(strings.Copy(h), cells.Handles<PhotoRecord>())
+                }
+                values.ValueOr<cells.List<PhotoRecord>>(byHash.Get(h), cells.NullList<PhotoRecord>()).Add(r2.Clone())
+            }
+            for g in byHash.Values().Items() {
+                if g.Size() > 1 {
+                    groups.Add(g.Clone())
+                }
+            }
+        }
+        return groups
+    }
+
+    fn CreateVirtualCopy(self, master PhotoRecord) PhotoRecord {
+        var chosen PhotoRecord = NoPhotoRecord()
+        if master.MasterId() != 0 {
+            const found = values.ValueOr<PhotoRecord>(self.Photos().Get(master.MasterId()), NoPhotoRecord())
+            chosen = found.Clone() if !found.IsNull() else master.Clone()
+        } else {
+            chosen = master.Clone()
+        }
+        const m = chosen.Clone()
+        var n = 1
+        for p in self.Photos().Values().Items() {
+            if p.MasterId() == m.IdValue() {
+                n += 1
+            }
+        }
+        const r = NewPhotoRecord()
+        r.SetPath(m.Path())
+        r.SetMasterId(m.IdValue())
+        r.SetCopyName(i18n.Fill1(i18n.TrIn("singularity-photos", "Copy %d"), format.I32(n)))
+        r.SetFolderId(m.FolderId())
+        r.SetSize(m.Size())
+        r.SetMtime(m.Mtime())
+        r.SetHash(m.Hash())
+        r.SetKind(m.Kind())
+        r.SetCaptured(m.Captured())
+        r.SetAdded(values.RealMicros() / 1000000)
+        r.SetCamera(m.Camera())
+        r.SetLens(m.Lens())
+        r.SetIso(m.Iso())
+        r.SetAperture(m.Aperture())
+        r.SetExposure(m.Exposure())
+        r.SetFocal(m.Focal())
+        r.SetHasGps(m.HasGps())
+        r.SetLatitude(m.Latitude())
+        r.SetLongitude(m.Longitude())
+        r.SetMetaJson(m.MetaJson())
+        r.SetMetaMtime(m.MetaMtime())
+        self.Insert(r)
+        if m.StackId() == 0 {
+            const items = cells.Handles<PhotoRecord>()
+            items.Add(m.Clone())
+            items.Add(r.Clone())
+            discard self.Stack(items)
+        } else {
+            r.SetStackId(m.StackId())
+            r.SetStackPos(self.StackMembers(m.StackId()).Size())
+            self.Save(r)
+        }
+        for k in m.Keywords().Keys().Items() {
+            self.AssignKeyword(r, k)
+        }
+        return r
+    }
+
+    fn VirtualCopies(self, master PhotoRecord) cells.List<PhotoRecord> {
+        if self.CopiesIndex().IsNull() {
+            self.SetCopiesIndex(cells.LongMap<cells.List<PhotoRecord>>(fn(value cells.List<PhotoRecord>) cells.List<PhotoRecord> { value.Clone() }))
+            for p in self.Photos().Values().Items() {
+                if p.MasterId() == 0 continue
+                var ownValue = values.ValueOr<cells.List<PhotoRecord>>(self.CopiesIndex().Get(p.MasterId()), cells.NullList<PhotoRecord>())
+                if ownValue.IsNull() {
+                    ownValue = cells.Handles<PhotoRecord>()
+                    self.CopiesIndex().Set(p.MasterId(), ownValue.Clone())
+                }
+                ownValue.Add(p.Clone())
+            }
+        }
+        const list = cells.Handles<PhotoRecord>()
+        const ownValue = values.ValueOr<cells.List<PhotoRecord>>(self.CopiesIndex().Get(master.IdValue()), cells.NullList<PhotoRecord>())
+        if !ownValue.IsNull() {
+            list.AddAll(ownValue)
+        }
+        return list
+    }
+
+    fn Stack(self, records cells.List<PhotoRecord>) i64 {
+        if records.Size() < 2 return 0
+        var sid i64 = 0
+        for r in records.Items() {
+            if r.StackId() != 0 {
+                sid = r.StackId()
+                break
+            }
+        }
+        if sid == 0 {
+            sid = 1
+            for p in self.Photos().Values().Items() {
+                sid = values.MaxLong(sid, p.StackId() + 1)
+            }
+        }
+        var pos = self.StackMembers(sid).Size()
+        self.Begin()
+        for r2 in records.Items() {
+            if r2.StackId() == sid continue
+            r2.SetStackId(sid)
+            const before = pos
+            pos += 1
+            r2.SetStackPos(before)
+            self.Save(r2)
+        }
+        self.Commit()
+        return sid
+    }
+
+    fn Unstack(self, sid i64) void {
+        self.Begin()
+        for r in self.StackMembers(sid).Items() {
+            r.SetStackId(0)
+            r.SetStackPos(0)
+            self.Save(r)
+        }
+        self.Commit()
+    }
+
+    fn SetStackTop(self, top PhotoRecord) void {
+        if top.StackId() == 0 return
+        const list = self.StackMembers(top.StackId())
+        self.Begin()
+        var pos = 1
+        for r in list.Items() {
+            var chosen i32 = 0
+            if r.Same(top) {
+                chosen = 0
+            } else {
+                const before = pos
+                pos += 1
+                chosen = before
+            }
+            r.SetStackPos(chosen)
+            self.Save(r)
+        }
+        self.Commit()
+    }
+
+    fn StackMembers(self, sid i64) cells.List<PhotoRecord> {
+        const list = cells.Handles<PhotoRecord>()
+        if sid == 0 return list
+        for p in self.Photos().Values().Items() {
+            if p.StackId() == sid {
+                list.Add(p.Clone())
+            }
+        }
+        list.Sort(fn(a PhotoRecord, b PhotoRecord) i32 {
+            a.StackPos() - b.StackPos()
+        })
+        return list
+    }
+
+    fn CreateCollection(self, name String, kind String, parentId i64, rules String) CollectionRecord {
+        const st = self.Prepare("INSERT INTO collections (name, kind, parent_id, rules, position) VALUES (?, ?, ?, ?, ?)")
+        discard st.BindText(1, name)
+        discard st.BindText(2, kind)
+        discard st.BindInt64(3, parentId)
+        discard st.BindText(4, rules)
+        discard st.BindInt(5, self.Collections().Size())
+        discard st.Step()
+        const c = NewCollectionRecord()
+        c.SetIdValue(self.Db().LastInsertRowid())
+        c.SetName(strings.Copy(name))
+        c.SetKind(strings.Copy(kind))
+        c.SetParentId(parentId)
+        c.SetRules(strings.Copy(rules))
+        c.SetPosition(self.Collections().Size())
+        self.Collections().Set(c.IdValue(), c.Clone())
+        self.Members().Set(c.IdValue(), cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right }))
+        self.NotifyChanged()
+        return c
+    }
+
+    fn UpdateCollection(self, c CollectionRecord) void {
+        const st = self.Prepare("UPDATE collections SET name = ?, kind = ?, parent_id = ?, rules = ?, position = ? WHERE id = ?")
+        discard st.BindText(1, c.Name())
+        discard st.BindText(2, c.Kind())
+        discard st.BindInt64(3, c.ParentId())
+        discard st.BindText(4, c.Rules())
+        discard st.BindInt(5, c.Position())
+        discard st.BindInt64(6, c.IdValue())
+        discard st.Step()
+        self.NotifyChanged()
+    }
+
+    fn DeleteCollection(self, c CollectionRecord) void {
+        for child in self.Collections().Values().Copy().Items() {
+            if child.ParentId() == c.IdValue() {
+                self.DeleteCollection(child)
+            }
+        }
+        var st = self.Prepare("DELETE FROM collections WHERE id = ?")
+        discard st.BindInt64(1, c.IdValue())
+        discard st.Step()
+        st = self.Prepare("DELETE FROM collection_photos WHERE collection_id = ?")
+        discard st.BindInt64(1, c.IdValue())
+        discard st.Step()
+        discard self.Collections().Unset(c.IdValue())
+        discard self.Members().Unset(c.IdValue())
+        self.NotifyChanged()
+    }
+
+    fn AddToCollection(self, c CollectionRecord, r PhotoRecord) void {
+        const list = values.ValueOr<cells.List<i64>>(self.Members().Get(c.IdValue()), cells.NullList<i64>())
+        if list.IsNull() || c.Kind() != "manual" || list.Contains(r.IdValue()) return
+        const st = self.Prepare("INSERT OR IGNORE INTO collection_photos (collection_id, photo_id, position) VALUES (?, ?, ?)")
+        discard st.BindInt64(1, c.IdValue())
+        discard st.BindInt64(2, r.IdValue())
+        discard st.BindInt(3, list.Size())
+        discard st.Step()
+        list.Add(r.IdValue())
+        self.NotifyChanged()
+    }
+
+    fn RemoveFromCollection(self, c CollectionRecord, r PhotoRecord) void {
+        const list = values.ValueOr<cells.List<i64>>(self.Members().Get(c.IdValue()), cells.NullList<i64>())
+        if list.IsNull() return
+        const st = self.Prepare("DELETE FROM collection_photos WHERE collection_id = ? AND photo_id = ?")
+        discard st.BindInt64(1, c.IdValue())
+        discard st.BindInt64(2, r.IdValue())
+        discard st.Step()
+        discard list.Remove(r.IdValue())
+        self.NotifyChanged()
+    }
+
+    fn CollectionPhotos(self, c CollectionRecord) cells.List<PhotoRecord> {
+        const outList = cells.Handles<PhotoRecord>()
+        if c.IsSmart() {
+            const rules = SmartRulesParse(c.Rules())
+            for r in self.Photos().Values().Items() {
+                if rules.Matches(r, self) {
+                    outList.Add(r.Clone())
+                }
+            }
+            return outList
+        }
+        if c.IsSet() {
+            const seen = cells.LongSet()
+            for child in self.Collections().Values().Items() {
+                if child.ParentId() != c.IdValue() continue
+                for r in self.CollectionPhotos(child).Items() {
+                    if seen.Add(r.IdValue()) {
+                        outList.Add(r.Clone())
+                    }
+                }
+            }
+            return outList
+        }
+        const list = values.ValueOr<cells.List<i64>>(self.Members().Get(c.IdValue()), cells.NullList<i64>())
+        if list.IsNull() return outList
+        for id in list.Items() {
+            const r = values.ValueOr<PhotoRecord>(self.Photos().Get(id), NoPhotoRecord())
+            if !r.IsNull() {
+                outList.Add(r.Clone())
+            }
+        }
+        return outList
+    }
+
+    fn ChildCollections(self, parentId i64) cells.List<CollectionRecord> {
+        const list = cells.Handles<CollectionRecord>()
+        for c in self.Collections().Values().Items() {
+            if c.ParentId() == parentId {
+                list.Add(c.Clone())
+            }
+        }
+        list.Sort(fn(a CollectionRecord, b CollectionRecord) i32 {
+            a.Position() - b.Position() if a.Position() != b.Position() else strings.Compare(a.Name(), b.Name())
+        })
+        return list
+    }
+
+    fn EnsureKeyword(self, name String, parentId i64) KeywordRecord {
+        const clean = cells.Strip(name)
+        for k in self.Keywords().Values().Items() {
+            if k.ParentId() == parentId && k.Name() == clean return k.Clone()
+        }
+        const st = self.Prepare("INSERT INTO keywords (name, parent_id) VALUES (?, ?)")
+        discard st.BindText(1, clean)
+        discard st.BindInt64(2, parentId)
+        discard st.Step()
+        const k2 = NewKeywordRecord()
+        k2.SetIdValue(self.Db().LastInsertRowid())
+        k2.SetName(strings.Copy(clean))
+        k2.SetParentId(parentId)
+        self.Keywords().Set(k2.IdValue(), k2.Clone())
+        self.NotifyChanged()
+        return k2
+    }
+
+    fn EnsureKeywordPath(self, path String) KeywordRecord {
+        var parent i64 = 0
+        var k = NoKeywordRecord()
+        for part in cells.Split(path, "|", 0).Items() {
+            if cells.Strip(part) == "" continue
+            k = self.EnsureKeyword(part, parent)
+            parent = k.IdValue()
+        }
+        const found = k.Clone()
+        return found.Clone() if !found.IsNull() else self.EnsureKeyword(path, 0)
+    }
+
+    fn FindKeyword(self, name String) KeywordRecord {
+        const n = values.Down(cells.Strip(name))
+        for k in self.Keywords().Values().Items() {
+            if values.Down(k.Name()) == n return k.Clone()
+        }
+        for k2 in self.Keywords().Values().Items() {
+            for syn in cells.Split(k2.Synonyms(), ",", 0).Items() {
+                if values.Down(cells.Strip(syn)) == n && n != "" return k2.Clone()
+            }
+        }
+        return NoKeywordRecord()
+    }
+
+    fn KeywordPath(self, id i64) String {
+        const parts = cells.Texts()
+        var k = values.ValueOr<KeywordRecord>(self.Keywords().Get(id), NoKeywordRecord())
+        var guard = 0
+        while true {
+            var holds = !k.IsNull()
+            if holds {
+                const before = guard
+                guard += 1
+                holds = before < 64
+            }
+            if !holds break
+            parts.Insert(0, k.Name())
+            k = values.ValueOr<KeywordRecord>(self.Keywords().Get(k.ParentId()), NoKeywordRecord()) if k.ParentId() != 0 else NoKeywordRecord()
+        }
+        return cells.Join("|", parts.Copy())
+    }
+
+    fn ChildKeywords(self, parentId i64) cells.List<KeywordRecord> {
+        const list = cells.Handles<KeywordRecord>()
+        for k in self.Keywords().Values().Items() {
+            if k.ParentId() == parentId {
+                list.Add(k.Clone())
+            }
+        }
+        list.Sort(fn(a KeywordRecord, b KeywordRecord) i32 {
+            values.Collate(a.Name(), b.Name())
+        })
+        return list
+    }
+
+    fn KeywordUnder(self, id i64, ancestor i64) bool {
+        var k = values.ValueOr<KeywordRecord>(self.Keywords().Get(id), NoKeywordRecord())
+        var guard = 0
+        while true {
+            var holds = !k.IsNull()
+            if holds {
+                const before = guard
+                guard += 1
+                holds = before < 64
+            }
+            if !holds break
+            if k.IdValue() == ancestor return true
+            k = values.ValueOr<KeywordRecord>(self.Keywords().Get(k.ParentId()), NoKeywordRecord()) if k.ParentId() != 0 else NoKeywordRecord()
+        }
+        return false
+    }
+
+    fn SetSynonyms(self, k KeywordRecord, synonyms String) void {
+        k.SetSynonyms(strings.Copy(synonyms))
+        const st = self.Prepare("UPDATE keywords SET synonyms = ? WHERE id = ?")
+        discard st.BindText(1, synonyms)
+        discard st.BindInt64(2, k.IdValue())
+        discard st.Step()
+    }
+
+    fn RenameKeyword(self, k KeywordRecord, name String) void {
+        k.SetName(cells.Strip(name))
+        const st = self.Prepare("UPDATE keywords SET name = ? WHERE id = ?")
+        discard st.BindText(1, k.Name())
+        discard st.BindInt64(2, k.IdValue())
+        discard st.Step()
+        self.NotifyChanged()
+    }
+
+    fn DeleteKeyword(self, k KeywordRecord) void {
+        for child in self.ChildKeywords(k.IdValue()).Items() {
+            self.DeleteKeyword(child)
+        }
+        var st = self.Prepare("DELETE FROM keywords WHERE id = ?")
+        discard st.BindInt64(1, k.IdValue())
+        discard st.Step()
+        st = self.Prepare("DELETE FROM photo_keywords WHERE keyword_id = ?")
+        discard st.BindInt64(1, k.IdValue())
+        discard st.Step()
+        discard self.Keywords().Unset(k.IdValue())
+        for r in self.Photos().Values().Items() {
+            discard r.Keywords().Remove(k.IdValue())
+        }
+        self.NotifyChanged()
+    }
+
+    fn AssignKeyword(self, r PhotoRecord, keywordId i64) void {
+        if r.Keywords().Has(keywordId) return
+        const st = self.Prepare("INSERT OR IGNORE INTO photo_keywords (photo_id, keyword_id) VALUES (?, ?)")
+        discard st.BindInt64(1, r.IdValue())
+        discard st.BindInt64(2, keywordId)
+        discard st.Step()
+        discard r.Keywords().Add(keywordId)
+        self.EmitPhotoChanged(r)
+        self.NotifyChanged()
+    }
+
+    fn UnassignKeyword(self, r PhotoRecord, keywordId i64) void {
+        const st = self.Prepare("DELETE FROM photo_keywords WHERE photo_id = ? AND keyword_id = ?")
+        discard st.BindInt64(1, r.IdValue())
+        discard st.BindInt64(2, keywordId)
+        discard st.Step()
+        discard r.Keywords().Remove(keywordId)
+        self.EmitPhotoChanged(r)
+        self.NotifyChanged()
+    }
+
+    fn KeywordNames(self, r PhotoRecord) cells.List<String> {
+        const list = cells.Texts()
+        for id in r.Keywords().Keys().Items() {
+            const k = values.ValueOr<KeywordRecord>(self.Keywords().Get(id), NoKeywordRecord())
+            if !k.IsNull() {
+                list.Add(k.Name())
+            }
+        }
+        list.Sort(fn(a String, b String) i32 {
+            values.Collate(a, b)
+        })
+        return list.Copy()
+    }
+
+    fn KeywordPaths(self, r PhotoRecord) cells.List<String> {
+        const list = cells.Texts()
+        for id in r.Keywords().Keys().Items() {
+            list.Add(self.KeywordPath(id))
+        }
+        list.Sort(fn(a String, b String) i32 {
+            values.Collate(a, b)
+        })
+        return list.Copy()
+    }
+
+    fn SuggestKeywords(self, r PhotoRecord, limit i32) cells.List<KeywordRecord> {
+        const scores = cells.LongMap<i32>(fn(value i32) i32 { value })
+        for other in self.Photos().Values().Items() {
+            if other.Same(r) || other.Keywords().Size() == 0 continue
+            var shared = 0
+            for k in r.Keywords().Keys().Items() {
+                if other.Keywords().Has(k) {
+                    shared += 1
+                }
+            }
+            var weight = shared * 4
+            if other.FolderId() == r.FolderId() {
+                weight += 2
+            }
+            if values.AbsI64(other.Captured() - r.Captured()) < i64.From(3600 * 6) {
+                weight += 1
+            }
+            if weight == 0 continue
+            for k2 in other.Keywords().Keys().Items() {
+                if r.Keywords().Has(k2) continue
+                scores.Set(k2, (values.ValueOr<i32>(scores.Get(k2), 0) if scores.Has(k2) else 0) + weight)
+            }
+        }
+        const ids = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+        ids.AddAll(scores.Keys())
+        ids.Sort(fn(a i64, b i64) i32 capture(scores) {
+            values.ValueOr<i32>(scores.Get(b), 0) - values.ValueOr<i32>(scores.Get(a), 0)
+        })
+        const result = cells.Handles<KeywordRecord>()
+        for id in ids.Items() {
+            if result.Size() >= limit break
+            const k = values.ValueOr<KeywordRecord>(self.Keywords().Get(id), NoKeywordRecord())
+            if !k.IsNull() {
+                result.Add(k.Clone())
+            }
+        }
+        if result.Size() < limit {
+            const counts = cells.LongMap<i32>(fn(value i32) i32 { value })
+            for other2 in self.Photos().Values().Items() {
+                for k in other2.Keywords().Keys().Items() {
+                    counts.Set(k, (values.ValueOr<i32>(counts.Get(k), 0) if counts.Has(k) else 0) + 1)
+                }
+            }
+            const allIds = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
+            allIds.AddAll(counts.Keys())
+            allIds.Sort(fn(a i64, b i64) i32 capture(counts) {
+                values.ValueOr<i32>(counts.Get(b), 0) - values.ValueOr<i32>(counts.Get(a), 0)
+            })
+            for id2 in allIds.Items() {
+                if result.Size() >= limit break
+                const k = values.ValueOr<KeywordRecord>(self.Keywords().Get(id2), NoKeywordRecord())
+                if !k.IsNull() && !r.Keywords().Has(id2) && !result.Contains(k) {
+                    result.Add(k.Clone())
+                }
+            }
+        }
+        return result
+    }
+
+    fn SaveKeywordSet(self, name String, words cells.List<String>) KeywordSet {
+        for ks in self.KeywordSets().Values().Items() {
+            if ks.Name() == name {
+                ks.SetKeywords(words.Copy())
+                const up = self.Prepare("UPDATE keyword_sets SET keywords = ? WHERE id = ?")
+                discard up.BindText(1, cells.Join("\n", words))
+                discard up.BindInt64(2, ks.IdValue())
+                discard up.Step()
+                return ks.Clone()
+            }
+        }
+        const st = self.Prepare("INSERT INTO keyword_sets (name, keywords) VALUES (?, ?)")
+        discard st.BindText(1, name)
+        discard st.BindText(2, cells.Join("\n", words))
+        discard st.Step()
+        const set = NewKeywordSet()
+        set.SetIdValue(self.Db().LastInsertRowid())
+        set.SetName(strings.Copy(name))
+        set.SetKeywords(words.Copy())
+        self.KeywordSets().Set(set.IdValue(), set.Clone())
+        return set
+    }
+
+    fn DeleteKeywordSet(self, ks KeywordSet) void {
+        const st = self.Prepare("DELETE FROM keyword_sets WHERE id = ?")
+        discard st.BindInt64(1, ks.IdValue())
+        discard st.Step()
+        discard self.KeywordSets().Unset(ks.IdValue())
+    }
+
+    fn AddFace(self, r PhotoRecord, box model.FaceBox, descriptor samples.Singles) FaceRecord {
+        const st = self.Prepare("INSERT INTO faces (photo_id, x, y, w, h, descriptor, person_id) VALUES (?, ?, ?, ?, ?, ?, 0)")
+        discard st.BindInt64(1, r.IdValue())
+        discard st.BindDouble(2, box.X)
+        discard st.BindDouble(3, box.Y)
+        discard st.BindDouble(4, box.Width)
+        discard st.BindDouble(5, box.Height)
+        discard st.BindText(6, CatalogEncodeFloats(descriptor))
+        discard st.Step()
+        const f = NewFaceRecord()
+        f.SetIdValue(self.Db().LastInsertRowid())
+        f.SetPhotoId(r.IdValue())
+        f.SetX(box.X)
+        f.SetY(box.Y)
+        f.SetWidth(box.Width)
+        f.SetHeight(box.Height)
+        f.SetDescriptor(descriptor.Copy())
+        self.Faces().Set(f.IdValue(), f.Clone())
+        return f
+    }
+
+    fn SetFacePerson(self, f FaceRecord, personId i64) void {
+        f.SetPersonId(personId)
+        const st = self.Prepare("UPDATE faces SET person_id = ? WHERE id = ?")
+        discard st.BindInt64(1, personId)
+        discard st.BindInt64(2, f.IdValue())
+        discard st.Step()
+        self.NotifyChanged()
+    }
+
+    fn SetFaceState(self, f FaceRecord, stateValue i32) void {
+        f.SetState(numeric.ClampInt(stateValue, -1, 1))
+        if f.State() == -1 {
+            f.SetPersonId(0)
+        }
+        const st = self.Prepare("UPDATE faces SET state = ?, person_id = ? WHERE id = ?")
+        discard st.BindInt(1, f.State())
+        discard st.BindInt64(2, f.PersonId())
+        discard st.BindInt64(3, f.IdValue())
+        discard st.Step()
+        self.NotifyChanged()
+    }
+
+    fn MoveFace(self, f FaceRecord, personId i64) void {
+        f.SetPersonId(personId)
+        f.SetState(1 if personId != 0 else 0)
+        const st = self.Prepare("UPDATE faces SET state = ?, person_id = ? WHERE id = ?")
+        discard st.BindInt(1, f.State())
+        discard st.BindInt64(2, f.PersonId())
+        discard st.BindInt64(3, f.IdValue())
+        discard st.Step()
+        self.PrunePeople()
+        self.NotifyChanged()
+    }
+
+    fn PersonFaces(self, personId i64) cells.List<FaceRecord> {
+        const list = cells.Handles<FaceRecord>()
+        for f in self.Faces().Values().Items() {
+            if f.PersonId() == personId {
+                list.Add(f.Clone())
+            }
+        }
+        list.Sort(fn(a FaceRecord, b FaceRecord) i32 {
+            b.State() - a.State() if a.State() != b.State() else (-1 if a.IdValue() < b.IdValue() else (1 if a.IdValue() > b.IdValue() else 0))
+        })
+        return list
+    }
+
+    fn PersonPhotos(self, personId i64) cells.List<PhotoRecord> {
+        const ids = cells.LongSet()
+        for f in self.Faces().Values().Items() {
+            if f.PersonId() == personId {
+                discard ids.Add(f.PhotoId())
+            }
+        }
+        const list = cells.Handles<PhotoRecord>()
+        for id in ids.Keys().Items() {
+            if self.Photos().Has(id) {
+                list.Add(values.ValueOr<PhotoRecord>(self.Photos().Get(id), NoPhotoRecord()))
+            }
+        }
+        return list
+    }
+
+    fn FindPerson(self, name String) PersonRecord {
+        const n = values.Down(cells.Strip(name))
+        if n == "" return NoPersonRecord()
+        for p in self.People().Values().Items() {
+            if values.Down(p.Name()) == n return p.Clone()
+        }
+        return NoPersonRecord()
+    }
+
+    fn PrunePeople(self) void {
+        const used = cells.LongSet()
+        for f in self.Faces().Values().Items() {
+            if f.PersonId() != 0 {
+                discard used.Add(f.PersonId())
+            }
+        }
+        for p in self.People().Values().Copy().Items() {
+            if used.Has(p.IdValue()) continue
+            const st = self.Prepare("DELETE FROM people WHERE id = ?")
+            discard st.BindInt64(1, p.IdValue())
+            discard st.Step()
+            discard self.People().Unset(p.IdValue())
+        }
+    }
+
+    fn CreatePerson(self, name String) PersonRecord {
+        const st = self.Prepare("INSERT INTO people (name) VALUES (?)")
+        discard st.BindText(1, name)
+        discard st.Step()
+        const p = NewPersonRecord()
+        p.SetIdValue(self.Db().LastInsertRowid())
+        p.SetName(strings.Copy(name))
+        self.People().Set(p.IdValue(), p.Clone())
+        self.NotifyChanged()
+        return p
+    }
+
+    fn RenamePerson(self, p PersonRecord, name String) void {
+        p.SetName(strings.Copy(name))
+        const st = self.Prepare("UPDATE people SET name = ? WHERE id = ?")
+        discard st.BindText(1, name)
+        discard st.BindInt64(2, p.IdValue())
+        discard st.Step()
+        self.NotifyChanged()
+    }
+
+    fn MergePeople(self, into PersonRecord, from PersonRecord) void {
+        self.Begin()
+        for f in self.Faces().Values().Items() {
+            if f.PersonId() == from.IdValue() {
+                self.SetFacePerson(f, into.IdValue())
+            }
+        }
+        const st = self.Prepare("DELETE FROM people WHERE id = ?")
+        discard st.BindInt64(1, from.IdValue())
+        discard st.Step()
+        discard self.People().Unset(from.IdValue())
+        self.Commit()
+        self.NotifyChanged()
+    }
+
+    fn FacesScanned(self, r PhotoRecord) bool {
+        return !self.GetMeta("faces:" + format.I64(r.IdValue())).IsNone()
+    }
+
+    fn MarkFacesScanned(self, r PhotoRecord) void {
+        self.SetMeta("faces:" + format.I64(r.IdValue()), "1")
+    }
+
+    fn Query(self, filter LibraryFilter) cells.List<PhotoRecord> {
+        const list = cells.Handles<PhotoRecord>()
+        for r in self.Photos().Values().Items() {
+            if filter.Matches(r, self) {
+                list.Add(r.Clone())
+            }
+        }
+        filter.Sort(list)
+        return list
+    }
+
+    fn DistinctValues(self, field String) cells.List<String> {
+        const set = cells.TextSet().Ordered(fn(a String, b String) i32 {
+            values.Collate(a, b)
+        })
+        for r in self.Photos().Values().Items() {
+            var v = ""
+            if field == "camera" {
+                v = r.Camera()
+            }
+            if field == "lens" {
+                v = r.Lens()
+            }
+            if field == "city" {
+                v = r.City()
+            }
+            if field == "country" {
+                v = r.Country()
+            }
+            if field == "location" {
+                v = r.Location()
+            }
+            if field == "year" {
+                const t = r.CapturedTime()
+                v = format.I32(t.GetYear()) if !t.IsNull() else ""
+            }
+            if v != "" {
+                discard set.Add(strings.Copy(v))
+            }
+        }
+        return set.Keys()
+    }
+}
+
+fn NoCatalog() Catalog { Catalog { cell = cells.NullCell<catalogData>() } }
+
+fn catalogFields() catalogData {
+
+    catalogData {
+        db = sqlite.NilDatabase()
+        photos = cells.LongMap<PhotoRecord>(fn(value PhotoRecord) PhotoRecord { value.Clone() })
+        byPath = cells.TextMap<PhotoRecord>(fn(value PhotoRecord) PhotoRecord { value.Clone() })
+        folders = cells.LongMap<FolderRecord>(fn(value FolderRecord) FolderRecord { value.Clone() })
+        collections = cells.LongMap<CollectionRecord>(fn(value CollectionRecord) CollectionRecord { value.Clone() })
+        members = cells.LongMap<cells.List<i64>>(fn(value cells.List<i64>) cells.List<i64> { value.Clone() })
+        keywords = cells.LongMap<KeywordRecord>(fn(value KeywordRecord) KeywordRecord { value.Clone() })
+        keywordSets = cells.LongMap<KeywordSet>(fn(value KeywordSet) KeywordSet { value.Clone() })
+        faces = cells.LongMap<FaceRecord>(fn(value FaceRecord) FaceRecord { value.Clone() })
+        people = cells.LongMap<PersonRecord>(fn(value PersonRecord) PersonRecord { value.Clone() })
+        batchDepth = 0
+        pendingChange = false
+        copiesIndex = cells.NullMap<i64, cells.List<PhotoRecord>>()
+        dbPath = ""
+        loaded = false
+        changedEvent = cells.NewSignal<bool>()
+        photoChangedEvent = cells.NewSignal<PhotoRecord>()
+    }
+}
+
+fn freshCatalog() Catalog {
+
+    Catalog { cell = cells.NewCell(catalogFields()) }
+}
+
+fn NewCatalog(path String) Result<Catalog, values.Fault> {
+    const made = freshCatalog()
+    made.SetDbPath(strings.Copy(path))
+    if path != ":memory:" {
+        discard values.MakeDirectories(values.DirectoryName(path))
+    }
+    var made2 = sqlite.NilDatabase()
+    const code = sqlite.OpenV2(path, &made2, (sqlite.OpenReadWrite() | sqlite.OpenCreate()) | sqlite.OpenFullMutex(), "")
+    made.SetDb(made2.Clone())
+    if code != sqlite.Ok() {
+        return .Err(values.NewFault("Singularity.Apps.Photos.CatalogError.OPEN", "Cannot open " + path))
+    }
+    const done = made.Exec("PRAGMA journal_mode=WAL") else fault { return .Err(fault) }
+    discard done
+    const done2 = made.Exec("PRAGMA synchronous=NORMAL") else fault { return .Err(fault) }
+    discard done2
+    const done3 = made.Exec("PRAGMA foreign_keys=OFF") else fault { return .Err(fault) }
+    discard done3
+    const done4 = made.CreateSchema() else fault { return .Err(fault) }
+    discard done4
+    .Ok(made)
+}
+
+fn CatalogSchemaVersion() i32 { 1 }
+
+fn CatalogPhotoColumns() String { "id, path, master_id, copy_name, folder_id, size, mtime, hash, rating, flag, label, kind, captured, added, edited, missing, stack_id, stack_pos, camera, lens, iso, aperture, exposure, focal, has_gps, latitude, longitude, title, caption, creator, copyright, location, city, country, meta, meta_mtime" }
+
+@threadlocal
+var catalogInstanceKept Catalog = NoCatalog()
+
+fn CatalogInstance() Catalog { catalogInstanceKept.With(fn(value Catalog) Catalog { value.Clone() }) }
+
+fn SetCatalogInstance(fresh Catalog) void {
+    catalogInstanceKept.Edit(fn(&value Catalog) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn CatalogDefaultPath() String {
+    return values.JoinPath([values.UserDataDirectory(), "singularity-photos", "catalog.db"])
+}
+
+fn CatalogGetDefault() Catalog {
+    const c = CatalogOpened()
+    if !c.Loaded() {
+        c.Adopt(c.ReadAll())
+    }
+    return c
+}
+
+fn CatalogOpened() Catalog {
+    if CatalogInstance().IsNull() {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = NewCatalog(CatalogDefaultPath()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            SetCatalogInstance(got.Clone())
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("Photos: catalog unavailable, using memory: " + e.Message)
+                var failure2 Option<values.Fault> = .None
+                while true {
+                    const got = NewCatalog(":memory:") else fault {
+                        failure2 = .Some(fault)
+                        break
+                    }
+                    SetCatalogInstance(got.Clone())
+                    break
+                }
+                match failure2 {
+                    Some(e2): {
+                        panic("Photos: " + e2.Message)
+                    }
+                    None: {}
+                }
+            }
+            None: {}
+        }
+    }
+    return CatalogInstance()
+}
+
+fn CatalogKindFor(name String) String {
+    if model.IsRawName(name) return "raw"
+    const n = values.Down(name)
+    if strings.EndsWith(n, ".mp4") || strings.EndsWith(n, ".mov") || strings.EndsWith(n, ".webm") || strings.EndsWith(n, ".mkv") return "video"
+    return "photo"
+}
+
+fn CatalogFileHash(path String) Option<String> {
+    var failure Option<values.Fault> = .None
+    while true {
+        const file = platform.FileForPath(path)
+        const got = streams.OpenFile(cells.OrEmpty(file.GetPath())) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const stream = got.Clone()
+        const sum = platform.NewChecksum(platform.ChecksumType.Sha256)
+        const buf = values.NewOctets(65536)
+        var n i64 = 0
+        while true {
+            const got2 = stream.Read(buf, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            n = got2
+            if !(n > 0) break
+            sum.Update(buf, values.IntOfI64(n))
+        }
+        return .Some(sum.GetString())
+    }
+    match failure {
+        Some(e): {
+            return .None
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn CatalogEncodeFloats(v samples.Singles) String {
+    const sb = cells.NewWriter()
+    for f in v.Items() {
+        if sb.Len() > 0 {
+            sb.AppendChar(44)
+        }
+        sb.Append(values.General(f, 5))
+    }
+    return sb.Text()
+}
+
+fn CatalogDecodeFloats(s String) samples.Singles {
+    if s == "" return samples.NewSingles(0)
+    const parts = cells.Split(s, ",", 0)
+    const v = samples.NewSingles(parts.Size())
+    for i in range(0, parts.Size(), 1) {
+        v.Set(i, values.Single(values.ParseReal(parts.At(i))))
+    }
+    return v.Copy()
+}

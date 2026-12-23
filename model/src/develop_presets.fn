@@ -1,0 +1,527 @@
+package photos.model
+
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.samples
+import sinty.values
+import std.format
+import std.text as strings
+
+struct developPresetData {
+    id String
+    name String
+    group String
+    builtin bool
+    params EditParams
+    groups cells.List<String>
+}
+
+struct DevelopPreset implements cells.Handle<DevelopPreset> {
+    cell cells.Cell<developPresetData>
+
+    fn Clone(self) DevelopPreset { DevelopPreset { cell = self.cell.Clone() } }
+
+    fn Same(self, other DevelopPreset) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data developPresetData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data developPresetData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data developPresetData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data developPresetData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Group(self) String { cells.Read(self.cell, fn(data developPresetData) String { strings.Copy(data.group) }) }
+
+    fn SetGroup(self, value String) void { self.cell.Edit(fn(&data developPresetData) void capture(value) { data.group = strings.Copy(value) }) }
+
+    fn Builtin(self) bool { cells.Read(self.cell, fn(data developPresetData) bool { data.builtin }) }
+
+    fn SetBuiltin(self, value bool) void { self.cell.Edit(fn(&data developPresetData) void capture(value) { data.builtin = value }) }
+
+    fn Params(self) EditParams { cells.Read(self.cell, fn(data developPresetData) EditParams { data.params.Clone() }) }
+
+    fn SetParams(self, value EditParams) void { self.cell.Edit(fn(&data developPresetData) void capture(value) { data.params = value.Clone() }) }
+
+    fn Groups(self) cells.List<String> { cells.Read(self.cell, fn(data developPresetData) cells.List<String> { data.groups.Clone() }) }
+
+    fn SetGroups(self, value cells.List<String>) void { self.cell.Edit(fn(&data developPresetData) void capture(value) { data.groups = value.Clone() }) }
+
+    fn ToJson(self) String {
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        b.SetMemberName("name")
+        b.AddStringValue(self.Name())
+        b.SetMemberName("group")
+        b.AddStringValue(self.Group())
+        b.SetMemberName("groups")
+        b.BeginArray()
+        for g in self.Groups().Items() {
+            b.AddStringValue(g)
+        }
+        b.EndArray()
+        b.SetMemberName("params")
+        b.AddStringValue(self.Params().ToJson(false))
+        b.EndObject()
+        const gen = jsondoc.NewGenerator()
+        gen.SetPretty(true)
+        gen.SetRoot(b.GetRoot())
+        return gen.ToData()
+    }
+}
+
+fn NoDevelopPreset() DevelopPreset { DevelopPreset { cell = cells.NullCell<developPresetData>() } }
+
+fn developPresetFields() developPresetData {
+
+    developPresetData {
+        id = ""
+        name = ""
+        group = ""
+        builtin = false
+        params = NewEditParams()
+        groups = cells.Texts()
+    }
+}
+
+fn freshDevelopPreset() DevelopPreset {
+
+    DevelopPreset { cell = cells.NewCell(developPresetFields()) }
+}
+
+fn NewDevelopPreset() DevelopPreset {
+    const made = freshDevelopPreset()
+    made
+}
+
+fn DevelopPresetFromJson(id String, text String) Result<DevelopPreset, values.Fault> {
+    const parser = jsondoc.NewParser()
+    const got = parser.LoadFromData(text) else fault { return .Err(fault) }
+    const root = parser.GetRoot()
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
+        return .Err(values.NewFault("GLib.IOError.INVALID_DATA", i18n.TrIn("singularity-photos", "Not a preset")))
+    }
+    const o = root.GetObject()
+    const p = NewDevelopPreset()
+    p.SetIdValue(strings.Copy(id))
+    p.SetName(o.GetStringMember("name") if o.HasMember("name") else strings.Copy(id))
+    p.SetGroup(o.GetStringMember("group") if o.HasMember("group") else i18n.TrIn("singularity-photos", "User Presets"))
+    const groups = values.NewVar<cells.List<String>>(cells.Texts(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
+    if o.HasMember("groups") {
+        const groups2 = groups.Clone()
+        o.GetArrayMember("groups").ForeachElement(fn(a jsondoc.Array, i u32, e jsondoc.Node) void capture($groups2) {
+            groups2.Get().Add(cells.OrEmpty(e.GetString()))
+        })
+    }
+    p.SetGroups((groups.Get() if groups.Get().Size() > 0 else Groups()).Copy())
+    const got2 = EditParamsFromJson(o.GetStringMember("params") if o.HasMember("params") else "{}") else fault { return .Err(fault) }
+    p.SetParams(got2.Clone())
+    return .Ok(p)
+}
+
+@threadlocal
+var builtinsKept cells.List<DevelopPreset> = cells.NullList<DevelopPreset>()
+
+fn Builtins() cells.List<DevelopPreset> { builtinsKept.With(fn(value cells.List<DevelopPreset>) cells.List<DevelopPreset> { value.Clone() }) }
+
+fn SetBuiltins(fresh cells.List<DevelopPreset>) void {
+    builtinsKept.Edit(fn(&value cells.List<DevelopPreset>) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn UserDir() String {
+    return values.JoinPath([values.UserDataDirectory(), "singularity-photos", "presets"])
+}
+
+fn Make(id String, name String, group String, groups cells.List<String>) DevelopPreset {
+    const p = NewDevelopPreset()
+    p.SetIdValue(strings.Copy(id))
+    p.SetName(strings.Copy(name))
+    p.SetGroup(strings.Copy(group))
+    p.SetBuiltin(true)
+    p.SetGroups(groups.Copy())
+    return p
+}
+
+fn BuiltinList() cells.List<DevelopPreset> {
+    if !Builtins().IsNull() return Builtins()
+    const list = cells.Handles<DevelopPreset>()
+    const color = i18n.TrIn("singularity-photos", "Color")
+    const bw = i18n.TrIn("singularity-photos", "Black and White")
+    const style = i18n.TrIn("singularity-photos", "Style")
+    const detail = i18n.TrIn("singularity-photos", "Detail")
+    var p = Make("builtin-clean", i18n.TrIn("singularity-photos", "Clean"), color, cells.TextsOf(["light", "presence"]))
+    p.Params().SetValue(Adjustment.Contrast, 0.1)
+    p.Params().SetValue(Adjustment.Highlights, -0.3)
+    p.Params().SetValue(Adjustment.Shadows, 0.25)
+    p.Params().SetValue(Adjustment.Whites, 0.1)
+    p.Params().SetValue(Adjustment.Blacks, -0.1)
+    p.Params().SetValue(Adjustment.Vibrance, 0.15)
+    p.Params().SetValue(Adjustment.Clarity, 0.1)
+    list.Add(p.Clone())
+    p = Make("builtin-landscape", i18n.TrIn("singularity-photos", "Punchy Landscape"), color, cells.TextsOf(["light", "presence", "hsl"]))
+    p.Params().SetValue(Adjustment.Contrast, 0.2)
+    p.Params().SetValue(Adjustment.Highlights, -0.5)
+    p.Params().SetValue(Adjustment.Shadows, 0.3)
+    p.Params().SetValue(Adjustment.Clarity, 0.25)
+    p.Params().SetValue(Adjustment.Dehaze, 0.15)
+    p.Params().SetValue(Adjustment.Vibrance, 0.3)
+    p.Params().Develop().Set("hsl.sat.blue", 0.15)
+    p.Params().Develop().Set("hsl.lum.blue", -0.15)
+    p.Params().Develop().Set("hsl.sat.green", 0.1)
+    list.Add(p.Clone())
+    p = Make("builtin-portrait", i18n.TrIn("singularity-photos", "Soft Portrait"), color, cells.TextsOf(["light", "presence", "hsl"]))
+    p.Params().SetValue(Adjustment.Contrast, -0.1)
+    p.Params().SetValue(Adjustment.Texture, -0.2)
+    p.Params().SetValue(Adjustment.Clarity, -0.1)
+    p.Params().SetValue(Adjustment.Shadows, 0.15)
+    p.Params().Develop().Set("hsl.sat.orange", -0.1)
+    p.Params().Develop().Set("hsl.lum.orange", 0.1)
+    list.Add(p.Clone())
+    p = Make("builtin-matte", i18n.TrIn("singularity-photos", "Matte Film"), style, cells.TextsOf(["light", "presence", "curve", "grading"]))
+    p.Params().SetValue(Adjustment.Contrast, -0.15)
+    p.Params().SetValue(Adjustment.Saturation, -0.15)
+    p.Params().Develop().Curve("master").SetPoints(samples.DoublesOf([0.0, 0.25, 0.75, 1.0]), samples.DoublesOf([0.08, 0.24, 0.78, 0.96]))
+    p.Params().Develop().Set("grading.shadows.hue", 200.0)
+    p.Params().Develop().Set("grading.shadows.sat", 0.15)
+    p.Params().Develop().Set("grading.highlights.hue", 40.0)
+    p.Params().Develop().Set("grading.highlights.sat", 0.12)
+    list.Add(p.Clone())
+    p = Make("builtin-warm-film", i18n.TrIn("singularity-photos", "Warm Film"), style, cells.TextsOf(["color", "curve", "grading", "effects"]))
+    p.Params().SetValue(Adjustment.Warmth, 0.2)
+    p.Params().Develop().Set("tone.shadows", 0.2)
+    p.Params().Develop().Set("tone.highlights", -0.1)
+    p.Params().Develop().Set("grading.midtones.hue", 35.0)
+    p.Params().Develop().Set("grading.midtones.sat", 0.1)
+    p.Params().Develop().Set("effects.grain.amount", 0.2)
+    list.Add(p.Clone())
+    p = Make("builtin-teal-orange", i18n.TrIn("singularity-photos", "Teal and Orange"), style, cells.TextsOf(["grading", "hsl"]))
+    p.Params().Develop().Set("grading.shadows.hue", 190.0)
+    p.Params().Develop().Set("grading.shadows.sat", 0.3)
+    p.Params().Develop().Set("grading.highlights.hue", 30.0)
+    p.Params().Develop().Set("grading.highlights.sat", 0.25)
+    p.Params().Develop().Set("hsl.hue.aqua", 0.2)
+    list.Add(p.Clone())
+    p = Make("builtin-bw-classic", i18n.TrIn("singularity-photos", "Classic"), bw, cells.TextsOf(["color", "light", "hsl"]))
+    p.Params().Develop().SetString("treatment", .Some("bw"))
+    p.Params().SetValue(Adjustment.Contrast, 0.2)
+    p.Params().Develop().Set("bw.blue", -0.2)
+    p.Params().Develop().Set("bw.orange", 0.1)
+    list.Add(p.Clone())
+    p = Make("builtin-bw-high-contrast", i18n.TrIn("singularity-photos", "High Contrast"), bw, cells.TextsOf(["color", "light", "presence", "effects"]))
+    p.Params().Develop().SetString("treatment", .Some("bw"))
+    p.Params().SetValue(Adjustment.Contrast, 0.5)
+    p.Params().SetValue(Adjustment.Clarity, 0.3)
+    p.Params().SetValue(Adjustment.Blacks, -0.3)
+    p.Params().SetValue(Adjustment.Vignette, 0.3)
+    list.Add(p.Clone())
+    p = Make("builtin-bw-sepia", i18n.TrIn("singularity-photos", "Sepia"), bw, cells.TextsOf(["color", "grading"]))
+    p.Params().Develop().SetString("treatment", .Some("bw"))
+    p.Params().Develop().Set("grading.global.hue", 35.0)
+    p.Params().Develop().Set("grading.global.sat", 0.25)
+    list.Add(p.Clone())
+    p = Make("builtin-sharpen-screen", i18n.TrIn("singularity-photos", "Sharpen for Screen"), detail, cells.TextsOf(["detail"]))
+    p.Params().SetValue(Adjustment.Sharpness, 0.4)
+    p.Params().Develop().Set("detail.sharpen.radius", 0.8)
+    p.Params().Develop().Set("detail.sharpen.detail", 0.3)
+    p.Params().Develop().Set("detail.sharpen.masking", 0.2)
+    list.Add(p.Clone())
+    p = Make("builtin-high-iso", i18n.TrIn("singularity-photos", "High ISO Clean Up"), detail, cells.TextsOf(["detail"]))
+    p.Params().Develop().Set("detail.noise.amount", 0.4)
+    p.Params().Develop().Set("detail.color.amount", 0.5)
+    p.Params().SetValue(Adjustment.Sharpness, 0.25)
+    p.Params().Develop().Set("detail.sharpen.masking", 0.4)
+    list.Add(p.Clone())
+    SetBuiltins(list.Clone())
+    return Builtins()
+}
+
+fn User() cells.List<DevelopPreset> {
+    const list = cells.Handles<DevelopPreset>()
+    const dir = platform.FileForPath(UserDir())
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.EnumerateChildren(dir, true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const e = got.Clone()
+        var info = platform.NoFileInfo()
+        while true {
+            info = e.NextFile()
+            if !(!info.IsNull()) break
+            const name = info.GetName()
+            if !strings.EndsWith(name, ".json") continue
+            var failure2 Option<values.Fault> = .None
+            while true {
+                var text Option<String> = .None
+                const got2 = values.ReadFile(cells.OrEmpty(dir.GetChild(name).GetPath())) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                text = .Some(got2.Text())
+                const got3 = DevelopPresetFromJson(cells.Substring(name, 0, cells.Length(name) - 5), cells.OrEmpty(text)) else fault {
+                    failure2 = .Some(fault)
+                    break
+                }
+                list.Add(got3.Clone())
+                break
+            }
+            match failure2 {
+                Some(err): {
+                    values.Warn("Photos: cannot read preset " + name + ": " + err.Message)
+                }
+                None: {}
+            }
+        }
+        break
+    }
+    list.Sort(fn(a DevelopPreset, b DevelopPreset) i32 {
+        values.Collate(a.Name(), b.Name())
+    })
+    return list
+}
+
+fn DevelopPresetsAll() cells.List<DevelopPreset> {
+    const list = cells.Handles<DevelopPreset>()
+    list.AddAll(BuiltinList())
+    list.AddAll(User())
+    return list
+}
+
+fn DevelopPresetsFind(id String) DevelopPreset {
+    for p in DevelopPresetsAll().Items() {
+        if p.IdValue() == id return p.Clone()
+    }
+    return NoDevelopPreset()
+}
+
+fn SaveUser(name String, group String, source EditParams, groups cells.List<String>) Result<DevelopPreset, values.Fault> {
+    const p = NewDevelopPreset()
+    p.SetName(strings.Copy(name))
+    p.SetGroup(i18n.TrIn("singularity-photos", "User Presets") if group == "" else strings.Copy(group))
+    p.SetGroups(groups.Copy())
+    const clean = NewEditParams()
+    Transfer(source, clean, groups)
+    p.SetParams(clean.Clone())
+    var baseId = values.Replaced(values.Replaced(values.Down(name), " ", "-"), "/", "-")
+    if baseId == "" {
+        baseId = "preset"
+    }
+    discard values.MakeDirectories(UserDir())
+    var id = strings.Copy(baseId)
+    var n = 2
+    while values.FileExists(values.JoinPath([UserDir(), id + ".json"])) {
+        const before = n
+        n += 1
+        id = baseId + "-" + format.I32(before)
+    }
+    p.SetIdValue(strings.Copy(id))
+    const done = values.WriteFile(values.JoinPath([UserDir(), id + ".json"]), values.OctetsOfText(p.ToJson())) else fault { return .Err(fault) }
+    discard done
+    return .Ok(p)
+}
+
+fn RemoveUser(p DevelopPreset) void {
+    if p.Builtin() return
+    discard values.RemoveFile(values.JoinPath([UserDir(), p.IdValue() + ".json"]))
+}
+
+fn ImportXmp(file platform.File) Result<DevelopPreset, values.Fault> {
+    var text Option<String> = .None
+    const got = values.ReadFile(cells.OrEmpty(file.GetPath())) else fault { return .Err(fault) }
+    text = .Some(got.Text())
+    const got2 = XmpPacketParse(cells.OrEmpty(text)) else fault { return .Err(fault) }
+    const packet = got2.Clone()
+    if !HasSettings(packet) {
+        return .Err(values.NewFault("GLib.IOError.INVALID_DATA", i18n.TrIn("singularity-photos", "This file has no develop settings")))
+    }
+    var groups = cells.NullList<String>()
+    const params = CrsMappingRead(packet, &groups)
+    var name = cells.Or(packet.GetLangAlt(XmpPacketNsCrs(), "Name"), cells.Or(packet.GetSimple(XmpPacketNsCrs(), "PresetName"), ""))
+    if name == "" {
+        name = cells.Or(file.GetBasename(), i18n.TrIn("singularity-photos", "Imported Preset"))
+        if strings.EndsWith(values.Down(name), ".xmp") {
+            name = cells.Substring(name, 0, cells.Length(name) - 4)
+        }
+    }
+    const group = cells.Or(packet.GetLangAlt(XmpPacketNsCrs(), "Group"), i18n.TrIn("singularity-photos", "Imported"))
+    const got3 = SaveUser(name, group, params, groups) else fault { return .Err(fault) }
+    return .Ok(got3.Clone())
+}
+
+fn DevelopPresetsApply(target EditParams, preset DevelopPreset, amount f64) void {
+    if amount >= 1.0 - 1e-9 {
+        Transfer(preset.Params(), target, preset.Groups())
+        return
+    }
+    const mixed = target.Copy()
+    Transfer(preset.Params(), mixed, preset.Groups())
+    for i in range(0, AdjustmentCount(), 1) {
+        const a = target.Values().At(i)
+        const b = mixed.Values().At(i)
+        target.Values().Set(i, a + (b - a) * amount)
+    }
+    for k in DevelopSettingsKeys().Items() {
+        const a = target.Develop().Get(k.Name)
+        const b = mixed.Develop().Get(k.Name)
+        if numeric.Abs(a - b) > 1e-12 {
+            target.Develop().Set(k.Name, a + (b - a) * amount)
+        }
+    }
+    if amount >= 0.5 {
+        const table = mixed.Develop().Strings()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            target.Develop().Strings().Set(strings.Copy(key), strings.Copy(entry))
+        }
+        const table2 = mixed.Develop().Curves()
+        for key2 in table2.Keys().Items() {
+            const entry2 = table2.At(key2)
+            target.Develop().Curves().Set(strings.Copy(key2), entry2.Copy())
+        }
+        target.SetFilter(mixed.Filter())
+    }
+}
+
+@threadlocal
+var groupsKept cells.List<String> = cells.TextsOf(["light", "presence", "color", "curve", "hsl", "grading", "detail", "optics", "geometry", "effects", "calibration", "masks", "spots", "crop"])
+
+fn Groups() cells.List<String> { groupsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var storedKept EditParams = NoEditParams()
+
+fn Stored() EditParams { storedKept.With(fn(value EditParams) EditParams { value.Clone() }) }
+
+fn SetStored(fresh EditParams) void {
+    storedKept.Edit(fn(&value EditParams) void capture(fresh) { value = fresh.Clone() })
+}
+
+@threadlocal
+var storedGroupsKept cells.List<String> = cells.NullList<String>()
+
+fn StoredGroups() cells.List<String> { storedGroupsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn SetStoredGroups(fresh cells.List<String>) void {
+    storedGroupsKept.Edit(fn(&value cells.List<String>) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn SettingsClipboardLabel(group String) String {
+    if group == "light" return i18n.TrIn("singularity-photos", "Light")
+    if group == "presence" return i18n.TrIn("singularity-photos", "Presence")
+    if group == "color" return i18n.TrIn("singularity-photos", "White Balance and Treatment")
+    if group == "curve" return i18n.TrIn("singularity-photos", "Tone Curve")
+    if group == "hsl" return i18n.TrIn("singularity-photos", "Color Mixer")
+    if group == "grading" return i18n.TrIn("singularity-photos", "Color Grading")
+    if group == "detail" return i18n.TrIn("singularity-photos", "Detail")
+    if group == "optics" return i18n.TrIn("singularity-photos", "Lens Corrections")
+    if group == "geometry" return i18n.TrIn("singularity-photos", "Geometry")
+    if group == "effects" return i18n.TrIn("singularity-photos", "Effects")
+    if group == "calibration" return i18n.TrIn("singularity-photos", "Calibration")
+    if group == "masks" return i18n.TrIn("singularity-photos", "Masks")
+    if group == "spots" return i18n.TrIn("singularity-photos", "Spot Removal")
+    return i18n.TrIn("singularity-photos", "Crop and Orientation")
+}
+
+fn Copy(source EditParams, groups cells.List<String>) void {
+    SetStored(source.Copy())
+    SetStoredGroups(groups.Copy())
+}
+
+fn HasContent() bool {
+    return !Stored().IsNull()
+}
+
+fn Paste(target EditParams) void {
+    if Stored().IsNull() return
+    const found = StoredGroups()
+    Transfer(Stored(), target, found.Clone() if !found.IsNull() else Groups())
+}
+
+fn GroupOf(target String) String {
+    const key = cells.Substring(target, 4, -1) if strings.StartsWith(target, "adj:") || strings.StartsWith(target, "dev:") else strings.Copy(target)
+    if key == "exposure" || key == "contrast" || key == "highlights" || key == "shadows" || key == "whites" || key == "blacks" || key == "brightness" {
+        return "light"
+    }
+    if key == "texture" || key == "clarity" || key == "dehaze" || key == "vibrance" || key == "saturation" {
+        return "presence"
+    }
+    if key == "warmth" || key == "tint" return "color"
+    if key == "sharpness" return "detail"
+    if key == "vignette" return "effects"
+    if strings.StartsWith(key, "wb.") || key == "treatment" || key == "profile" || key == "camera.profile" || key == "lut" || strings.StartsWith(key, "profile.") || strings.StartsWith(key, "lut.") return "color"
+    if strings.StartsWith(key, "tone.") || strings.StartsWith(key, "curve") return "curve"
+    if strings.StartsWith(key, "hsl.") || strings.StartsWith(key, "bw.") return "hsl"
+    if strings.StartsWith(key, "grading.") return "grading"
+    if strings.StartsWith(key, "detail.") return "detail"
+    if strings.StartsWith(key, "lens.") return "optics"
+    if strings.StartsWith(key, "transform.") || strings.StartsWith(key, "upright") return "geometry"
+    if strings.StartsWith(key, "effects.") return "effects"
+    if strings.StartsWith(key, "calibration.") return "calibration"
+    return "other"
+}
+
+fn Has(groups cells.List<String>, g String) bool {
+    for x in groups.Items() {
+        if x == g return true
+    }
+    return false
+}
+
+fn Transfer(source EditParams, target EditParams, groups cells.List<String>) void {
+    for i in range(0, AdjustmentCount(), 1) {
+        if Has(groups, GroupOf(AdjustmentOf(i).Key())) {
+            target.Values().Set(i, source.Values().At(i))
+        }
+    }
+    for k in DevelopSettingsKeys().Items() {
+        if Has(groups, GroupOf(k.Name)) {
+            target.Develop().Set(k.Name, source.Develop().Get(k.Name))
+        }
+    }
+    for key in cells.TextsOf(["wb.mode", "treatment", "profile", "camera.profile", "lut", "upright", "upright.guides", "lens.profile.id"]).Items() {
+        if Has(groups, GroupOf(key)) {
+            target.Develop().SetString(key, .Some(source.Develop().GetString(key, "")))
+        }
+    }
+    if Has(groups, "curve") {
+        target.Develop().Curves().Clear()
+        const table = source.Develop().Curves()
+        for key2 in table.Keys().Items() {
+            const entry = table.At(key2)
+            target.Develop().Curves().Set(strings.Copy(key2), entry.Copy())
+        }
+    }
+    if Has(groups, "color") {
+        target.SetFilter(source.Filter())
+    }
+    if Has(groups, "light") {
+        target.SetBlackPoint(source.BlackPoint())
+        target.SetWhitePoint(source.WhitePoint())
+    }
+    if Has(groups, "masks") {
+        target.Locals().Clear()
+        for l in source.Locals().Items() {
+            target.Locals().Add(l.Copy())
+        }
+    }
+    if Has(groups, "spots") {
+        target.Spots().Clear()
+        for s in source.Spots().Items() {
+            target.Spots().Add(s.Copy())
+        }
+    }
+    if Has(groups, "crop") {
+        target.SetQuarterTurns(source.QuarterTurns())
+        target.SetFlip(source.Flip())
+        target.SetStraighten(source.Straighten())
+        target.SetCrop(source.CropX(), source.CropY(), source.CropW(), source.CropH())
+    }
+}

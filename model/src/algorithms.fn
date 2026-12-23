@@ -1,0 +1,197 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.imaging
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+
+struct progressBook {
+    next u64
+    open cells.Map<u64, MergeProgress>
+}
+
+fn copyProgress(value MergeProgress) MergeProgress { value.Clone() }
+
+@threadlocal
+var progresses progressBook = progressBook {
+    next = 1
+    open = cells.NewMap<u64, MergeProgress>(fn(value u64) u64 { value }, fn(left u64, right u64) bool { left == right }, fn(value u64) u64 { value }, copyProgress)
+}
+
+/// Tells on the interface thread how far work on another thread is.
+struct progressLine {
+    id u64
+    dispatcher sit.UiDispatcher
+
+    fn tell(self, fraction f64, stage String) void {
+        const id = self.id
+        const words = stage + ""
+        self.dispatcher.Post(fn() void capture(id, fraction, $words) { reportProgress(id, fraction, words) })
+    }
+}
+
+fn reportProgress(id u64, fraction f64, stage String) void {
+    const found = progresses.With(fn(book progressBook) Option<MergeProgress> capture(id) { book.open.Get(id) })
+    const progress = found else { return }
+    if !progress.IsNull() { progress.Call(fraction, stage) }
+}
+
+/// Runs a merge away from the interface while its progress reaches the caller.
+fn merged($images engine.ImageList, progress MergeProgress, $work transferable fn(engine.ImageList, progressLine) Result<imaging.FloatImage, engine.PhotoError>) Result<rasters.FloatImage, values.Fault> {
+    const shown = progress.Clone()
+    const id = progresses.Edit(fn(&book progressBook) u64 capture(shown) {
+        const id = book.next
+        book.next += 1
+        book.open.Set(id, shown.Clone())
+        id
+    })
+    const line = progressLine { id = id dispatcher = sit.GetUiDispatcher() }
+    const made = heavy<Result<imaging.FloatImage, engine.PhotoError>>(fn() Result<imaging.FloatImage, engine.PhotoError> capture($images, $line, $work) { work(images, line) })
+    progresses.Edit(fn(&book progressBook) void capture(id) { discard book.open.Unset(id) })
+    imageResult(made)
+}
+
+/// Joins photos focused at different distances into one that is sharp everywhere.
+fn FocusStackMerge(images cells.List<rasters.FloatImage>, progress MergeProgress) Result<rasters.FloatImage, values.Fault> {
+    merged(imagesOf(images), progress, fn(list engine.ImageList, line progressLine) Result<imaging.FloatImage, engine.PhotoError> {
+        engine.MergeFocus(list, fn(fraction f64, stage String) void capture(line) { line.tell(fraction, stage) })
+    })
+}
+
+/// Joins exposures of one scene into a picture with all of their light.
+fn HdrMerge(images cells.List<rasters.FloatImage>, evs samples.Doubles, progress MergeProgress) Result<rasters.FloatImage, values.Fault> {
+    const steps = numbersOf(evs)
+    merged(imagesOf(images), progress, fn(list engine.ImageList, line progressLine) Result<imaging.FloatImage, engine.PhotoError> capture($steps) {
+        engine.MergeHdr(list, steps, fn(fraction f64, stage String) void capture(line) { line.tell(fraction, stage) })
+    })
+}
+
+/// Joins overlapping photos into a panorama.
+fn Stitch(images cells.List<rasters.FloatImage>, projection String, progress MergeProgress) Result<rasters.FloatImage, values.Fault> {
+    const name = projection + ""
+    merged(imagesOf(images), progress, fn(list engine.ImageList, line progressLine) Result<imaging.FloatImage, engine.PhotoError> capture($name) {
+        engine.StitchPanorama(list, name, fn(fraction f64, stage String) void capture(line) { line.tell(fraction, stage) })
+    })
+}
+
+fn Sharpness(img rasters.FloatImage) samples.Singles { rasters.SinglesOf(engine.Sharpness(img.Image())) }
+
+/// Makes a photo larger while keeping its edges sharp.
+fn Upscale(img rasters.FloatImage, factor i32) rasters.FloatImage {
+    const image = img.Image()
+    rasters.FloatImageOf(heavy<imaging.FloatImage>(fn() imaging.FloatImage capture($image, factor) { engine.Upscale(image, factor) }))
+}
+
+/// Finds the faces of a photo.
+fn Detect(img rasters.FloatImage) cells.List<FaceBox> {
+    const image = img.Image()
+    const found = heavy<engine.FaceList>(fn() engine.FaceList capture($image) { engine.DetectFaces(image) })
+    const made = cells.NewList<FaceBox>(fn(value FaceBox) FaceBox { value }, fn(_left FaceBox, _right FaceBox) bool { false })
+    for at in range(0, found.Len(), 1) {
+        const face = found.At(at)
+        made.Add(FaceBox { X = face.X Y = face.Y Width = face.Width Height = face.Height Score = face.Score })
+    }
+    made
+}
+
+/// Returns the numbers that tell one face from another.
+fn Descriptor(img rasters.FloatImage, face FaceBox) samples.Singles {
+    const image = img.Image()
+    const box = engine.FaceBox { X = face.X Y = face.Y Width = face.Width Height = face.Height Score = face.Score }
+    rasters.SinglesOf(heavy<numeric.Floats>(fn() numeric.Floats capture($image, box) { engine.FaceDescriptor(image, box) }))
+}
+
+/// Groups faces that look alike; each number is the group of the face at its place.
+fn Cluster(descriptors cells.List<samples.Singles>, threshold f64) cells.List<i32> {
+    var signatures = engine.NewFaceSignatures()
+    for item in descriptors.Items() { signatures.Add(floatsOf(item)) }
+    const groups = heavy<numeric.Ints>(fn() numeric.Ints capture($signatures, threshold) { engine.ClusterFaces(signatures, threshold) })
+    const made = cells.Ints()
+    for at in range(0, groups.Len(), 1) { made.Add(groups.At(at)) }
+    made
+}
+
+/// Fills a region from the picture around it.
+fn FillRegion(img rasters.FloatImage, mask samples.Singles) void {
+    const image = img.Image()
+    const region = floatsOf(mask)
+    const made = heavy<imaging.FloatImage>(fn() imaging.FloatImage capture($image, $region) {
+        var changed = image.Share()
+        engine.FillRegion(&changed, region)
+        changed
+    })
+    img.SetData(rasters.SinglesOf(made.Data))
+}
+
+/// Repairs a region with the texture found at a distance and the light around it.
+fn HealRegion(img rasters.FloatImage, mask samples.Singles, dx i32, dy i32) void {
+    const image = img.Image()
+    const region = floatsOf(mask)
+    const made = heavy<imaging.FloatImage>(fn() imaging.FloatImage capture($image, $region, dx, dy) {
+        var changed = image.Share()
+        engine.HealRegion(&changed, region, engine.Shift { X = dx Y = dy })
+        changed
+    })
+    img.SetData(rasters.SinglesOf(made.Data))
+}
+
+fn plainSpot(spot SpotEdit) engine.SpotEdit {
+    var made = engine.NewSpotEdit()
+    made.Mode = spot.Mode()
+    made.X = spot.X()
+    made.Y = spot.Y()
+    made.SourceX = spot.SourceX()
+    made.SourceY = spot.SourceY()
+    made.Radius = spot.Radius()
+    made.Feather = spot.Feather()
+    made.Opacity = spot.Opacity()
+    made.AutoSource = spot.AutoSource()
+    made
+}
+
+/// Finds where the texture that repairs a spot comes from and keeps it in the spot.
+fn FindSource(img rasters.FloatImage, spot SpotEdit) void {
+    const image = img.Image()
+    const before = plainSpot(spot)
+    const after = heavy<engine.SpotEdit>(fn() engine.SpotEdit capture($image, $before) {
+        var changed = before.Clone()
+        engine.FindSpotSource(image, &changed)
+        changed
+    })
+    spot.SetSourceX(after.SourceX)
+    spot.SetSourceY(after.SourceY)
+}
+
+/// Repairs a spot of a picture.
+fn Spot(img rasters.FloatImage, spot SpotEdit) void {
+    var plain = plainSpot(spot)
+    changeImage(img, fn(&image imaging.FloatImage) void capture(&plain) { engine.RepairSpot(&image, &plain) })
+    spot.SetSourceX(plain.SourceX)
+    spot.SetSourceY(plain.SourceY)
+}
+
+/// Returns where the sky is.
+fn Sky(img rasters.FloatImage) samples.Singles {
+    const image = img.Image()
+    rasters.SinglesOf(heavy<numeric.Floats>(fn() numeric.Floats capture($image) { engine.SkyMask(image) }))
+}
+
+/// Returns where the subject of a photo is.
+fn Subject(img rasters.FloatImage) samples.Singles {
+    const image = img.Image()
+    rasters.SinglesOf(heavy<numeric.Floats>(fn() numeric.Floats capture($image) { engine.SubjectMask(image) }))
+}
+
+/// Finds the tilt that makes the lines of a photo straight.
+fn Solve(img rasters.FloatImage, mode String, &vertical f64, &horizontal f64, &rotate f64) void {
+    const image = img.Image()
+    const how = mode + ""
+    const found = heavy<engine.Perspective>(fn() engine.Perspective capture($image, $how) { engine.SolveUpright(image, how) })
+    vertical = found.Vertical
+    horizontal = found.Horizontal
+    rotate = found.Rotate
+}

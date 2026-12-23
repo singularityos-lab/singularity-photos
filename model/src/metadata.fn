@@ -1,0 +1,453 @@
+package photos.model
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import std.format
+import std.text as strings
+
+struct photoMetadataData {
+    make String
+    model String
+    lens String
+    software String
+    serial String
+    focalLength f64
+    focalLength35 f64
+    aperture f64
+    exposureTime f64
+    iso i32
+    exposureBias f64
+    flashFired bool
+    dateTaken platform.DateTime
+    width i32
+    height i32
+    orientation i32
+    hasGps bool
+    latitude f64
+    longitude f64
+    altitude f64
+    title String
+    caption String
+    headline String
+    creator String
+    copyright String
+    credit String
+    location String
+    city String
+    stateValue String
+    country String
+    countryCode String
+    keywords cells.List<String>
+    hierarchicalKeywords cells.List<String>
+    rating i32
+    label String
+}
+
+struct PhotoMetadata implements cells.Handle<PhotoMetadata> {
+    cell cells.Cell<photoMetadataData>
+
+    fn Clone(self) PhotoMetadata { PhotoMetadata { cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoMetadata) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Make(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.make) }) }
+
+    fn SetMake(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.make = strings.Copy(value) }) }
+
+    fn Model(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.model) }) }
+
+    fn SetModel(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.model = strings.Copy(value) }) }
+
+    fn Lens(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.lens) }) }
+
+    fn SetLens(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.lens = strings.Copy(value) }) }
+
+    fn Software(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.software) }) }
+
+    fn SetSoftware(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.software = strings.Copy(value) }) }
+
+    fn Serial(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.serial) }) }
+
+    fn SetSerial(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.serial = strings.Copy(value) }) }
+
+    fn FocalLength(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.focalLength }) }
+
+    fn SetFocalLength(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.focalLength = value }) }
+
+    fn FocalLength35(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.focalLength35 }) }
+
+    fn SetFocalLength35(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.focalLength35 = value }) }
+
+    fn Aperture(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.aperture }) }
+
+    fn SetAperture(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.aperture = value }) }
+
+    fn ExposureTime(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.exposureTime }) }
+
+    fn SetExposureTime(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.exposureTime = value }) }
+
+    fn Iso(self) i32 { cells.Read(self.cell, fn(data photoMetadataData) i32 { data.iso }) }
+
+    fn SetIso(self, value i32) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.iso = value }) }
+
+    fn ExposureBias(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.exposureBias }) }
+
+    fn SetExposureBias(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.exposureBias = value }) }
+
+    fn FlashFired(self) bool { cells.Read(self.cell, fn(data photoMetadataData) bool { data.flashFired }) }
+
+    fn SetFlashFired(self, value bool) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.flashFired = value }) }
+
+    fn DateTaken(self) platform.DateTime { cells.Read(self.cell, fn(data photoMetadataData) platform.DateTime { data.dateTaken.Clone() }) }
+
+    fn SetDateTaken(self, value platform.DateTime) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.dateTaken = value.Clone() }) }
+
+    fn Width(self) i32 { cells.Read(self.cell, fn(data photoMetadataData) i32 { data.width }) }
+
+    fn SetWidth(self, value i32) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.width = value }) }
+
+    fn Height(self) i32 { cells.Read(self.cell, fn(data photoMetadataData) i32 { data.height }) }
+
+    fn SetHeight(self, value i32) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.height = value }) }
+
+    fn Orientation(self) i32 { cells.Read(self.cell, fn(data photoMetadataData) i32 { data.orientation }) }
+
+    fn SetOrientation(self, value i32) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.orientation = value }) }
+
+    fn HasGps(self) bool { cells.Read(self.cell, fn(data photoMetadataData) bool { data.hasGps }) }
+
+    fn SetHasGps(self, value bool) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.hasGps = value }) }
+
+    fn Latitude(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.latitude }) }
+
+    fn SetLatitude(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.latitude = value }) }
+
+    fn Longitude(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.longitude }) }
+
+    fn SetLongitude(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.longitude = value }) }
+
+    fn Altitude(self) f64 { cells.Read(self.cell, fn(data photoMetadataData) f64 { data.altitude }) }
+
+    fn SetAltitude(self, value f64) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.altitude = value }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Caption(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.caption) }) }
+
+    fn SetCaption(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.caption = strings.Copy(value) }) }
+
+    fn Headline(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.headline) }) }
+
+    fn SetHeadline(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.headline = strings.Copy(value) }) }
+
+    fn Creator(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.creator) }) }
+
+    fn SetCreator(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.creator = strings.Copy(value) }) }
+
+    fn Copyright(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.copyright) }) }
+
+    fn SetCopyright(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.copyright = strings.Copy(value) }) }
+
+    fn Credit(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.credit) }) }
+
+    fn SetCredit(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.credit = strings.Copy(value) }) }
+
+    fn Location(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.location) }) }
+
+    fn SetLocation(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.location = strings.Copy(value) }) }
+
+    fn City(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.city) }) }
+
+    fn SetCity(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.city = strings.Copy(value) }) }
+
+    fn State(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.stateValue) }) }
+
+    fn SetState(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.stateValue = strings.Copy(value) }) }
+
+    fn Country(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.country) }) }
+
+    fn SetCountry(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.country = strings.Copy(value) }) }
+
+    fn CountryCode(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.countryCode) }) }
+
+    fn SetCountryCode(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.countryCode = strings.Copy(value) }) }
+
+    fn Keywords(self) cells.List<String> { cells.Read(self.cell, fn(data photoMetadataData) cells.List<String> { data.keywords.Clone() }) }
+
+    fn SetKeywords(self, value cells.List<String>) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.keywords = value.Clone() }) }
+
+    fn HierarchicalKeywords(self) cells.List<String> { cells.Read(self.cell, fn(data photoMetadataData) cells.List<String> { data.hierarchicalKeywords.Clone() }) }
+
+    fn SetHierarchicalKeywords(self, value cells.List<String>) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.hierarchicalKeywords = value.Clone() }) }
+
+    fn Rating(self) i32 { cells.Read(self.cell, fn(data photoMetadataData) i32 { data.rating }) }
+
+    fn SetRating(self, value i32) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.rating = value }) }
+
+    fn Label(self) String { cells.Read(self.cell, fn(data photoMetadataData) String { strings.Copy(data.label) }) }
+
+    fn SetLabel(self, value String) void { self.cell.Edit(fn(&data photoMetadataData) void capture(value) { data.label = strings.Copy(value) }) }
+
+    fn Copy(self) PhotoMetadata {
+        const m = NewPhotoMetadata()
+        m.SetMake(self.Make())
+        m.SetModel(self.Model())
+        m.SetLens(self.Lens())
+        m.SetSoftware(self.Software())
+        m.SetSerial(self.Serial())
+        m.SetFocalLength(self.FocalLength())
+        m.SetFocalLength35(self.FocalLength35())
+        m.SetAperture(self.Aperture())
+        m.SetExposureTime(self.ExposureTime())
+        m.SetIso(self.Iso())
+        m.SetExposureBias(self.ExposureBias())
+        m.SetFlashFired(self.FlashFired())
+        m.SetDateTaken(self.DateTaken())
+        m.SetWidth(self.Width())
+        m.SetHeight(self.Height())
+        m.SetOrientation(self.Orientation())
+        m.SetHasGps(self.HasGps())
+        m.SetLatitude(self.Latitude())
+        m.SetLongitude(self.Longitude())
+        m.SetAltitude(self.Altitude())
+        m.SetTitle(self.Title())
+        m.SetCaption(self.Caption())
+        m.SetHeadline(self.Headline())
+        m.SetCreator(self.Creator())
+        m.SetCopyright(self.Copyright())
+        m.SetCredit(self.Credit())
+        m.SetLocation(self.Location())
+        m.SetCity(self.City())
+        m.SetState(self.State())
+        m.SetCountry(self.Country())
+        m.SetCountryCode(self.CountryCode())
+        m.SetKeywords(self.Keywords().Copy())
+        m.SetHierarchicalKeywords(self.HierarchicalKeywords().Copy())
+        m.SetRating(self.Rating())
+        m.SetLabel(self.Label())
+        return m
+    }
+
+    fn ExposureLabel(self) String {
+        if self.ExposureTime() <= 0.0 return ""
+        if self.ExposureTime() >= 1.0 return values.General(self.ExposureTime(), 6) + "s"
+        return "1/" + format.I32(values.IntOfF64(numeric.Round(1.0 / self.ExposureTime()))) + "s"
+    }
+
+    fn Summary(self) String {
+        const parts = cells.Texts()
+        if self.Aperture() > 0.0 {
+            parts.Add("f/" + values.Fixed(self.Aperture(), 1))
+        }
+        const e = self.ExposureLabel()
+        if e != "" {
+            parts.Add(strings.Copy(e))
+        }
+        if self.Iso() > 0 {
+            parts.Add("ISO " + format.I32(self.Iso()))
+        }
+        if self.FocalLength() > 0.0 {
+            parts.Add(format.I32(values.IntOfF64(numeric.Round(self.FocalLength()))) + " mm")
+        }
+        return cells.Join(" · ", parts.Copy())
+    }
+
+    fn CameraLabel(self) String {
+        const mk = cells.Strip(self.Make())
+        const md = cells.Strip(self.Model())
+        if mk != "" && strings.StartsWith(values.Down(md), values.Down(mk)) return md
+        return cells.Strip(mk + " " + md)
+    }
+
+    fn ToJson(self) jsondoc.Node {
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        writeText(b, "make", self.Make())
+        writeText(b, "model", self.Model())
+        writeText(b, "lens", self.Lens())
+        writeText(b, "software", self.Software())
+        writeText(b, "serial", self.Serial())
+        writeReal(b, "focal-length", self.FocalLength())
+        writeReal(b, "focal-length-35", self.FocalLength35())
+        writeReal(b, "aperture", self.Aperture())
+        writeReal(b, "exposure-time", self.ExposureTime())
+        writeInt(b, "iso", self.Iso())
+        writeReal(b, "exposure-bias", self.ExposureBias())
+        writeFlag(b, "flash-fired", self.FlashFired())
+        writeDate(b, "date-taken", self.DateTaken())
+        writeInt(b, "width", self.Width())
+        writeInt(b, "height", self.Height())
+        writeInt(b, "orientation", self.Orientation())
+        writeFlag(b, "has-gps", self.HasGps())
+        writeReal(b, "latitude", self.Latitude())
+        writeReal(b, "longitude", self.Longitude())
+        writeReal(b, "altitude", self.Altitude())
+        writeText(b, "title", self.Title())
+        writeText(b, "caption", self.Caption())
+        writeText(b, "headline", self.Headline())
+        writeText(b, "creator", self.Creator())
+        writeText(b, "copyright", self.Copyright())
+        writeText(b, "credit", self.Credit())
+        writeText(b, "location", self.Location())
+        writeText(b, "city", self.City())
+        writeText(b, "state", self.State())
+        writeText(b, "country", self.Country())
+        writeText(b, "country-code", self.CountryCode())
+        writeTexts(b, "keywords", self.Keywords())
+        writeTexts(b, "hierarchical-keywords", self.HierarchicalKeywords())
+        writeInt(b, "rating", self.Rating())
+        writeText(b, "label", self.Label())
+        b.EndObject()
+        return b.GetRoot()
+    }
+}
+
+fn NoPhotoMetadata() PhotoMetadata { PhotoMetadata { cell = cells.NullCell<photoMetadataData>() } }
+
+fn photoMetadataFields() photoMetadataData {
+
+    photoMetadataData {
+        make = ""
+        model = ""
+        lens = ""
+        software = ""
+        serial = ""
+        focalLength = 0.0
+        focalLength35 = 0.0
+        aperture = 0.0
+        exposureTime = 0.0
+        iso = 0
+        exposureBias = 0.0
+        flashFired = false
+        dateTaken = platform.NoDateTime()
+        width = 0
+        height = 0
+        orientation = 1
+        hasGps = false
+        latitude = 0.0
+        longitude = 0.0
+        altitude = 0.0
+        title = ""
+        caption = ""
+        headline = ""
+        creator = ""
+        copyright = ""
+        credit = ""
+        location = ""
+        city = ""
+        stateValue = ""
+        country = ""
+        countryCode = ""
+        keywords = cells.Texts()
+        hierarchicalKeywords = cells.Texts()
+        rating = 0
+        label = ""
+    }
+}
+
+fn freshPhotoMetadata() PhotoMetadata {
+
+    PhotoMetadata { cell = cells.NewCell(photoMetadataFields()) }
+}
+
+fn NewPhotoMetadata() PhotoMetadata {
+    const made = freshPhotoMetadata()
+    made
+}
+
+fn PhotoMetadataFromJson(node jsondoc.Node) PhotoMetadata {
+    const m = NewPhotoMetadata()
+    if node.GetNodeType() != jsondoc.NodeType.Object return m
+    const o = node.GetObject()
+    if o.HasMember("make") { m.SetMake(cells.Or(o.GetMember("make").GetString(), "")) }
+    if o.HasMember("model") { m.SetModel(cells.Or(o.GetMember("model").GetString(), "")) }
+    if o.HasMember("lens") { m.SetLens(cells.Or(o.GetMember("lens").GetString(), "")) }
+    if o.HasMember("software") { m.SetSoftware(cells.Or(o.GetMember("software").GetString(), "")) }
+    if o.HasMember("serial") { m.SetSerial(cells.Or(o.GetMember("serial").GetString(), "")) }
+    if o.HasMember("focal-length") { m.SetFocalLength(o.GetMember("focal-length").GetDouble()) }
+    if o.HasMember("focal-length-35") { m.SetFocalLength35(o.GetMember("focal-length-35").GetDouble()) }
+    if o.HasMember("aperture") { m.SetAperture(o.GetMember("aperture").GetDouble()) }
+    if o.HasMember("exposure-time") { m.SetExposureTime(o.GetMember("exposure-time").GetDouble()) }
+    if o.HasMember("iso") { m.SetIso(values.IntOfI64(o.GetMember("iso").GetInt())) }
+    if o.HasMember("exposure-bias") { m.SetExposureBias(o.GetMember("exposure-bias").GetDouble()) }
+    if o.HasMember("flash-fired") { m.SetFlashFired(o.GetMember("flash-fired").GetBoolean()) }
+    if o.HasMember("date-taken") {
+        const date = platform.DateTimeFromIso8601(cells.Or(o.GetMember("date-taken").GetString(), ""), platform.TimeZoneLocal())
+        if !date.IsNull() { m.SetDateTaken(date) }
+    }
+    if o.HasMember("width") { m.SetWidth(values.IntOfI64(o.GetMember("width").GetInt())) }
+    if o.HasMember("height") { m.SetHeight(values.IntOfI64(o.GetMember("height").GetInt())) }
+    if o.HasMember("orientation") { m.SetOrientation(values.IntOfI64(o.GetMember("orientation").GetInt())) }
+    if o.HasMember("has-gps") { m.SetHasGps(o.GetMember("has-gps").GetBoolean()) }
+    if o.HasMember("latitude") { m.SetLatitude(o.GetMember("latitude").GetDouble()) }
+    if o.HasMember("longitude") { m.SetLongitude(o.GetMember("longitude").GetDouble()) }
+    if o.HasMember("altitude") { m.SetAltitude(o.GetMember("altitude").GetDouble()) }
+    if o.HasMember("title") { m.SetTitle(cells.Or(o.GetMember("title").GetString(), "")) }
+    if o.HasMember("caption") { m.SetCaption(cells.Or(o.GetMember("caption").GetString(), "")) }
+    if o.HasMember("headline") { m.SetHeadline(cells.Or(o.GetMember("headline").GetString(), "")) }
+    if o.HasMember("creator") { m.SetCreator(cells.Or(o.GetMember("creator").GetString(), "")) }
+    if o.HasMember("copyright") { m.SetCopyright(cells.Or(o.GetMember("copyright").GetString(), "")) }
+    if o.HasMember("credit") { m.SetCredit(cells.Or(o.GetMember("credit").GetString(), "")) }
+    if o.HasMember("location") { m.SetLocation(cells.Or(o.GetMember("location").GetString(), "")) }
+    if o.HasMember("city") { m.SetCity(cells.Or(o.GetMember("city").GetString(), "")) }
+    if o.HasMember("state") { m.SetState(cells.Or(o.GetMember("state").GetString(), "")) }
+    if o.HasMember("country") { m.SetCountry(cells.Or(o.GetMember("country").GetString(), "")) }
+    if o.HasMember("country-code") { m.SetCountryCode(cells.Or(o.GetMember("country-code").GetString(), "")) }
+    if o.HasMember("keywords") { m.SetKeywords(readTexts(o.GetMember("keywords"))) }
+    if o.HasMember("hierarchical-keywords") { m.SetHierarchicalKeywords(readTexts(o.GetMember("hierarchical-keywords"))) }
+    if o.HasMember("rating") { m.SetRating(values.IntOfI64(o.GetMember("rating").GetInt())) }
+    if o.HasMember("label") { m.SetLabel(cells.Or(o.GetMember("label").GetString(), "")) }
+    return m
+}
+
+fn writeText(b jsondoc.Builder, name String, value String) void {
+    if value == "" return
+    b.SetMemberName(name)
+    b.AddStringValue(value)
+}
+
+fn writeReal(b jsondoc.Builder, name String, value f64) void {
+    if value == 0.0 return
+    b.SetMemberName(name)
+    b.AddDoubleValue(value)
+}
+
+fn writeInt(b jsondoc.Builder, name String, value i32) void {
+    b.SetMemberName(name)
+    b.AddIntValue(i64.From(value))
+}
+
+fn writeFlag(b jsondoc.Builder, name String, value bool) void {
+    b.SetMemberName(name)
+    b.AddBooleanValue(value)
+}
+
+fn writeTexts(b jsondoc.Builder, name String, value cells.List<String>) void {
+    if value.IsNull() || value.Size() == 0 return
+    b.SetMemberName(name)
+    b.BeginArray()
+    for item in value.Items() { b.AddStringValue(item) }
+    b.EndArray()
+}
+
+fn writeDate(b jsondoc.Builder, name String, value platform.DateTime) void {
+    if value.IsNull() return
+    b.SetMemberName(name)
+    b.AddStringValue(value.FormatIso8601())
+}
+
+fn readTexts(node jsondoc.Node) cells.List<String> {
+    const made = cells.Texts()
+    const items = node.GetArray()
+    for at in range(0, values.IntOfU32(items.GetLength()), 1) { made.Add(cells.OrEmpty(items.GetElement(values.UintOfI32(at)).GetString())) }
+    made
+}

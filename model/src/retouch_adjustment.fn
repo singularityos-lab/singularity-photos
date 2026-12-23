@@ -1,0 +1,369 @@
+package photos.model
+
+import photos.engine
+import sinty.cells
+import sinty.imaging
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import std.text as strings
+
+
+
+
+
+
+struct retouchAdjustmentData {
+    kind String
+    values cells.Map<String, f64>
+    curves cells.List<CurvePoints>
+    develop EditParams
+}
+
+struct RetouchAdjustment implements cells.Handle<RetouchAdjustment> {
+    cell cells.Cell<retouchAdjustmentData>
+
+    fn Clone(self) RetouchAdjustment { RetouchAdjustment { cell = self.cell.Clone() } }
+
+    fn Same(self, other RetouchAdjustment) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Kind(self) String { cells.Read(self.cell, fn(data retouchAdjustmentData) String { strings.Copy(data.kind) }) }
+
+    fn SetKind(self, value String) void { self.cell.Edit(fn(&data retouchAdjustmentData) void capture(value) { data.kind = strings.Copy(value) }) }
+
+    fn Values(self) cells.Map<String, f64> { cells.Read(self.cell, fn(data retouchAdjustmentData) cells.Map<String, f64> { data.values.Clone() }) }
+
+    fn SetValues(self, value cells.Map<String, f64>) void { self.cell.Edit(fn(&data retouchAdjustmentData) void capture(value) { data.values = value.Clone() }) }
+
+    fn Curves(self) cells.List<CurvePoints> { cells.Read(self.cell, fn(data retouchAdjustmentData) cells.List<CurvePoints> { data.curves.Clone() }) }
+
+    fn SetCurves(self, value cells.List<CurvePoints>) void { self.cell.Edit(fn(&data retouchAdjustmentData) void capture(value) { data.curves = value.Clone() }) }
+
+    fn Develop(self) EditParams { cells.Read(self.cell, fn(data retouchAdjustmentData) EditParams { data.develop.Clone() }) }
+
+    fn SetDevelop(self, value EditParams) void { self.cell.Edit(fn(&data retouchAdjustmentData) void capture(value) { data.develop = value.Clone() }) }
+
+    fn ValueOf(self, key String) f64 {
+        if self.Values().Has(key) return values.ValueOr<f64>(self.Values().Get(key), values.Gap())
+        var min = 0.0
+        var max = 0.0
+        var def = 0.0
+        RetouchAdjustmentRangeFor(key, &min, &max, &def)
+        return def
+    }
+
+    fn Put(self, key String, v f64) void {
+        var min = 0.0
+        var max = 0.0
+        var def = 0.0
+        RetouchAdjustmentRangeFor(key, &min, &max, &def)
+        self.Values().Set(strings.Copy(key), numeric.Clamp(v, min, max))
+    }
+
+    fn Copy(self) RetouchAdjustment {
+        const a = NewRetouchAdjustment(self.Kind())
+        const table = self.Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            a.Values().Set(strings.Copy(key), entry)
+        }
+        for i in range(0, 4, 1) {
+            a.Curves().Set(i, self.Curves().At(i).Copy())
+        }
+        a.SetDevelop(self.Develop().Copy())
+        return a
+    }
+
+    fn ToJson(self) String {
+        const b = jsondoc.NewBuilder()
+        b.BeginObject()
+        b.SetMemberName("kind")
+        b.AddStringValue(self.Kind())
+        b.SetMemberName("values")
+        b.BeginObject()
+        const table = self.Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            b.SetMemberName(key)
+            b.AddDoubleValue(entry)
+        }
+        b.EndObject()
+        b.SetMemberName("curves")
+        b.BeginArray()
+        for c in self.Curves().Items() {
+            c.Write(b)
+        }
+        b.EndArray()
+        if self.Kind() == "develop" {
+            b.SetMemberName("develop")
+            b.AddStringValue(self.Develop().ToJson(false))
+        }
+        b.EndObject()
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(b.GetRoot())
+        return gen.ToData()
+    }
+
+    fn ApplyEncoded(self, img rasters.FloatImage, x0 i32, y0 i32, w i32, h i32) void {
+        const plain = engine.ParseRetouchAdjustment(self.ToJson()) else { return }
+        if x0 == 0 && y0 == 0 && w == img.Width() && h == img.Height() {
+            changeImage(img, fn(&image imaging.FloatImage) void capture(plain) { plain.ApplyEncoded(&image) })
+            return
+        }
+        if w <= 0 || h <= 0 return
+        const part = img.Cropped(x0, y0, w, h)
+        changeImage(part, fn(&image imaging.FloatImage) void capture(plain) { plain.ApplyEncoded(&image) })
+        img.Paste(part, x0, y0)
+    }
+
+    fn Pixel(self, &r f64, &g f64, &b f64) void {
+        const plain = engine.ParseRetouchAdjustment(self.ToJson()) else { return }
+        const made = plain.Pixel(imaging.Rgba { R = r + 0.0 G = g + 0.0 B = b + 0.0 A = 1.0 })
+        r = made.R
+        g = made.G
+        b = made.B
+    }
+}
+
+fn NoRetouchAdjustment() RetouchAdjustment { RetouchAdjustment { cell = cells.NullCell<retouchAdjustmentData>() } }
+
+fn retouchAdjustmentFields() retouchAdjustmentData {
+    const items = cells.Handles<CurvePoints>()
+    items.Add(NewCurvePoints())
+    items.Add(NewCurvePoints())
+    items.Add(NewCurvePoints())
+    items.Add(NewCurvePoints())
+    retouchAdjustmentData {
+        kind = "levels"
+        values = cells.TextMap<f64>(fn(value f64) f64 { value }).Ordered(cells.CompareTexts)
+        curves = items.Clone()
+        develop = NewEditParams()
+    }
+}
+
+fn freshRetouchAdjustment() RetouchAdjustment {
+
+    RetouchAdjustment { cell = cells.NewCell(retouchAdjustmentFields()) }
+}
+
+fn NewRetouchAdjustment(kind String) RetouchAdjustment {
+    const made = freshRetouchAdjustment()
+    made.SetKind(strings.Copy(kind))
+    made
+}
+
+@threadlocal
+var retouchAdjustmentKindsKept cells.List<String> = cells.TextsOf(["levels", "curves", "hue-saturation", "exposure", "brightness-contrast", "black-white", "invert", "threshold", "develop"])
+
+fn RetouchAdjustmentKinds() cells.List<String> { retouchAdjustmentKindsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn RetouchAdjustmentLabelFor(kind String) String {
+    if kind == "levels" return i18n.TrIn("singularity-photos", "Levels")
+    if kind == "curves" return i18n.TrIn("singularity-photos", "Curves")
+    if kind == "hue-saturation" return i18n.TrIn("singularity-photos", "Hue/Saturation")
+    if kind == "exposure" return i18n.TrIn("singularity-photos", "Exposure")
+    if kind == "brightness-contrast" return i18n.TrIn("singularity-photos", "Brightness/Contrast")
+    if kind == "black-white" return i18n.TrIn("singularity-photos", "Black and White")
+    if kind == "invert" return i18n.TrIn("singularity-photos", "Invert")
+    if kind == "threshold" return i18n.TrIn("singularity-photos", "Threshold")
+    return i18n.TrIn("singularity-photos", "Develop")
+}
+
+fn RetouchAdjustmentKeysFor(kind String) cells.List<String> {
+    if kind == "levels" {
+        return cells.TextsOf(["input-black", "input-white", "gamma", "output-black", "output-white"])
+    }
+    if kind == "hue-saturation" return cells.TextsOf(["hue", "saturation", "lightness", "colorize"])
+    if kind == "exposure" return cells.TextsOf(["exposure", "offset", "gamma"])
+    if kind == "brightness-contrast" return cells.TextsOf(["brightness", "contrast"])
+    if kind == "black-white" {
+        return cells.TextsOf(["reds", "yellows", "greens", "cyans", "blues", "magentas"])
+    }
+    if kind == "threshold" return cells.TextsOf(["level"])
+    return cells.Texts()
+}
+
+fn RetouchAdjustmentKeyLabel(key String) String {
+    if key == "input-black" return i18n.TrIn("singularity-photos", "Input Black")
+    if key == "input-white" return i18n.TrIn("singularity-photos", "Input White")
+    if key == "gamma" return i18n.TrIn("singularity-photos", "Gamma")
+    if key == "output-black" return i18n.TrIn("singularity-photos", "Output Black")
+    if key == "output-white" return i18n.TrIn("singularity-photos", "Output White")
+    if key == "hue" return i18n.TrIn("singularity-photos", "Hue")
+    if key == "saturation" return i18n.TrIn("singularity-photos", "Saturation")
+    if key == "lightness" return i18n.TrIn("singularity-photos", "Lightness")
+    if key == "colorize" return i18n.TrIn("singularity-photos", "Colorize")
+    if key == "exposure" return i18n.TrIn("singularity-photos", "Exposure")
+    if key == "offset" return i18n.TrIn("singularity-photos", "Offset")
+    if key == "brightness" return i18n.TrIn("singularity-photos", "Brightness")
+    if key == "contrast" return i18n.TrIn("singularity-photos", "Contrast")
+    if key == "reds" return i18n.TrIn("singularity-photos", "Reds")
+    if key == "yellows" return i18n.TrIn("singularity-photos", "Yellows")
+    if key == "greens" return i18n.TrIn("singularity-photos", "Greens")
+    if key == "cyans" return i18n.TrIn("singularity-photos", "Cyans")
+    if key == "blues" return i18n.TrIn("singularity-photos", "Blues")
+    if key == "magentas" return i18n.TrIn("singularity-photos", "Magentas")
+    if key == "level" return i18n.TrIn("singularity-photos", "Level")
+    return strings.Copy(key)
+}
+
+fn RetouchAdjustmentRangeFor(key String, &min f64, &max f64, &def f64) void {
+    if key == "input-black" {
+        min = 0.0
+        max = 1.0
+        def = 0.0
+        return
+    }
+    if key == "input-white" {
+        min = 0.0
+        max = 1.0
+        def = 1.0
+        return
+    }
+    if key == "gamma" {
+        min = 0.1
+        max = 9.99
+        def = 1.0
+        return
+    }
+    if key == "output-black" {
+        min = 0.0
+        max = 1.0
+        def = 0.0
+        return
+    }
+    if key == "output-white" {
+        min = 0.0
+        max = 1.0
+        def = 1.0
+        return
+    }
+    if key == "hue" {
+        min = -180.0
+        max = 180.0
+        def = 0.0
+        return
+    }
+    if key == "saturation" {
+        min = -1.0
+        max = 1.0
+        def = 0.0
+        return
+    }
+    if key == "lightness" {
+        min = -1.0
+        max = 1.0
+        def = 0.0
+        return
+    }
+    if key == "colorize" {
+        min = 0.0
+        max = 1.0
+        def = 0.0
+        return
+    }
+    if key == "exposure" {
+        min = -5.0
+        max = 5.0
+        def = 0.0
+        return
+    }
+    if key == "offset" {
+        min = -0.5
+        max = 0.5
+        def = 0.0
+        return
+    }
+    if key == "brightness" {
+        min = -1.0
+        max = 1.0
+        def = 0.0
+        return
+    }
+    if key == "contrast" {
+        min = -1.0
+        max = 1.0
+        def = 0.0
+        return
+    }
+    if key == "reds" {
+        min = -2.0
+        max = 3.0
+        def = 0.4
+        return
+    }
+    if key == "yellows" {
+        min = -2.0
+        max = 3.0
+        def = 0.6
+        return
+    }
+    if key == "greens" {
+        min = -2.0
+        max = 3.0
+        def = 0.4
+        return
+    }
+    if key == "cyans" {
+        min = -2.0
+        max = 3.0
+        def = 0.6
+        return
+    }
+    if key == "blues" {
+        min = -2.0
+        max = 3.0
+        def = 0.2
+        return
+    }
+    if key == "magentas" {
+        min = -2.0
+        max = 3.0
+        def = 0.8
+        return
+    }
+    if key == "level" {
+        min = 0.0
+        max = 1.0
+        def = 0.5
+        return
+    }
+    min = -1.0
+    max = 1.0
+    def = 0.0
+}
+
+fn RetouchAdjustmentFromJson(text String) Result<RetouchAdjustment, values.Fault> {
+    const parser = jsondoc.NewParser()
+    const got = parser.LoadFromData(text) else fault { return .Err(fault) }
+    const o = parser.GetRoot().GetObject()
+    const a = NewRetouchAdjustment(o.GetStringMember("kind") if o.HasMember("kind") else "levels")
+    if o.HasMember("values") {
+        const v = o.GetObjectMember("values")
+        for name in v.GetMembers().Items() {
+            a.Put(name, JsonDouble(v.GetMember(name)))
+        }
+    }
+    if o.HasMember("curves") {
+        const arr = o.GetArrayMember("curves")
+        var i = 0
+        while i < 4 && i < values.IntOfU32(arr.GetLength()) {
+            a.Curves().Set(i, CurvePointsRead(arr.GetElement(values.UintOfI32(i))))
+            i += 1
+        }
+    }
+    if o.HasMember("develop") {
+        const got2 = EditParamsFromJson(o.GetStringMember("develop")) else fault { return .Err(fault) }
+        a.SetDevelop(got2.Clone())
+    }
+    return .Ok(a)
+}
+
+

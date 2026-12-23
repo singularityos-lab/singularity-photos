@@ -1,0 +1,1231 @@
+package photos.model
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.numeric
+import sinty.samples
+import sinty.values
+import std.format
+import std.text as strings
+
+struct DevelopKey {
+    Name String
+    DefaultValue f64
+    Min f64
+    Max f64
+
+    fn Clone(self) DevelopKey {
+        DevelopKey {
+            Name = strings.Copy(self.Name)
+            DefaultValue = self.DefaultValue
+            Min = self.Min
+            Max = self.Max
+        }
+    }
+}
+
+fn ZeroDevelopKey() DevelopKey {
+    DevelopKey { Name = "" DefaultValue = 0.0 Min = 0.0 Max = 0.0 }
+}
+
+fn valueDevelopKey(from Option<DevelopKey>) DevelopKey {
+    match from {
+        Some(held): held.Clone()
+        None: panic("no value")
+    }
+}
+
+struct curvePointsData {
+    xs samples.Doubles
+    ys samples.Doubles
+}
+
+struct CurvePoints implements cells.Handle<CurvePoints> {
+    cell cells.Cell<curvePointsData>
+
+    fn Clone(self) CurvePoints { CurvePoints { cell = self.cell.Clone() } }
+
+    fn Same(self, other CurvePoints) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Xs(self) samples.Doubles { cells.Read(self.cell, fn(data curvePointsData) samples.Doubles { data.xs.Clone() }) }
+
+    fn SetXs(self, value samples.Doubles) void { self.cell.Edit(fn(&data curvePointsData) void capture(value) { data.xs = value.Clone() }) }
+
+    fn Ys(self) samples.Doubles { cells.Read(self.cell, fn(data curvePointsData) samples.Doubles { data.ys.Clone() }) }
+
+    fn SetYs(self, value samples.Doubles) void { self.cell.Edit(fn(&data curvePointsData) void capture(value) { data.ys = value.Clone() }) }
+
+    fn IsIdentity(self) bool {
+        if self.Xs().Size() == 0 return true
+        for i in range(0, self.Xs().Size(), 1) {
+            if numeric.Abs(self.Xs().At(i) - self.Ys().At(i)) > 1e-6 return false
+        }
+        return true
+    }
+
+    fn SetPoints(self, x samples.Doubles, y samples.Doubles) void {
+        self.SetXs(x.Copy())
+        self.SetYs(y.Copy())
+        self.Sort()
+    }
+
+    fn Add(self, x f64, y f64) void {
+        var nx = self.Xs().Copy()
+        var ny = self.Ys().Copy()
+        nx.Add(numeric.Clamp(x, 0.0, 1.0))
+        ny.Add(numeric.Clamp(y, 0.0, 1.0))
+        self.SetXs(nx.Copy())
+        self.SetYs(ny.Copy())
+        self.Sort()
+    }
+
+    fn RemoveAt(self, index i32) void {
+        var nx = samples.NewDoubles(0)
+        var ny = samples.NewDoubles(0)
+        for i in range(0, self.Xs().Size(), 1) {
+            if i == index continue
+            nx.Add(self.Xs().At(i))
+            ny.Add(self.Ys().At(i))
+        }
+        self.SetXs(nx.Copy())
+        self.SetYs(ny.Copy())
+    }
+
+    fn Sort(self) void {
+        const n = self.Xs().Size()
+        for i in range(1, n, 1) {
+            const kx = self.Xs().At(i)
+            const ky = self.Ys().At(i)
+            var j = i - 1
+            while j >= 0 && self.Xs().At(j) > kx {
+                self.Xs().Set(j + 1, self.Xs().At(j))
+                self.Ys().Set(j + 1, self.Ys().At(j))
+                j -= 1
+            }
+            self.Xs().Set(j + 1, kx)
+            self.Ys().Set(j + 1, ky)
+        }
+    }
+
+    fn Copy(self) CurvePoints {
+        const c = NewCurvePoints()
+        c.SetXs(self.Xs().Copy())
+        c.SetYs(self.Ys().Copy())
+        return c
+    }
+
+    fn Equals(self, o CurvePoints) bool {
+        if self.Xs().Size() != o.Xs().Size() return false
+        for i in range(0, self.Xs().Size(), 1) {
+            if numeric.Abs(self.Xs().At(i) - o.Xs().At(i)) > 1e-9 || numeric.Abs(self.Ys().At(i) - o.Ys().At(i)) > 1e-9 return false
+        }
+        return true
+    }
+
+    fn Lut(self, size i32) samples.Singles {
+        const table = samples.NewSingles(size)
+        if self.IsIdentity() {
+            for i in range(0, size, 1) {
+                table.Set(i, values.Single(f64.From(i) / f64.From(size - 1)))
+            }
+            return table.Copy()
+        }
+        var x = samples.NewDoubles(0)
+        var y = samples.NewDoubles(0)
+        if self.Xs().At(0) > 0.0 {
+            x.Add(0.0)
+            y.Add(0.0)
+        }
+        for i in range(0, self.Xs().Size(), 1) {
+            x.Add(self.Xs().At(i))
+            y.Add(self.Ys().At(i))
+        }
+        if self.Xs().At(self.Xs().Size() - 1) < 1.0 {
+            x.Add(1.0)
+            y.Add(1.0)
+        }
+        const n = x.Size()
+        const m = samples.NewDoubles(n)
+        const d = samples.NewDoubles(n - 1)
+        for i in range(0, n - 1, 1) {
+            d.Set(i, (y.At(i + 1) - y.At(i)) / (x.At(i + 1) - x.At(i)) if x.At(i + 1) - x.At(i) > 1e-9 else 0.0)
+        }
+        m.Set(0, d.At(0))
+        m.Set(n - 1, d.At(n - 2))
+        for i in range(1, n - 1, 1) {
+            m.Set(i, 0.0 if d.At(i - 1) * d.At(i) <= 0.0 else (d.At(i - 1) + d.At(i)) / 2.0)
+        }
+        for i in range(0, n - 1, 1) {
+            if numeric.Abs(d.At(i)) < 1e-12 {
+                m.Set(i, 0.0)
+                m.Set(i + 1, 0.0)
+                continue
+            }
+            const a = m.At(i) / d.At(i)
+            const b = m.At(i + 1) / d.At(i)
+            const s = a * a + b * b
+            if s > 9.0 {
+                const t = 3.0 / numeric.Sqrt(s)
+                m.Set(i, t * a * d.At(i))
+                m.Set(i + 1, t * b * d.At(i))
+            }
+        }
+        var seg = 0
+        for i in range(0, size, 1) {
+            const t = f64.From(i) / f64.From(size - 1)
+            while seg < n - 2 && t > x.At(seg + 1) {
+                seg += 1
+            }
+            const h = x.At(seg + 1) - x.At(seg)
+            var v = 0.0
+            if h < 1e-9 {
+                v = y.At(seg)
+            } else {
+                const u = numeric.Clamp((t - x.At(seg)) / h, 0.0, 1.0)
+                const h00 = 2.0 * u * u * u - 3.0 * u * u + 1.0
+                const h10 = u * u * u - 2.0 * u * u + u
+                const h01 = -2.0 * u * u * u + 3.0 * u * u
+                const h11 = u * u * u - u * u
+                v = h00 * y.At(seg) + h10 * h * m.At(seg) + h01 * y.At(seg + 1) + h11 * h * m.At(seg + 1)
+            }
+            table.Set(i, values.Single(numeric.Clamp(v, 0.0, 1.0)))
+        }
+        return table.Copy()
+    }
+
+    fn Write(self, b jsondoc.Builder) void {
+        b.BeginArray()
+        for i in range(0, self.Xs().Size(), 1) {
+            b.BeginArray()
+            b.AddDoubleValue(self.Xs().At(i))
+            b.AddDoubleValue(self.Ys().At(i))
+            b.EndArray()
+        }
+        b.EndArray()
+    }
+}
+
+fn NoCurvePoints() CurvePoints { CurvePoints { cell = cells.NullCell<curvePointsData>() } }
+
+fn curvePointsFields() curvePointsData {
+
+    curvePointsData {
+        xs = samples.NewDoubles(0)
+        ys = samples.NewDoubles(0)
+    }
+}
+
+fn freshCurvePoints() CurvePoints {
+
+    CurvePoints { cell = cells.NewCell(curvePointsFields()) }
+}
+
+fn NewCurvePoints() CurvePoints {
+    const made = freshCurvePoints()
+    made
+}
+
+fn CurvePointsRead(node jsondoc.Node) CurvePoints {
+    const c = NewCurvePoints()
+    if node.GetNodeType() != jsondoc.NodeType.Array return c
+    const x = values.NewVar<samples.Doubles>(samples.NewDoubles(0), fn(value samples.Doubles) samples.Doubles { value.Clone() })
+    const y = values.NewVar<samples.Doubles>(samples.NewDoubles(0), fn(value samples.Doubles) samples.Doubles { value.Clone() })
+    const x2 = x.Clone()
+    const y2 = y.Clone()
+    node.GetArray().ForeachElement(fn(a jsondoc.Array, i u32, e jsondoc.Node) void capture($x2, $y2) {
+        if e.GetNodeType() != jsondoc.NodeType.Array || e.GetArray().GetLength() < 2 return
+        x2.Get().Add(numeric.Clamp(JsonDouble(e.GetArray().GetElement(0)), 0.0, 1.0))
+        y2.Get().Add(numeric.Clamp(JsonDouble(e.GetArray().GetElement(1)), 0.0, 1.0))
+    })
+    c.SetPoints(x.Get(), y.Get())
+    return c
+}
+
+struct developSettingsData {
+    values cells.Map<String, f64>
+    strings cells.Map<String, String>
+    curves cells.Map<String, CurvePoints>
+}
+
+struct DevelopSettings implements cells.Handle<DevelopSettings> {
+    cell cells.Cell<developSettingsData>
+
+    fn Clone(self) DevelopSettings { DevelopSettings { cell = self.cell.Clone() } }
+
+    fn Same(self, other DevelopSettings) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Values(self) cells.Map<String, f64> { cells.Read(self.cell, fn(data developSettingsData) cells.Map<String, f64> { data.values.Clone() }) }
+
+    fn SetValues(self, value cells.Map<String, f64>) void { self.cell.Edit(fn(&data developSettingsData) void capture(value) { data.values = value.Clone() }) }
+
+    fn Strings(self) cells.Map<String, String> { cells.Read(self.cell, fn(data developSettingsData) cells.Map<String, String> { data.strings.Clone() }) }
+
+    fn SetStrings(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data developSettingsData) void capture(value) { data.strings = value.Clone() }) }
+
+    fn Curves(self) cells.Map<String, CurvePoints> { cells.Read(self.cell, fn(data developSettingsData) cells.Map<String, CurvePoints> { data.curves.Clone() }) }
+
+    fn SetCurves(self, value cells.Map<String, CurvePoints>) void { self.cell.Edit(fn(&data developSettingsData) void capture(value) { data.curves = value.Clone() }) }
+
+    fn Get(self, key String) f64 {
+        if self.Values().Has(key) return values.ValueOr<f64>(self.Values().Get(key), values.Gap())
+        const k = DevelopSettingsFindKey(key)
+        var chosen f64 = 0.0
+        if !k.IsNone() {
+            const record = valueDevelopKey(k)
+            chosen = record.DefaultValue
+        } else {
+            chosen = 0.0
+        }
+        return chosen
+    }
+
+    fn Set(self, key String, v f64) void {
+        var v2 = v
+        const k = DevelopSettingsFindKey(key)
+        if !k.IsNone() {
+            const record = valueDevelopKey(k)
+            const record2 = valueDevelopKey(k)
+            v2 = numeric.Clamp(v2, record.Min, record2.Max)
+            const record3 = valueDevelopKey(k)
+            if numeric.Abs(v2 - record3.DefaultValue) < 1e-9 {
+                discard self.Values().Unset(key)
+                return
+            }
+        }
+        self.Values().Set(strings.Copy(key), v2)
+    }
+
+    fn GetString(self, key String, fallback String) String {
+        return cells.OrEmpty(self.Strings().Get(key) if self.Strings().Has(key) else .Some(strings.Copy(fallback)))
+    }
+
+    fn SetString(self, key String, v Option<String>) void {
+        if v.IsNone() || cells.IsText(v, "") {
+            discard self.Strings().Unset(key)
+        } else {
+            self.Strings().Set(strings.Copy(key), cells.OrEmpty(v))
+        }
+    }
+
+    fn Curve(self, channel String) CurvePoints {
+        if !self.Curves().Has(channel) {
+            self.Curves().Set(strings.Copy(channel), NewCurvePoints())
+        }
+        return values.ValueOr<CurvePoints>(self.Curves().Get(channel), NoCurvePoints())
+    }
+
+    fn HasCurve(self, channel String) bool {
+        return self.Curves().Has(channel) && !values.ValueOr<CurvePoints>(self.Curves().Get(channel), NoCurvePoints()).IsIdentity()
+    }
+
+    fn IsDefault(self) bool {
+        if self.Values().Size() > 0 || self.Strings().Size() > 0 return false
+        for c in self.Curves().Values().Items() {
+            if !c.IsIdentity() return false
+        }
+        return true
+    }
+
+    fn HasPrefix(self, prefix String) bool {
+        for k in self.Values().Keys().Items() {
+            if strings.StartsWith(k, prefix) return true
+        }
+        return false
+    }
+
+    fn ResetPrefix(self, prefix String) void {
+        const drop = cells.Texts()
+        for k in self.Values().Keys().Items() {
+            if strings.StartsWith(k, prefix) {
+                drop.Add(strings.Copy(k))
+            }
+        }
+        for k2 in drop.Items() {
+            discard self.Values().Unset(k2)
+        }
+    }
+
+    fn Copy(self) DevelopSettings {
+        const d = NewDevelopSettings()
+        d.Assign(self)
+        return d
+    }
+
+    fn Assign(self, o DevelopSettings) void {
+        self.Values().Clear()
+        self.Strings().Clear()
+        self.Curves().Clear()
+        const table = o.Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            self.Values().Set(strings.Copy(key), entry)
+        }
+        const table2 = o.Strings()
+        for key2 in table2.Keys().Items() {
+            const entry2 = table2.At(key2)
+            self.Strings().Set(strings.Copy(key2), strings.Copy(entry2))
+        }
+        const table3 = o.Curves()
+        for key3 in table3.Keys().Items() {
+            const entry3 = table3.At(key3)
+            if !entry3.IsIdentity() {
+                self.Curves().Set(strings.Copy(key3), entry3.Copy())
+            }
+        }
+    }
+
+    fn Equals(self, o DevelopSettings) bool {
+        if self.Values().Size() != o.Values().Size() || self.Strings().Size() != o.Strings().Size() return false
+        const table = self.Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            if !o.Values().Has(key) || numeric.Abs(values.ValueOr<f64>(o.Values().Get(key), values.Gap()) - entry) > 1e-9 return false
+        }
+        const table2 = self.Strings()
+        for key2 in table2.Keys().Items() {
+            const entry2 = table2.At(key2)
+            if !cells.IsText(o.Strings().Get(key2), entry2) return false
+        }
+        for ch in DevelopSettingsCurveChannels().Items() {
+            const a = self.HasCurve(ch)
+            const b = o.HasCurve(ch)
+            if a != b return false
+            if a && !self.Curve(ch).Equals(o.Curve(ch)) return false
+        }
+        return true
+    }
+
+    fn Write(self, b jsondoc.Builder) void {
+        b.BeginObject()
+        const table = self.Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            b.SetMemberName(key)
+            b.AddDoubleValue(entry)
+        }
+        const table2 = self.Strings()
+        for key2 in table2.Keys().Items() {
+            const entry2 = table2.At(key2)
+            b.SetMemberName(key2)
+            b.AddStringValue(entry2)
+        }
+        const table3 = self.Curves()
+        for key3 in table3.Keys().Items() {
+            const entry3 = table3.At(key3)
+            if entry3.IsIdentity() continue
+            b.SetMemberName("curve." + key3)
+            entry3.Write(b)
+        }
+        b.EndObject()
+    }
+}
+
+fn NoDevelopSettings() DevelopSettings { DevelopSettings { cell = cells.NullCell<developSettingsData>() } }
+
+fn developSettingsFields() developSettingsData {
+
+    developSettingsData {
+        values = cells.TextMap<f64>(fn(value f64) f64 { value }).Ordered(cells.CompareTexts)
+        strings = cells.TextTable().Ordered(cells.CompareTexts)
+        curves = cells.TextMap<CurvePoints>(fn(value CurvePoints) CurvePoints { value.Clone() }).Ordered(cells.CompareTexts)
+    }
+}
+
+fn freshDevelopSettings() DevelopSettings {
+
+    DevelopSettings { cell = cells.NewCell(developSettingsFields()) }
+}
+
+fn NewDevelopSettings() DevelopSettings {
+    const made = freshDevelopSettings()
+    made
+}
+
+@threadlocal
+var developSettingsCurveChannelsKept cells.List<String> = cells.TextsOf(["master", "red", "green", "blue"])
+
+fn DevelopSettingsCurveChannels() cells.List<String> { developSettingsCurveChannelsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var developSettingsRegistryKept cells.List<DevelopKey> = cells.NullList<DevelopKey>()
+
+fn DevelopSettingsRegistry() cells.List<DevelopKey> { developSettingsRegistryKept.With(fn(value cells.List<DevelopKey>) cells.List<DevelopKey> { value.Clone() }) }
+
+fn SetDevelopSettingsRegistry(fresh cells.List<DevelopKey>) void {
+    developSettingsRegistryKept.Edit(fn(&value cells.List<DevelopKey>) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn DevelopSettingsKeys() cells.List<DevelopKey> {
+    if DevelopSettingsRegistry().IsNull() {
+        const items = cells.NewList<DevelopKey>(fn(value DevelopKey) DevelopKey { value.Clone() }, fn(left DevelopKey, right DevelopKey) bool { false })
+        items.Add(developKey("wb.temperature", 5500.0, 2000.0, 50000.0))
+        items.Add(developKey("wb.tint", 0.0, -150.0, 150.0))
+        items.Add(developKey("tone.shadows", 0.0, -1.0, 1.0))
+        items.Add(developKey("tone.darks", 0.0, -1.0, 1.0))
+        items.Add(developKey("tone.lights", 0.0, -1.0, 1.0))
+        items.Add(developKey("tone.highlights", 0.0, -1.0, 1.0))
+        items.Add(developKey("tone.split1", 0.25, 0.05, 0.45))
+        items.Add(developKey("tone.split2", 0.5, 0.3, 0.7))
+        items.Add(developKey("tone.split3", 0.75, 0.55, 0.95))
+        items.Add(developKey("grading.shadows.hue", 0.0, 0.0, 360.0))
+        items.Add(developKey("grading.shadows.sat", 0.0, 0.0, 1.0))
+        items.Add(developKey("grading.shadows.lum", 0.0, -1.0, 1.0))
+        items.Add(developKey("grading.midtones.hue", 0.0, 0.0, 360.0))
+        items.Add(developKey("grading.midtones.sat", 0.0, 0.0, 1.0))
+        items.Add(developKey("grading.midtones.lum", 0.0, -1.0, 1.0))
+        items.Add(developKey("grading.highlights.hue", 0.0, 0.0, 360.0))
+        items.Add(developKey("grading.highlights.sat", 0.0, 0.0, 1.0))
+        items.Add(developKey("grading.highlights.lum", 0.0, -1.0, 1.0))
+        items.Add(developKey("grading.global.hue", 0.0, 0.0, 360.0))
+        items.Add(developKey("grading.global.sat", 0.0, 0.0, 1.0))
+        items.Add(developKey("grading.global.lum", 0.0, -1.0, 1.0))
+        items.Add(developKey("grading.blending", 0.5, 0.0, 1.0))
+        items.Add(developKey("grading.balance", 0.0, -1.0, 1.0))
+        items.Add(developKey("detail.sharpen.radius", 1.0, 0.5, 3.0))
+        items.Add(developKey("detail.sharpen.detail", 0.25, 0.0, 1.0))
+        items.Add(developKey("detail.sharpen.masking", 0.0, 0.0, 1.0))
+        items.Add(developKey("detail.noise.amount", 0.0, 0.0, 1.0))
+        items.Add(developKey("detail.noise.detail", 0.5, 0.0, 1.0))
+        items.Add(developKey("detail.noise.contrast", 0.0, 0.0, 1.0))
+        items.Add(developKey("detail.color.amount", 0.0, 0.0, 1.0))
+        items.Add(developKey("detail.color.detail", 0.5, 0.0, 1.0))
+        items.Add(developKey("detail.color.smoothness", 0.5, 0.0, 1.0))
+        items.Add(developKey("lens.profile", 0.0, 0.0, 1.0))
+        items.Add(developKey("lens.profile.distortion", 1.0, 0.0, 2.0))
+        items.Add(developKey("lens.profile.vignette", 1.0, 0.0, 2.0))
+        items.Add(developKey("lens.ca", 0.0, 0.0, 1.0))
+        items.Add(developKey("lens.distortion", 0.0, -1.0, 1.0))
+        items.Add(developKey("lens.vignette", 0.0, -1.0, 1.0))
+        items.Add(developKey("lens.vignette.midpoint", 0.5, 0.0, 1.0))
+        items.Add(developKey("lens.ca.red", 0.0, -1.0, 1.0))
+        items.Add(developKey("lens.ca.blue", 0.0, -1.0, 1.0))
+        items.Add(developKey("lens.defringe", 0.0, 0.0, 1.0))
+        items.Add(developKey("transform.vertical", 0.0, -1.0, 1.0))
+        items.Add(developKey("transform.horizontal", 0.0, -1.0, 1.0))
+        items.Add(developKey("transform.rotate", 0.0, -10.0, 10.0))
+        items.Add(developKey("transform.aspect", 0.0, -1.0, 1.0))
+        items.Add(developKey("transform.scale", 1.0, 0.5, 1.5))
+        items.Add(developKey("transform.x", 0.0, -1.0, 1.0))
+        items.Add(developKey("transform.y", 0.0, -1.0, 1.0))
+        items.Add(developKey("effects.vignette.midpoint", 0.5, 0.0, 1.0))
+        items.Add(developKey("effects.vignette.roundness", 0.0, -1.0, 1.0))
+        items.Add(developKey("effects.vignette.feather", 0.5, 0.0, 1.0))
+        items.Add(developKey("effects.vignette.highlights", 0.0, 0.0, 1.0))
+        items.Add(developKey("effects.grain.amount", 0.0, 0.0, 1.0))
+        items.Add(developKey("effects.grain.size", 0.25, 0.0, 1.0))
+        items.Add(developKey("effects.grain.roughness", 0.5, 0.0, 1.0))
+        items.Add(developKey("calibration.shadows.tint", 0.0, -1.0, 1.0))
+        items.Add(developKey("calibration.red.hue", 0.0, -1.0, 1.0))
+        items.Add(developKey("calibration.red.sat", 0.0, -1.0, 1.0))
+        items.Add(developKey("calibration.green.hue", 0.0, -1.0, 1.0))
+        items.Add(developKey("calibration.green.sat", 0.0, -1.0, 1.0))
+        items.Add(developKey("calibration.blue.hue", 0.0, -1.0, 1.0))
+        items.Add(developKey("calibration.blue.sat", 0.0, -1.0, 1.0))
+        items.Add(developKey("profile.amount", 1.0, 0.0, 2.0))
+        items.Add(developKey("lut.amount", 1.0, 0.0, 1.0))
+        items.Add(developKey("superres", 0.0, 0.0, 1.0))
+        var r = items.Clone()
+        var bands = cells.NewList<DevelopKey>(fn(value DevelopKey) DevelopKey { value.Clone() }, fn(left DevelopKey, right DevelopKey) bool { false })
+        for band in HslBands().Items() {
+            var made = ZeroDevelopKey()
+            made.Name = ("hsl.hue." + band)
+            made.DefaultValue = 0.0
+            made.Min = -1.0
+            made.Max = 1.0
+            bands.Add(made.Clone())
+            var made2 = ZeroDevelopKey()
+            made2.Name = ("hsl.sat." + band)
+            made2.DefaultValue = 0.0
+            made2.Min = -1.0
+            made2.Max = 1.0
+            bands.Add(made2.Clone())
+            var made3 = ZeroDevelopKey()
+            made3.Name = ("hsl.lum." + band)
+            made3.DefaultValue = 0.0
+            made3.Min = -1.0
+            made3.Max = 1.0
+            bands.Add(made3.Clone())
+            var made4 = ZeroDevelopKey()
+            made4.Name = ("bw." + band)
+            made4.DefaultValue = 0.0
+            made4.Min = -1.0
+            made4.Max = 1.0
+            bands.Add(made4.Clone())
+        }
+        for k in bands.Items() {
+            r.Add(k.Clone())
+        }
+        SetDevelopSettingsRegistry(r.Copy())
+    }
+    return DevelopSettingsRegistry()
+}
+
+fn developKey(name String, start f64, min f64, max f64) DevelopKey {
+    DevelopKey { Name = strings.Copy(name) DefaultValue = start Min = min Max = max }
+}
+
+fn DevelopSettingsFindKey(name String) Option<DevelopKey> {
+    for k in DevelopSettingsKeys().Items() {
+        if k.Name == name return .Some(k.Clone())
+    }
+    return .None
+}
+
+fn DevelopSettingsRead(node jsondoc.Node) DevelopSettings {
+    const d = NewDevelopSettings()
+    if node.GetNodeType() != jsondoc.NodeType.Object return d
+    const o = node.GetObject()
+    for name in o.GetMembers().Items() {
+        const m = o.GetMember(name)
+        if strings.StartsWith(name, "curve.") {
+            const c = CurvePointsRead(m)
+            if !c.IsIdentity() {
+                d.Curves().Set(cells.Substring(name, 6, -1), c.Clone())
+            }
+        } else {
+            if m.GetValueKind() == jsondoc.ValueKind.Text {
+                d.SetString(name, m.GetString())
+            } else {
+                if m.GetNodeType() == jsondoc.NodeType.Value {
+                    d.Set(name, JsonDouble(m))
+                }
+            }
+        }
+    }
+    return d
+}
+
+struct brushStrokeData {
+    radius f64
+    feather f64
+    flow f64
+    erase bool
+    points samples.Doubles
+}
+
+struct BrushStroke implements cells.Handle<BrushStroke> {
+    cell cells.Cell<brushStrokeData>
+
+    fn Clone(self) BrushStroke { BrushStroke { cell = self.cell.Clone() } }
+
+    fn Same(self, other BrushStroke) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Radius(self) f64 { cells.Read(self.cell, fn(data brushStrokeData) f64 { data.radius }) }
+
+    fn SetRadius(self, value f64) void { self.cell.Edit(fn(&data brushStrokeData) void capture(value) { data.radius = value }) }
+
+    fn Feather(self) f64 { cells.Read(self.cell, fn(data brushStrokeData) f64 { data.feather }) }
+
+    fn SetFeather(self, value f64) void { self.cell.Edit(fn(&data brushStrokeData) void capture(value) { data.feather = value }) }
+
+    fn Flow(self) f64 { cells.Read(self.cell, fn(data brushStrokeData) f64 { data.flow }) }
+
+    fn SetFlow(self, value f64) void { self.cell.Edit(fn(&data brushStrokeData) void capture(value) { data.flow = value }) }
+
+    fn Erase(self) bool { cells.Read(self.cell, fn(data brushStrokeData) bool { data.erase }) }
+
+    fn SetErase(self, value bool) void { self.cell.Edit(fn(&data brushStrokeData) void capture(value) { data.erase = value }) }
+
+    fn Points(self) samples.Doubles { cells.Read(self.cell, fn(data brushStrokeData) samples.Doubles { data.points.Clone() }) }
+
+    fn SetPoints(self, value samples.Doubles) void { self.cell.Edit(fn(&data brushStrokeData) void capture(value) { data.points = value.Clone() }) }
+
+    fn Copy(self) BrushStroke {
+        const s = NewBrushStroke()
+        s.SetRadius(self.Radius())
+        s.SetFeather(self.Feather())
+        s.SetFlow(self.Flow())
+        s.SetErase(self.Erase())
+        s.SetPoints(self.Points().Copy())
+        return s
+    }
+
+    fn AddPoint(self, x f64, y f64) void {
+        var p = self.Points().Copy()
+        p.Add(x)
+        p.Add(y)
+        self.SetPoints(p.Copy())
+    }
+
+    fn Write(self, b jsondoc.Builder) void {
+        b.BeginObject()
+        b.SetMemberName("radius")
+        b.AddDoubleValue(self.Radius())
+        b.SetMemberName("feather")
+        b.AddDoubleValue(self.Feather())
+        b.SetMemberName("flow")
+        b.AddDoubleValue(self.Flow())
+        b.SetMemberName("erase")
+        b.AddBooleanValue(self.Erase())
+        b.SetMemberName("points")
+        b.BeginArray()
+        for v in self.Points().Items() {
+            b.AddDoubleValue(v)
+        }
+        b.EndArray()
+        b.EndObject()
+    }
+}
+
+fn NoBrushStroke() BrushStroke { BrushStroke { cell = cells.NullCell<brushStrokeData>() } }
+
+fn brushStrokeFields() brushStrokeData {
+
+    brushStrokeData {
+        radius = 0.03
+        feather = 0.5
+        flow = 1.0
+        erase = false
+        points = samples.NewDoubles(0)
+    }
+}
+
+fn freshBrushStroke() BrushStroke {
+
+    BrushStroke { cell = cells.NewCell(brushStrokeFields()) }
+}
+
+fn NewBrushStroke() BrushStroke {
+    const made = freshBrushStroke()
+    made
+}
+
+fn BrushStrokeRead(o jsondoc.Object) BrushStroke {
+    const s = NewBrushStroke()
+    if o.HasMember("radius") {
+        s.SetRadius(JsonDouble(o.GetMember("radius")))
+    }
+    if o.HasMember("feather") {
+        s.SetFeather(JsonDouble(o.GetMember("feather")))
+    }
+    if o.HasMember("flow") {
+        s.SetFlow(JsonDouble(o.GetMember("flow")))
+    }
+    if o.HasMember("erase") {
+        s.SetErase(o.GetBooleanMember("erase"))
+    }
+    if o.HasMember("points") {
+        const pts = values.NewVar<samples.Doubles>(samples.NewDoubles(0), fn(value samples.Doubles) samples.Doubles { value.Clone() })
+        const pts2 = pts.Clone()
+        o.GetArrayMember("points").ForeachElement(fn(a jsondoc.Array, i u32, e jsondoc.Node) void capture($pts2) {
+            pts2.Get().Add(JsonDouble(e))
+        })
+        s.SetPoints(pts.Get().Copy())
+    }
+    return s
+}
+
+struct maskComponentData {
+    kind String
+    mode String
+    invert bool
+    geo cells.Map<String, f64>
+    strokes cells.List<BrushStroke>
+}
+
+struct MaskComponent implements cells.Handle<MaskComponent> {
+    cell cells.Cell<maskComponentData>
+
+    fn Clone(self) MaskComponent { MaskComponent { cell = self.cell.Clone() } }
+
+    fn Same(self, other MaskComponent) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Kind(self) String { cells.Read(self.cell, fn(data maskComponentData) String { strings.Copy(data.kind) }) }
+
+    fn SetKind(self, value String) void { self.cell.Edit(fn(&data maskComponentData) void capture(value) { data.kind = strings.Copy(value) }) }
+
+    fn Mode(self) String { cells.Read(self.cell, fn(data maskComponentData) String { strings.Copy(data.mode) }) }
+
+    fn SetMode(self, value String) void { self.cell.Edit(fn(&data maskComponentData) void capture(value) { data.mode = strings.Copy(value) }) }
+
+    fn Invert(self) bool { cells.Read(self.cell, fn(data maskComponentData) bool { data.invert }) }
+
+    fn SetInvert(self, value bool) void { self.cell.Edit(fn(&data maskComponentData) void capture(value) { data.invert = value }) }
+
+    fn Geo(self) cells.Map<String, f64> { cells.Read(self.cell, fn(data maskComponentData) cells.Map<String, f64> { data.geo.Clone() }) }
+
+    fn SetGeo(self, value cells.Map<String, f64>) void { self.cell.Edit(fn(&data maskComponentData) void capture(value) { data.geo = value.Clone() }) }
+
+    fn Strokes(self) cells.List<BrushStroke> { cells.Read(self.cell, fn(data maskComponentData) cells.List<BrushStroke> { data.strokes.Clone() }) }
+
+    fn SetStrokes(self, value cells.List<BrushStroke>) void { self.cell.Edit(fn(&data maskComponentData) void capture(value) { data.strokes = value.Clone() }) }
+
+    fn G(self, key String, fallback f64) f64 {
+        return values.ValueOr<f64>(self.Geo().Get(key), values.Gap()) if self.Geo().Has(key) else fallback
+    }
+
+    fn S(self, key String, v f64) void {
+        self.Geo().Set(strings.Copy(key), v)
+    }
+
+    fn Copy(self) MaskComponent {
+        const c = NewMaskComponent(self.Kind())
+        c.SetMode(self.Mode())
+        c.SetInvert(self.Invert())
+        const table = self.Geo()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            c.Geo().Set(strings.Copy(key), entry)
+        }
+        for st in self.Strokes().Items() {
+            c.Strokes().Add(st.Copy())
+        }
+        return c
+    }
+
+    fn Write(self, b jsondoc.Builder) void {
+        b.BeginObject()
+        b.SetMemberName("kind")
+        b.AddStringValue(self.Kind())
+        b.SetMemberName("mode")
+        b.AddStringValue(self.Mode())
+        b.SetMemberName("invert")
+        b.AddBooleanValue(self.Invert())
+        b.SetMemberName("geometry")
+        b.BeginObject()
+        const table = self.Geo()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            b.SetMemberName(key)
+            b.AddDoubleValue(entry)
+        }
+        b.EndObject()
+        if self.Strokes().Size() > 0 {
+            b.SetMemberName("strokes")
+            b.BeginArray()
+            for st in self.Strokes().Items() {
+                st.Write(b)
+            }
+            b.EndArray()
+        }
+        b.EndObject()
+    }
+}
+
+fn NoMaskComponent() MaskComponent { MaskComponent { cell = cells.NullCell<maskComponentData>() } }
+
+fn maskComponentFields() maskComponentData {
+
+    maskComponentData {
+        kind = "brush"
+        mode = "add"
+        invert = false
+        geo = cells.TextMap<f64>(fn(value f64) f64 { value }).Ordered(cells.CompareTexts)
+        strokes = cells.Handles<BrushStroke>()
+    }
+}
+
+fn freshMaskComponent() MaskComponent {
+
+    MaskComponent { cell = cells.NewCell(maskComponentFields()) }
+}
+
+fn NewMaskComponent(kind String) MaskComponent {
+    const made = freshMaskComponent()
+    made.SetKind(strings.Copy(kind))
+    made
+}
+
+@threadlocal
+var maskComponentKindsKept cells.List<String> = cells.TextsOf(["brush", "linear", "radial", "color", "luminance", "depth", "sky", "subject", "all"])
+
+fn MaskComponentKinds() cells.List<String> { maskComponentKindsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn MaskComponentRead(o jsondoc.Object) MaskComponent {
+    const c = NewMaskComponent(o.GetStringMember("kind") if o.HasMember("kind") else "brush")
+    if o.HasMember("mode") {
+        c.SetMode(o.GetStringMember("mode"))
+    }
+    if o.HasMember("invert") {
+        c.SetInvert(o.GetBooleanMember("invert"))
+    }
+    if o.HasMember("geometry") {
+        const g = o.GetObjectMember("geometry")
+        for name in g.GetMembers().Items() {
+            c.Geo().Set(strings.Copy(name), JsonDouble(g.GetMember(name)))
+        }
+    }
+    if o.HasMember("strokes") {
+        const c2 = c.Clone()
+        o.GetArrayMember("strokes").ForeachElement(fn(a jsondoc.Array, i u32, e jsondoc.Node) void capture($c2) {
+            if e.GetNodeType() == jsondoc.NodeType.Object {
+                c2.Strokes().Add(BrushStrokeRead(e.GetObject()))
+            }
+        })
+    }
+    return c
+}
+
+struct localAdjustmentData {
+    id String
+    name String
+    enabled bool
+    amount f64
+    values cells.Map<String, f64>
+    components cells.List<MaskComponent>
+}
+
+struct LocalAdjustment implements cells.Handle<LocalAdjustment> {
+    cell cells.Cell<localAdjustmentData>
+
+    fn Clone(self) LocalAdjustment { LocalAdjustment { cell = self.cell.Clone() } }
+
+    fn Same(self, other LocalAdjustment) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data localAdjustmentData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data localAdjustmentData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data localAdjustmentData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data localAdjustmentData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Enabled(self) bool { cells.Read(self.cell, fn(data localAdjustmentData) bool { data.enabled }) }
+
+    fn SetEnabled(self, value bool) void { self.cell.Edit(fn(&data localAdjustmentData) void capture(value) { data.enabled = value }) }
+
+    fn Amount(self) f64 { cells.Read(self.cell, fn(data localAdjustmentData) f64 { data.amount }) }
+
+    fn SetAmount(self, value f64) void { self.cell.Edit(fn(&data localAdjustmentData) void capture(value) { data.amount = value }) }
+
+    fn Values(self) cells.Map<String, f64> { cells.Read(self.cell, fn(data localAdjustmentData) cells.Map<String, f64> { data.values.Clone() }) }
+
+    fn SetValues(self, value cells.Map<String, f64>) void { self.cell.Edit(fn(&data localAdjustmentData) void capture(value) { data.values = value.Clone() }) }
+
+    fn Components(self) cells.List<MaskComponent> { cells.Read(self.cell, fn(data localAdjustmentData) cells.List<MaskComponent> { data.components.Clone() }) }
+
+    fn SetComponents(self, value cells.List<MaskComponent>) void { self.cell.Edit(fn(&data localAdjustmentData) void capture(value) { data.components = value.Clone() }) }
+
+    fn Get(self, key String) f64 {
+        return values.ValueOr<f64>(self.Values().Get(key), values.Gap()) if self.Values().Has(key) else 0.0
+    }
+
+    fn Set(self, key String, v f64) void {
+        var v2 = v
+        v2 = numeric.Clamp(v2, LocalAdjustmentMinFor(key), LocalAdjustmentMaxFor(key))
+        if numeric.Abs(v2) < 1e-9 {
+            discard self.Values().Unset(key)
+        } else {
+            self.Values().Set(strings.Copy(key), v2)
+        }
+    }
+
+    fn HasEffect(self) bool {
+        return self.Enabled() && self.Amount() > 1e-6 && self.Values().Size() > 0 && self.Components().Size() > 0
+    }
+
+    fn Copy(self) LocalAdjustment {
+        const l = NewLocalAdjustment()
+        l.SetIdValue(self.IdValue())
+        l.SetName(self.Name())
+        l.SetEnabled(self.Enabled())
+        l.SetAmount(self.Amount())
+        const table = self.Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            l.Values().Set(strings.Copy(key), entry)
+        }
+        for c in self.Components().Items() {
+            l.Components().Add(c.Copy())
+        }
+        return l
+    }
+
+    fn Write(self, b jsondoc.Builder) void {
+        b.BeginObject()
+        b.SetMemberName("id")
+        b.AddStringValue(self.IdValue())
+        b.SetMemberName("name")
+        b.AddStringValue(self.Name())
+        b.SetMemberName("enabled")
+        b.AddBooleanValue(self.Enabled())
+        b.SetMemberName("amount")
+        b.AddDoubleValue(self.Amount())
+        b.SetMemberName("adjust")
+        b.BeginObject()
+        const table = self.Values()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            b.SetMemberName(key)
+            b.AddDoubleValue(entry)
+        }
+        b.EndObject()
+        b.SetMemberName("mask")
+        b.BeginArray()
+        for c in self.Components().Items() {
+            c.Write(b)
+        }
+        b.EndArray()
+        b.EndObject()
+    }
+}
+
+fn NoLocalAdjustment() LocalAdjustment { LocalAdjustment { cell = cells.NullCell<localAdjustmentData>() } }
+
+fn localAdjustmentFields() localAdjustmentData {
+
+    localAdjustmentData {
+        id = ""
+        name = ""
+        enabled = true
+        amount = 1.0
+        values = cells.TextMap<f64>(fn(value f64) f64 { value }).Ordered(cells.CompareTexts)
+        components = cells.Handles<MaskComponent>()
+    }
+}
+
+fn freshLocalAdjustment() LocalAdjustment {
+
+    LocalAdjustment { cell = cells.NewCell(localAdjustmentFields()) }
+}
+
+fn NewLocalAdjustment() LocalAdjustment {
+    const made = freshLocalAdjustment()
+    made.SetIdValue(values.NewUuid())
+    made
+}
+
+@threadlocal
+var localAdjustmentKeysKept cells.List<String> = cells.TextsOf(["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "texture", "clarity", "dehaze", "hue", "saturation", "sharpness", "noise", "defringe"])
+
+fn LocalAdjustmentKeys() cells.List<String> { localAdjustmentKeysKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn LocalAdjustmentMinFor(key String) f64 {
+    if key == "exposure" return -4.0
+    if key == "hue" return -180.0
+    if key == "sharpness" || key == "noise" || key == "defringe" return -1.0
+    return -1.0
+}
+
+fn LocalAdjustmentMaxFor(key String) f64 {
+    if key == "exposure" return 4.0
+    if key == "hue" return 180.0
+    return 1.0
+}
+
+fn LocalAdjustmentRead(o jsondoc.Object) LocalAdjustment {
+    const l = NewLocalAdjustment()
+    if o.HasMember("id") {
+        l.SetIdValue(o.GetStringMember("id"))
+    }
+    if o.HasMember("name") {
+        l.SetName(o.GetStringMember("name"))
+    }
+    if o.HasMember("enabled") {
+        l.SetEnabled(o.GetBooleanMember("enabled"))
+    }
+    if o.HasMember("amount") {
+        l.SetAmount(numeric.Clamp(JsonDouble(o.GetMember("amount")), 0.0, 2.0))
+    }
+    if o.HasMember("adjust") {
+        const a = o.GetObjectMember("adjust")
+        for name in a.GetMembers().Items() {
+            l.Set(name, JsonDouble(a.GetMember(name)))
+        }
+    }
+    if o.HasMember("mask") {
+        const l2 = l.Clone()
+        o.GetArrayMember("mask").ForeachElement(fn(arr jsondoc.Array, i u32, e jsondoc.Node) void capture($l2) {
+            if e.GetNodeType() == jsondoc.NodeType.Object {
+                l2.Components().Add(MaskComponentRead(e.GetObject()))
+            }
+        })
+    }
+    return l
+}
+
+struct spotEditData {
+    mode String
+    x f64
+    y f64
+    sourceX f64
+    sourceY f64
+    radius f64
+    feather f64
+    opacity f64
+    autoSource bool
+}
+
+struct SpotEdit implements cells.Handle<SpotEdit> {
+    cell cells.Cell<spotEditData>
+
+    fn Clone(self) SpotEdit { SpotEdit { cell = self.cell.Clone() } }
+
+    fn Same(self, other SpotEdit) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Mode(self) String { cells.Read(self.cell, fn(data spotEditData) String { strings.Copy(data.mode) }) }
+
+    fn SetMode(self, value String) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.mode = strings.Copy(value) }) }
+
+    fn X(self) f64 { cells.Read(self.cell, fn(data spotEditData) f64 { data.x }) }
+
+    fn SetX(self, value f64) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.x = value }) }
+
+    fn Y(self) f64 { cells.Read(self.cell, fn(data spotEditData) f64 { data.y }) }
+
+    fn SetY(self, value f64) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.y = value }) }
+
+    fn SourceX(self) f64 { cells.Read(self.cell, fn(data spotEditData) f64 { data.sourceX }) }
+
+    fn SetSourceX(self, value f64) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.sourceX = value }) }
+
+    fn SourceY(self) f64 { cells.Read(self.cell, fn(data spotEditData) f64 { data.sourceY }) }
+
+    fn SetSourceY(self, value f64) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.sourceY = value }) }
+
+    fn Radius(self) f64 { cells.Read(self.cell, fn(data spotEditData) f64 { data.radius }) }
+
+    fn SetRadius(self, value f64) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.radius = value }) }
+
+    fn Feather(self) f64 { cells.Read(self.cell, fn(data spotEditData) f64 { data.feather }) }
+
+    fn SetFeather(self, value f64) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.feather = value }) }
+
+    fn Opacity(self) f64 { cells.Read(self.cell, fn(data spotEditData) f64 { data.opacity }) }
+
+    fn SetOpacity(self, value f64) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.opacity = value }) }
+
+    fn AutoSource(self) bool { cells.Read(self.cell, fn(data spotEditData) bool { data.autoSource }) }
+
+    fn SetAutoSource(self, value bool) void { self.cell.Edit(fn(&data spotEditData) void capture(value) { data.autoSource = value }) }
+
+    fn Copy(self) SpotEdit {
+        const s = NewSpotEdit()
+        s.SetMode(self.Mode())
+        s.SetX(self.X())
+        s.SetY(self.Y())
+        s.SetSourceX(self.SourceX())
+        s.SetSourceY(self.SourceY())
+        s.SetRadius(self.Radius())
+        s.SetFeather(self.Feather())
+        s.SetOpacity(self.Opacity())
+        s.SetAutoSource(self.AutoSource())
+        return s
+    }
+
+    fn Write(self, b jsondoc.Builder) void {
+        b.BeginObject()
+        b.SetMemberName("mode")
+        b.AddStringValue(self.Mode())
+        for pair in cells.TextsOf(["x", "y", "source_x", "source_y", "radius", "feather", "opacity"]).Items() {
+            b.SetMemberName(pair)
+            b.AddDoubleValue(self.Field(pair))
+        }
+        b.SetMemberName("auto_source")
+        b.AddBooleanValue(self.AutoSource())
+        b.EndObject()
+    }
+
+    fn Field(self, name String) f64 {
+        if name == "x" return self.X()
+        if name == "y" return self.Y()
+        if name == "source_x" return self.SourceX()
+        if name == "source_y" return self.SourceY()
+        if name == "radius" return self.Radius()
+        if name == "feather" return self.Feather()
+        return self.Opacity()
+    }
+}
+
+fn NoSpotEdit() SpotEdit { SpotEdit { cell = cells.NullCell<spotEditData>() } }
+
+fn spotEditFields() spotEditData {
+
+    spotEditData {
+        mode = "heal"
+        x = 0.5
+        y = 0.5
+        sourceX = 0.5
+        sourceY = 0.5
+        radius = 0.02
+        feather = 0.5
+        opacity = 1.0
+        autoSource = true
+    }
+}
+
+fn freshSpotEdit() SpotEdit {
+
+    SpotEdit { cell = cells.NewCell(spotEditFields()) }
+}
+
+fn NewSpotEdit() SpotEdit {
+    const made = freshSpotEdit()
+    made
+}
+
+fn SpotEditRead(o jsondoc.Object) SpotEdit {
+    const s = NewSpotEdit()
+    if o.HasMember("mode") {
+        s.SetMode(o.GetStringMember("mode"))
+    }
+    if o.HasMember("x") {
+        s.SetX(JsonDouble(o.GetMember("x")))
+    }
+    if o.HasMember("y") {
+        s.SetY(JsonDouble(o.GetMember("y")))
+    }
+    if o.HasMember("source_x") {
+        s.SetSourceX(JsonDouble(o.GetMember("source_x")))
+    }
+    if o.HasMember("source_y") {
+        s.SetSourceY(JsonDouble(o.GetMember("source_y")))
+    }
+    if o.HasMember("radius") {
+        s.SetRadius(numeric.Clamp(JsonDouble(o.GetMember("radius")), 0.001, 0.5))
+    }
+    if o.HasMember("feather") {
+        s.SetFeather(numeric.Clamp(JsonDouble(o.GetMember("feather")), 0.0, 1.0))
+    }
+    if o.HasMember("opacity") {
+        s.SetOpacity(numeric.Clamp(JsonDouble(o.GetMember("opacity")), 0.0, 1.0))
+    }
+    if o.HasMember("auto_source") {
+        s.SetAutoSource(o.GetBooleanMember("auto_source"))
+    }
+    return s
+}
+
+@threadlocal
+var hslBandsKept cells.List<String> = cells.TextsOf(["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"])
+
+fn HslBands() cells.List<String> { hslBandsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var hslBandHuesKept samples.Doubles = samples.DoublesOf([0.0, 30.0, 60.0, 120.0, 180.0, 225.0, 270.0, 315.0])
+
+fn HslBandHues() samples.Doubles { hslBandHuesKept.With(fn(value samples.Doubles) samples.Doubles { value.Clone() }) }
+
+fn JsonDouble(node jsondoc.Node) f64 {
+    const t = node.GetValueKind()
+    if t == jsondoc.ValueKind.Int return values.RealOfI64(node.GetInt())
+    if t == jsondoc.ValueKind.Bool {
+        return 1.0 if node.GetBoolean() else 0.0
+    }
+    if t == jsondoc.ValueKind.Text return values.ParseReal(cells.OrEmpty(node.GetString()))
+    return node.GetDouble()
+}

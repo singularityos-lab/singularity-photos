@@ -1,0 +1,1691 @@
+package photos
+
+import photos.model
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.numeric
+import sinty.platform
+import sinty.rasters
+import sinty.samples
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct pickHandlerData {
+    run fn(f64, f64, f64, f64, f64) void
+}
+
+struct PickHandler implements cells.Handle<PickHandler> {
+    cell cells.Cell<pickHandlerData>
+
+    fn Clone(self) PickHandler { PickHandler { cell = self.cell.Clone() } }
+
+    fn Same(self, other PickHandler) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, nx f64, ny f64, r f64, g f64, b f64) void { self.cell.With(fn(data pickHandlerData) void capture(nx, ny, r, g, b) { runPickHandler(data.run, nx, ny, r, g, b) }) }
+}
+
+fn NoPickHandler() PickHandler { PickHandler { cell = cells.NullCell<pickHandlerData>() } }
+
+fn NewPickHandler($run fn(f64, f64, f64, f64, f64) void) PickHandler { PickHandler { cell = cells.NewCell<pickHandlerData>(pickHandlerData { run = run }) } }
+
+fn runPickHandler(call fn(f64, f64, f64, f64, f64) void, nx f64, ny f64, r f64, g f64, b f64) void { call(nx, ny, r, g, b) }
+
+struct weakEditView {
+    native Option<sit.Box>
+    cell cells.Weak<editViewData>
+
+    fn Clone(self) weakEditView { weakEditView { native = self.native cell = self.cell.Clone() } }
+
+    fn Get(self) EditView { EditView { native = self.native cell = self.cell.Get() } }
+}
+
+struct editViewData {
+    savedParams model.EditParams
+    pages Option<sinty.InspectorPanel>
+    spinner Option<sit.Spinner>
+    toolbar Option<sit.Box>
+    panel Option<sinty.InspectorPanel>
+    panelBin Option<sinty.MotionBin>
+    toolbarBin Option<sinty.MotionBin>
+    compareButton Option<sit.ToggleButton>
+    undoButton Option<sit.Button>
+    redoButton Option<sit.Button>
+    filterButtons cells.Map<String, sit.ToggleButton>
+    filterPictures cells.Map<String, sit.Picture>
+    aspectRow ChoiceRow
+    undoStack cells.List<model.EditParams>
+    undoLabels cells.List<String>
+    redoStack cells.List<model.EditParams>
+    redoLabels cells.List<String>
+    coalesceId u32
+    coalesceLabel String
+    syncing bool
+    displayChanged bool
+    rendering bool
+    renderPending bool
+    renderGeneration u32
+    cache model.DevelopCache
+    beforeCache model.DevelopCache
+    cropControls DevelopControls
+    developPanel DevelopPanel
+    masksPanel MasksPanel
+    healPanel HealPanel
+    historyPanel HistoryPanel
+    presetsPanel PresetsPanel
+    pickHandler PickHandler
+    previousTool String
+    proofProfileId String
+    proofIntent String
+    proofEnabled bool
+    gamutWarning bool
+    displayTransform rasters.ColorTransform
+    displayTransformKey String
+    uprightSwitcher ChoiceRow
+    file platform.File
+    variant String
+    params model.EditParams
+    busy bool
+    canRevert bool
+    photo model.DecodedPhoto
+    lastResult model.RenderResult
+    settings appcore.Settings
+    canvas EditCanvas
+    histogram HistogramView
+    finishedEvent cells.Signal<bool>
+    messageEvent cells.Signal<String>
+    paramsChangedEvent cells.Signal<bool>
+    renderedEvent cells.Signal<bool>
+    noticeEvent cells.Signal<String>
+}
+
+struct EditView implements cells.Handle<EditView> {
+    native Option<sit.Box>
+    cell cells.Cell<editViewData>
+
+    fn Clone(self) EditView { EditView { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other EditView) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn Weak(self) weakEditView { weakEditView { native = self.native cell = self.cell.Weak() } }
+
+    fn SavedParams(self) model.EditParams { cells.Read(self.cell, fn(data editViewData) model.EditParams { data.savedParams.Clone() }) }
+
+    fn SetSavedParams(self, value model.EditParams) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.savedParams = value.Clone() }) }
+
+    fn Pages(self) sinty.InspectorPanel { cells.Read(self.cell, fn(data editViewData) sinty.InspectorPanel { values.Must(data.pages) }) }
+
+    fn SetPages(self, value sinty.InspectorPanel) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.pages = .Some(value) }) }
+
+    fn Spinner(self) sit.Spinner { cells.Read(self.cell, fn(data editViewData) sit.Spinner { values.Must(data.spinner) }) }
+
+    fn SetSpinner(self, value sit.Spinner) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.spinner = .Some(value) }) }
+
+    fn Toolbar(self) sit.Box { cells.Read(self.cell, fn(data editViewData) sit.Box { values.Must(data.toolbar) }) }
+
+    fn SetToolbar(self, value sit.Box) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.toolbar = .Some(value) }) }
+
+    fn Panel(self) sinty.InspectorPanel { cells.Read(self.cell, fn(data editViewData) sinty.InspectorPanel { values.Must(data.panel) }) }
+
+    fn SetPanel(self, value sinty.InspectorPanel) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.panel = .Some(value) }) }
+
+    fn PanelBin(self) sinty.MotionBin { cells.Read(self.cell, fn(data editViewData) sinty.MotionBin { values.Must(data.panelBin) }) }
+
+    fn SetPanelBin(self, value sinty.MotionBin) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.panelBin = .Some(value) }) }
+
+    fn ToolbarBin(self) sinty.MotionBin { cells.Read(self.cell, fn(data editViewData) sinty.MotionBin { values.Must(data.toolbarBin) }) }
+
+    fn SetToolbarBin(self, value sinty.MotionBin) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.toolbarBin = .Some(value) }) }
+
+    fn CompareButton(self) sit.ToggleButton { cells.Read(self.cell, fn(data editViewData) sit.ToggleButton { values.Must(data.compareButton) }) }
+
+    fn SetCompareButton(self, value sit.ToggleButton) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.compareButton = .Some(value) }) }
+
+    fn UndoButton(self) sit.Button { cells.Read(self.cell, fn(data editViewData) sit.Button { values.Must(data.undoButton) }) }
+
+    fn SetUndoButton(self, value sit.Button) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.undoButton = .Some(value) }) }
+
+    fn RedoButton(self) sit.Button { cells.Read(self.cell, fn(data editViewData) sit.Button { values.Must(data.redoButton) }) }
+
+    fn SetRedoButton(self, value sit.Button) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.redoButton = .Some(value) }) }
+
+    fn FilterButtons(self) cells.Map<String, sit.ToggleButton> { cells.Read(self.cell, fn(data editViewData) cells.Map<String, sit.ToggleButton> { data.filterButtons.Clone() }) }
+
+    fn SetFilterButtons(self, value cells.Map<String, sit.ToggleButton>) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.filterButtons = value.Clone() }) }
+
+    fn FilterPictures(self) cells.Map<String, sit.Picture> { cells.Read(self.cell, fn(data editViewData) cells.Map<String, sit.Picture> { data.filterPictures.Clone() }) }
+
+    fn SetFilterPictures(self, value cells.Map<String, sit.Picture>) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.filterPictures = value.Clone() }) }
+
+    fn AspectRow(self) ChoiceRow { cells.Read(self.cell, fn(data editViewData) ChoiceRow { data.aspectRow.Clone() }) }
+
+    fn SetAspectRow(self, value ChoiceRow) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.aspectRow = value.Clone() }) }
+
+    fn UndoStack(self) cells.List<model.EditParams> { cells.Read(self.cell, fn(data editViewData) cells.List<model.EditParams> { data.undoStack.Clone() }) }
+
+    fn SetUndoStack(self, value cells.List<model.EditParams>) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.undoStack = value.Clone() }) }
+
+    fn UndoLabels(self) cells.List<String> { cells.Read(self.cell, fn(data editViewData) cells.List<String> { data.undoLabels.Clone() }) }
+
+    fn SetUndoLabels(self, value cells.List<String>) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.undoLabels = value.Clone() }) }
+
+    fn RedoStack(self) cells.List<model.EditParams> { cells.Read(self.cell, fn(data editViewData) cells.List<model.EditParams> { data.redoStack.Clone() }) }
+
+    fn SetRedoStack(self, value cells.List<model.EditParams>) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.redoStack = value.Clone() }) }
+
+    fn RedoLabels(self) cells.List<String> { cells.Read(self.cell, fn(data editViewData) cells.List<String> { data.redoLabels.Clone() }) }
+
+    fn SetRedoLabels(self, value cells.List<String>) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.redoLabels = value.Clone() }) }
+
+    fn CoalesceId(self) u32 { cells.Read(self.cell, fn(data editViewData) u32 { data.coalesceId }) }
+
+    fn SetCoalesceId(self, value u32) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.coalesceId = value }) }
+
+    fn CoalesceLabel(self) String { cells.Read(self.cell, fn(data editViewData) String { strings.Copy(data.coalesceLabel) }) }
+
+    fn SetCoalesceLabel(self, value String) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.coalesceLabel = strings.Copy(value) }) }
+
+    fn Syncing(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.syncing }) }
+
+    fn SetSyncing(self, value bool) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.syncing = value }) }
+
+    fn DisplayChanged(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.displayChanged }) }
+
+    fn SetDisplayChanged(self, value bool) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.displayChanged = value }) }
+
+    fn Rendering(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.rendering }) }
+
+    fn SetRendering(self, value bool) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.rendering = value }) }
+
+    fn RenderPending(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.renderPending }) }
+
+    fn SetRenderPending(self, value bool) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.renderPending = value }) }
+
+    fn RenderGeneration(self) u32 { cells.Read(self.cell, fn(data editViewData) u32 { data.renderGeneration }) }
+
+    fn SetRenderGeneration(self, value u32) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.renderGeneration = value }) }
+
+    fn Cache(self) model.DevelopCache { cells.Read(self.cell, fn(data editViewData) model.DevelopCache { data.cache.Clone() }) }
+
+    fn SetCache(self, value model.DevelopCache) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.cache = value.Clone() }) }
+
+    fn BeforeCache(self) model.DevelopCache { cells.Read(self.cell, fn(data editViewData) model.DevelopCache { data.beforeCache.Clone() }) }
+
+    fn SetBeforeCache(self, value model.DevelopCache) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.beforeCache = value.Clone() }) }
+
+    fn CropControls(self) DevelopControls { cells.Read(self.cell, fn(data editViewData) DevelopControls { data.cropControls.Clone() }) }
+
+    fn SetCropControls(self, value DevelopControls) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.cropControls = value.Clone() }) }
+
+    fn DevelopPanel(self) DevelopPanel { cells.Read(self.cell, fn(data editViewData) DevelopPanel { data.developPanel.Clone() }) }
+
+    fn SetDevelopPanel(self, value DevelopPanel) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.developPanel = value.Clone() }) }
+
+    fn MasksPanel(self) MasksPanel { cells.Read(self.cell, fn(data editViewData) MasksPanel { data.masksPanel.Clone() }) }
+
+    fn SetMasksPanel(self, value MasksPanel) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.masksPanel = value.Clone() }) }
+
+    fn HealPanel(self) HealPanel { cells.Read(self.cell, fn(data editViewData) HealPanel { data.healPanel.Clone() }) }
+
+    fn SetHealPanel(self, value HealPanel) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.healPanel = value.Clone() }) }
+
+    fn HistoryPanel(self) HistoryPanel { cells.Read(self.cell, fn(data editViewData) HistoryPanel { data.historyPanel.Clone() }) }
+
+    fn SetHistoryPanel(self, value HistoryPanel) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.historyPanel = value.Clone() }) }
+
+    fn PresetsPanel(self) PresetsPanel { cells.Read(self.cell, fn(data editViewData) PresetsPanel { data.presetsPanel.Clone() }) }
+
+    fn SetPresetsPanel(self, value PresetsPanel) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.presetsPanel = value.Clone() }) }
+
+    fn PickHandler(self) PickHandler { cells.Read(self.cell, fn(data editViewData) PickHandler { data.pickHandler.Clone() }) }
+
+    fn SetPickHandler(self, value PickHandler) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.pickHandler = value.Clone() }) }
+
+    fn PreviousTool(self) String { cells.Read(self.cell, fn(data editViewData) String { strings.Copy(data.previousTool) }) }
+
+    fn SetPreviousTool(self, value String) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.previousTool = strings.Copy(value) }) }
+
+    fn ProofProfileId(self) String { cells.Read(self.cell, fn(data editViewData) String { strings.Copy(data.proofProfileId) }) }
+
+    fn SetProofProfileId(self, value String) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.proofProfileId = strings.Copy(value) }) }
+
+    fn ProofIntent(self) String { cells.Read(self.cell, fn(data editViewData) String { strings.Copy(data.proofIntent) }) }
+
+    fn SetProofIntent(self, value String) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.proofIntent = strings.Copy(value) }) }
+
+    fn ProofEnabled(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.proofEnabled }) }
+
+    fn SetProofEnabled(self, value bool) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.proofEnabled = value }) }
+
+    fn GamutWarning(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.gamutWarning }) }
+
+    fn SetGamutWarning(self, value bool) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.gamutWarning = value }) }
+
+    fn DisplayTransform(self) rasters.ColorTransform { cells.Read(self.cell, fn(data editViewData) rasters.ColorTransform { data.displayTransform.Clone() }) }
+
+    fn SetDisplayTransform(self, value rasters.ColorTransform) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.displayTransform = value.Clone() }) }
+
+    fn DisplayTransformKey(self) String { cells.Read(self.cell, fn(data editViewData) String { strings.Copy(data.displayTransformKey) }) }
+
+    fn SetDisplayTransformKey(self, value String) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.displayTransformKey = strings.Copy(value) }) }
+
+    fn UprightSwitcher(self) ChoiceRow { cells.Read(self.cell, fn(data editViewData) ChoiceRow { data.uprightSwitcher.Clone() }) }
+
+    fn SetUprightSwitcher(self, value ChoiceRow) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.uprightSwitcher = value.Clone() }) }
+
+    fn File(self) platform.File { cells.Read(self.cell, fn(data editViewData) platform.File { data.file.Clone() }) }
+
+    fn SetFile(self, value platform.File) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.file = value.Clone() }) }
+
+    fn Variant(self) String { cells.Read(self.cell, fn(data editViewData) String { strings.Copy(data.variant) }) }
+
+    fn SetVariant(self, value String) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.variant = strings.Copy(value) }) }
+
+    fn Params(self) model.EditParams { cells.Read(self.cell, fn(data editViewData) model.EditParams { data.params.Clone() }) }
+
+    fn SetParams(self, value model.EditParams) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.params = value.Clone() }) }
+
+    fn Busy(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.busy }) }
+
+    fn SetBusy(self, value bool) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.busy = value }) }
+
+    fn CanRevert(self) bool { cells.Read(self.cell, fn(data editViewData) bool { data.canRevert }) }
+
+    fn SetCanRevert(self, value bool) void {
+        if self.CanRevert() == value return
+        self.cell.Edit(fn(&data editViewData) void capture(value) { data.canRevert = value })
+        self.EmitNotice("can-revert")
+    }
+
+    fn Photo(self) model.DecodedPhoto { cells.Read(self.cell, fn(data editViewData) model.DecodedPhoto { data.photo.Clone() }) }
+
+    fn SetPhoto(self, value model.DecodedPhoto) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.photo = value.Clone() }) }
+
+    fn LastResult(self) model.RenderResult { cells.Read(self.cell, fn(data editViewData) model.RenderResult { data.lastResult.Clone() }) }
+
+    fn SetLastResult(self, value model.RenderResult) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.lastResult = value.Clone() }) }
+
+    fn Settings(self) appcore.Settings { cells.Read(self.cell, fn(data editViewData) appcore.Settings { data.settings.Clone() }) }
+
+    fn SetSettings(self, value appcore.Settings) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.settings = value.Clone() }) }
+
+    fn Canvas(self) EditCanvas { cells.Read(self.cell, fn(data editViewData) EditCanvas { data.canvas.Clone() }) }
+
+    fn SetCanvas(self, value EditCanvas) void { self.cell.Edit(fn(&data editViewData) void capture(value) { data.canvas = value.Clone() }) }
+
+    fn Histogram(self) HistogramView { cells.Read(self.cell, fn(data editViewData) HistogramView { data.histogram.Clone() }) }
+
+    fn SetHistogram(self, value HistogramView) void {
+        self.cell.Edit(fn(&data editViewData) void capture(value) { data.histogram = value.Clone() })
+        self.EmitNotice("histogram")
+    }
+
+    fn OnFinished(self, $handler fn(bool) void) u64 { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Connect($handler) }
+
+    fn EmitFinished(self, saved bool) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Emit(saved) }
+
+    fn ForgetFinished(self, id u64) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Disconnect(id) }
+
+    fn OnMessage(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.messageEvent.Clone() }).Connect($handler) }
+
+    fn EmitMessage(self, text String) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.messageEvent.Clone() }).Emit(text) }
+
+    fn ForgetMessage(self, id u64) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id) }
+
+    fn OnParamsChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.paramsChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitParamsChanged(self) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.paramsChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetParamsChanged(self, id u64) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.paramsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnRendered(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.renderedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitRendered(self) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.renderedEvent.Clone() }).Emit(true) }
+
+    fn ForgetRendered(self, id u64) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.renderedEvent.Clone() }).Disconnect(id) }
+
+    fn OnNotice(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.noticeEvent.Clone() }).Connect($handler) }
+
+    fn EmitNotice(self, property String) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.noticeEvent.Clone() }).Emit(property) }
+
+    fn ForgetNotice(self, id u64) void { cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id) }
+
+    /// Calls the handler each time this property is set.
+    fn OnNotify(self, name String, $handler fn() void) u64 {
+        const wanted = strings.Copy(name)
+        self.OnNotice(fn(property String) void capture($handler, $wanted) { if property == wanted { handler() } })
+    }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.finishedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.messageEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.paramsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editViewData) cells.Signal<bool> { data.renderedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data editViewData) cells.Signal<String> { data.noticeEvent.Clone() }).Disconnect(id)
+    }
+
+    fn OnKey(self, keyval u32, keycode u32, stateValue u32) bool {
+        const ctrl = (stateValue & sit.ModifierTypeControlMask()) != 0
+        const shift = (stateValue & sit.ModifierTypeShiftMask()) != 0
+        if ctrl && (keyval == sit.Keyz() || keyval == sit.KeyZ()) {
+            if shift {
+                self.Redo()
+            } else {
+                self.Undo()
+            }
+            return true
+        }
+        if ctrl && shift && (keyval == sit.Keyc() || keyval == sit.KeyC()) {
+            self.PresetsPanel().CopySettings()
+            return true
+        }
+        if ctrl && shift && (keyval == sit.Keyv() || keyval == sit.KeyV()) {
+            self.PasteSettings()
+            return true
+        }
+        if !ctrl && keyval == sit.Keybackslash() {
+            self.CompareButton().SetActive(!self.CompareButton().GetActive())
+            return true
+        }
+        if !ctrl && (keyval == sit.KeyDelete() || keyval == sit.KeyBackSpace()) {
+            if self.Canvas().Tool() == "heal" {
+                self.HealPanel().DeleteSelected()
+                return true
+            }
+        }
+        if !ctrl && !shift && !(!values.Must(self.base().GetRoot()).AsWindow().IsNone() && !values.Must(values.Must(values.Must(self.base().GetRoot()).AsWindow()).GetFocus()).AsEditable().IsNone()) {
+            if keyval == sit.Keyd() {
+                self.ShowPage("adjust")
+                return true
+            }
+            if keyval == sit.Keyr() {
+                self.ShowPage("crop")
+                return true
+            }
+            if keyval == sit.Keym() {
+                self.ShowPage("masks")
+                return true
+            }
+            if keyval == sit.Keyq() {
+                self.ShowPage("heal")
+                return true
+            }
+            if keyval == sit.Keyy() {
+                self.CompareButton().SetActive(!self.CompareButton().GetActive())
+                return true
+            }
+        }
+        if !ctrl && keyval == sit.Keyo() && self.Canvas().Tool() != "" {
+            self.Canvas().SetShowOverlay(!self.Canvas().ShowOverlay())
+            return true
+        }
+        return false
+    }
+
+    fn Map(self) void {
+        self.base().Map()
+        discard sinty.Reveal(self.PanelBin().Widget, sinty.Preset.FadeSlide, 0)
+        discard sinty.Reveal(self.ToolbarBin().Widget, sinty.Preset.FadeSlide, sinty.StaggerDelay(1, 20, 8))
+    }
+
+    fn PageWrap(self, child sit.WidgetRef) sit.ScrolledWindow {
+        const box = sit.NewBox(sit.Orientation.Vertical, 12)
+        box.AddCssClass("photo-edit-page")
+        box.SetMarginStart(14)
+        box.SetMarginEnd(14)
+        box.SetMarginTop(2)
+        box.SetMarginBottom(14)
+        box.Append(child)
+        const scroll = sit.NewScrolledWindow()
+        const policy = scroll.GetPolicy()
+        scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+        scroll.SetPropagateNaturalWidth(false)
+        scroll.SetVexpand(true)
+        scroll.SetChild(sinty.NewMotionBin(box).Widget)
+        const wheel = sit.NewEventControllerScroll(sit.EventControllerScrollFlagsVertical())
+        wheel.SetPropagationPhase(sit.PropagationPhase.Capture)
+        discard wheel.OnScroll(fn(dx f64, dy f64) bool capture(scroll, wheel) {
+            const adj = scroll.GetVadjustment()
+            const step = 60.0 if wheel.GetUnit() == sit.ScrollUnit.Wheel else 1.0
+            adj.SetValue(numeric.Clamp(adj.GetValue() + dy * step, adj.GetLower(), adj.GetUpper() - adj.GetPageSize()))
+            return true
+        })
+        scroll.AddController(wheel)
+        return scroll
+    }
+
+    fn BuildToolbar(self) void {
+        const strip = sinty.NewControlStrip(6, 6)
+        self.SetToolbar(strip)
+        self.Toolbar().AddCssClass("photo-edit-strip")
+        const auto = strip.AddIconButton("singularity-photos-enhance-symbolic", i18n.TrIn("singularity-photos", "Auto Enhance"), .None)
+        const owner = self.Clone()
+        discard auto.OnClicked(fn() void capture($owner) {
+            owner.AutoEnhance()
+        })
+        self.SetCompareButton(strip.AddIconToggle("singularity-photos-compare-symbolic", i18n.TrIn("singularity-photos", "Compare with Original (\\)"), .None))
+        const owner2 = self.Clone()
+        discard self.CompareButton().OnToggled(fn() void capture($owner2) {
+            owner2.SetCompare(owner2.CompareButton().GetActive())
+        })
+        strip.AddSpacer()
+        self.SetUndoButton(strip.AddIconButton("edit-undo-symbolic", i18n.TrIn("singularity-photos", "Undo (Ctrl+Z)"), .None))
+        const owner3 = self.Clone()
+        discard self.UndoButton().OnClicked(fn() void capture($owner3) {
+            owner3.Undo()
+        })
+        self.SetRedoButton(strip.AddIconButton("edit-redo-symbolic", i18n.TrIn("singularity-photos", "Redo (Shift+Ctrl+Z)"), .None))
+        const owner4 = self.Clone()
+        discard self.RedoButton().OnClicked(fn() void capture($owner4) {
+            owner4.Redo()
+        })
+    }
+
+    fn ShowPage(self, name String) void {
+        if self.Pages().Stack.GetChildByName(name).IsNone() return
+        if self.Pages().Page() == name && !(name == "crop" && self.Canvas().Mode() != Mode.Crop) return
+        self.SetSyncing(true)
+        self.Pages().SetPage(name)
+        self.SetSyncing(false)
+        const pageScroll = values.Must(self.Pages().Stack.GetVisibleChild()).AsScrolledWindow()
+        const viewport = unported("edit_edit_view:308", "cast from Sit.Widget? to Sit.Viewport?") if !pageScroll.IsNone() else .None
+        const bin = unported("edit_edit_view:309", "cast from Sit.Widget? to Singularity.Animation.MotionBin?") if !viewport.IsNone() else .None
+        if !bin.IsNone() {
+            discard sinty.Reveal(values.Must(bin).Widget, sinty.Preset.FadeSlide, 0)
+        }
+        if name == "crop" {
+            self.CompareButton().SetActive(false)
+            self.Canvas().SetCropX(self.Params().CropX())
+            self.Canvas().SetCropY(self.Params().CropY())
+            self.Canvas().SetCropW(self.Params().CropW())
+            self.Canvas().SetCropH(self.Params().CropH())
+            self.Canvas().SetMode(Mode.Crop)
+        } else {
+            if self.Canvas().Mode() == Mode.Crop {
+                self.Canvas().SetMode(Mode.Compare if self.CompareButton().GetActive() else Mode.View)
+            }
+        }
+        self.CompareButton().SetSensitive(name != "crop")
+        self.Canvas().SetTool("")
+        self.Canvas().SetMaskOverlay(.None)
+        self.Canvas().SetComponent(model.NoMaskComponent())
+        self.Canvas().SetSpots(cells.NullList<model.SpotEdit>())
+        if name == "masks" {
+            self.MasksPanel().ActivateTools()
+        } else {
+            if name == "heal" {
+                self.HealPanel().ActivateTools()
+            } else {
+                if name == "history" {
+                    self.HistoryPanel().Refresh()
+                }
+            }
+        }
+        self.ScheduleRender()
+    }
+
+    fn CurrentPage(self) String {
+        const found = self.Pages().Page()
+        return strings.Copy(found) if !false else "adjust"
+    }
+
+    fn SetCompare(self, on bool) void {
+        if self.CompareButton().GetActive() != on {
+            self.CompareButton().SetActive(on)
+            return
+        }
+        if on && self.Canvas().Mode() == Mode.Crop {
+            self.ShowPage("adjust")
+        }
+        self.Canvas().SetMode(Mode.Compare if on else Mode.View)
+        if on {
+            self.Canvas().SetDivider(0.5)
+        }
+        self.ScheduleRender()
+    }
+
+    fn BuildFiltersPage(self) sit.WidgetRef {
+        const box = sit.NewBox(sit.Orientation.Vertical, 12)
+        const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Filters"))
+        const flow = sit.NewFlowBox()
+        flow.SetSelectionMode(sit.SelectionMode.None)
+        flow.SetHomogeneous(true)
+        flow.SetMinChildrenPerLine(2)
+        flow.SetMaxChildrenPerLine(2)
+        flow.SetColumnSpacing(8)
+        flow.SetRowSpacing(8)
+        flow.SetMarginStart(8)
+        flow.SetMarginEnd(8)
+        flow.SetMarginTop(8)
+        flow.SetMarginBottom(8)
+        var first Option<sit.ToggleButton> = .None
+        for f in model.FilterPresetAll().Items() {
+            const button = sit.NewToggleButton()
+            button.AddCssClass("flat")
+            button.AddCssClass("photo-filter-button")
+            const tile = sit.NewBox(sit.Orientation.Vertical, 4)
+            const pic = sit.NewPicture()
+            pic.SetContentFit(sit.ContentFit.Cover)
+            pic.SetSizeRequest(120, pic.GetSizeRequest()[1])
+            pic.SetSizeRequest(pic.GetSizeRequest()[0], 90)
+            pic.AddCssClass("photo-filter-thumb")
+            pic.SetOverflow(sit.Overflow.Hidden)
+            const label = sit.NewLabel(f.Name())
+            label.AddCssClass("caption")
+            tile.Append(pic)
+            tile.Append(label)
+            button.SetChild(tile)
+            button.SetTooltipText(f.Name())
+            if first.IsNone() {
+                first = .Some(button)
+            } else {
+                button.SetGroup(values.Must(first))
+            }
+            const id = f.IdValue()
+            const owner = self.Clone()
+            const id2 = strings.Copy(id)
+            discard button.OnToggled(fn() void capture(button, $owner, $id2) {
+                if !button.GetActive() || owner.Syncing() return
+                owner.SetFilter(id2)
+            })
+            self.FilterButtons().Set(strings.Copy(id), button)
+            self.FilterPictures().Set(strings.Copy(id), pic)
+            flow.Append(button)
+        }
+        const holder = sinty.NewPreferencesRow()
+        holder.Row.SetActivatable(false)
+        holder.Row.AddCssClass("photo-edit-static-row")
+        holder.Row.SetChild(flow)
+        group.AddRow(holder.AsWidget())
+        box.Append(group.AsWidget())
+        box.Append(self.PresetsPanel().base())
+        return box.AsWidget()
+    }
+
+    fn BuildCropPage(self) sit.WidgetRef {
+        const box = sit.NewBox(sit.Orientation.Vertical, 12)
+        const aspectGroup = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Aspect Ratio"))
+        self.SetAspectRow(NewChoiceRow(i18n.TrIn("singularity-photos", "Shape")))
+        for i in range(0, model.AspectPresetCount(), 1) {
+            const id = "aspect-" + format.I32(i)
+            const label = model.AspectPresetOf(i).Label()
+            self.AspectRow().AddOption(id, label)
+        }
+        const owner = self.Clone()
+        discard self.AspectRow().OnChosen(fn(name String) void capture($owner) {
+            if owner.Syncing() return
+            owner.ApplyAspect(numeric.ParseInt(cells.Substring(name, 7, -1)))
+        })
+        aspectGroup.AddRow(self.AspectRow().base().AsWidget())
+        box.Append(aspectGroup.AsWidget())
+        const orient = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Orientation"))
+        const owner2 = self.Clone()
+        orient.AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Rotate Left"), "object-rotate-left-symbolic", NewBubbleAction(fn() void capture($owner2) {
+            owner2.Rotate(-1)
+        })).AsWidget())
+        const owner3 = self.Clone()
+        orient.AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Rotate Right"), "object-rotate-right-symbolic", NewBubbleAction(fn() void capture($owner3) {
+            owner3.Rotate(1)
+        })).AsWidget())
+        const owner4 = self.Clone()
+        orient.AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Flip Horizontally"), "singularity-photos-flip-symbolic", NewBubbleAction(fn() void capture($owner4) {
+            owner4.Flip()
+        })).AsWidget())
+        box.Append(orient.AsWidget())
+        const straighten = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Straighten"))
+        const owner5 = self.Clone()
+        const owner6 = self.Clone()
+        straighten.AddRow(self.CropControls().Slider(i18n.TrIn("singularity-photos", "Angle"), -model.EditParamsMaxStraighten(), model.EditParamsMaxStraighten(), 0.0, 1.0, NewValueGetter(fn() f64 capture($owner5) {
+            owner5.Params().Straighten()
+        }), NewValueSetter(fn(v f64) void capture($owner6) {
+            owner6.Params().SetStraighten(v)
+        }), NewValueFormat(fn(v f64) String {
+            values.Fixed(v, 1) + "°"
+        }), 0.1).AsWidget())
+        box.Append(straighten.AsWidget())
+        const upright = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Upright"))
+        const switcher = NewChoiceRow(i18n.TrIn("singularity-photos", "Mode"))
+        switcher.AddOption("off", i18n.TrIn("singularity-photos", "Off"))
+        switcher.AddOption("auto", i18n.TrIn("singularity-photos", "Auto"))
+        switcher.AddOption("level", i18n.TrIn("singularity-photos", "Level"))
+        switcher.AddOption("vertical", i18n.TrIn("singularity-photos", "Vertical"))
+        switcher.AddOption("full", i18n.TrIn("singularity-photos", "Full"))
+        switcher.AddOption("guided", i18n.TrIn("singularity-photos", "Guided"))
+        const owner7 = self.Clone()
+        discard switcher.OnChosen(fn(name String) void capture($owner7) {
+            if owner7.Syncing() return
+            owner7.ApplyUpright(name)
+        })
+        self.SetUprightSwitcher(switcher.Clone())
+        upright.AddRow(switcher.base().AsWidget())
+        box.Append(upright.AsWidget())
+        const transform = sinty.NewPreferencesGroup(i18n.TrIn("singularity-photos", "Transform"))
+        const keys = values.GridOf<String>(cells.TextsOf(["transform.vertical", i18n.TrIn("singularity-photos", "Vertical"), "transform.horizontal", i18n.TrIn("singularity-photos", "Horizontal"), "transform.aspect", i18n.TrIn("singularity-photos", "Aspect"), "transform.x", i18n.TrIn("singularity-photos", "Horizontal Offset"), "transform.y", i18n.TrIn("singularity-photos", "Vertical Offset")]), 2)
+        var i = 0
+        while i < keys.Rows() {
+            const key = keys.At(i, 0)
+            const owner8 = self.Clone()
+            const key2 = strings.Copy(key)
+            const owner9 = self.Clone()
+            const key3 = strings.Copy(key)
+            transform.AddRow(self.CropControls().Slider(keys.At(i, 1), -1.0, 1.0, 0.0, 100.0, NewValueGetter(fn() f64 capture($owner8, $key2) {
+                owner8.Params().Develop().Get(key2)
+            }), NewValueSetter(fn(v f64) void capture($owner9, $key3) {
+                owner9.Params().Develop().Set(key3, v)
+            }), NewValueFormat(fn(value1 f64) String { DevelopControlsSigned(value1) }), 0.0).AsWidget())
+            i += 1
+        }
+        const owner8 = self.Clone()
+        const owner9 = self.Clone()
+        transform.AddRow(self.CropControls().Slider(i18n.TrIn("singularity-photos", "Rotate"), -10.0, 10.0, 0.0, 1.0, NewValueGetter(fn() f64 capture($owner8) {
+            owner8.Params().Develop().Get("transform.rotate")
+        }), NewValueSetter(fn(v f64) void capture($owner9) {
+            owner9.Params().Develop().Set("transform.rotate", v)
+        }), NewValueFormat(fn(v f64) String {
+            values.Fixed(v, 1) + "°"
+        }), 0.1).AsWidget())
+        const owner10 = self.Clone()
+        const owner11 = self.Clone()
+        transform.AddRow(self.CropControls().Slider(i18n.TrIn("singularity-photos", "Scale"), 0.5, 1.5, 1.0, 100.0, NewValueGetter(fn() f64 capture($owner10) {
+            owner10.Params().Develop().Get("transform.scale")
+        }), NewValueSetter(fn(v f64) void capture($owner11) {
+            owner11.Params().Develop().Set("transform.scale", v)
+        }), NewValueFormat(fn(v f64) String {
+            format.I32(values.IntOfF64(numeric.Round(v))) + "%"
+        }), 0.0).AsWidget())
+        box.Append(transform.AsWidget())
+        const owner12 = self.Clone()
+        transform.AddRow(DevelopControlsActionRow(i18n.TrIn("singularity-photos", "Reset Crop and Geometry"), "edit-undo-symbolic", NewEditAction(fn() void capture($owner12) {
+            owner12.Record(i18n.TrIn("singularity-photos", "Reset Crop"), false)
+            owner12.Params().SetQuarterTurns(0)
+            owner12.Params().SetFlip(false)
+            owner12.Params().SetStraighten(0.0)
+            owner12.Params().SetCrop(0.0, 0.0, 1.0, 1.0)
+            owner12.Params().Develop().ResetPrefix("transform.")
+            owner12.Params().Develop().SetString("upright", .None)
+            owner12.Params().Develop().SetString("upright.guides", .None)
+            owner12.Canvas().SetGuides(samples.NewDoubles(0))
+            owner12.Canvas().SetAspect(0.0)
+            owner12.Changed()
+        })).AsWidget())
+        return box.AsWidget()
+    }
+
+    fn SolveGuides(self) void {
+        if self.Photo().IsNull() return
+        const g = model.NewGeometryMap(self.Params(), self.Photo().FullWidth(), self.Photo().FullHeight(), 0, false)
+        var oriented = samples.NewDoubles(0)
+        const src = self.Canvas().Guides().Copy()
+        var i = 0
+        while i + 3 < src.Size() {
+            var ax = 0.0
+            var ay = 0.0
+            var bx = 0.0
+            var by = 0.0
+            g.SourceToOriented(src.At(i) * f64.From(self.Photo().FullWidth()), src.At(i + 1) * f64.From(self.Photo().FullHeight()), &ax, &ay)
+            g.SourceToOriented(src.At(i + 2) * f64.From(self.Photo().FullWidth()), src.At(i + 3) * f64.From(self.Photo().FullHeight()), &bx, &by)
+            if numeric.Hypot(bx - ax, by - ay) < 8.0 {
+                i += 4
+                continue
+            }
+            oriented.Add(ax)
+            oriented.Add(ay)
+            oriented.Add(bx)
+            oriented.Add(by)
+            i += 4
+        }
+        self.Params().Develop().SetString("upright.guides", .Some(model.FormatGuides(src)))
+        var v = 0.0
+        var h = 0.0
+        var r = 0.0
+        if oriented.Size() >= 4 {
+            model.SolveGuided(oriented, g.OrientedWidth(), g.OrientedHeight(), &v, &h, &r)
+        }
+        self.Params().Develop().Set("transform.vertical", v)
+        self.Params().Develop().Set("transform.horizontal", h)
+        self.Params().Develop().Set("transform.rotate", r)
+        self.Changed()
+    }
+
+    fn ApplyUpright(self, mode String) void {
+        if self.LastResult().IsNull() || self.Photo().IsNull() return
+        if mode == "guided" {
+            self.Record(i18n.TrIn("singularity-photos", "Guided Upright"), false)
+            self.Params().Develop().SetString("upright", .Some("guided"))
+            self.Canvas().SetGuides(model.ParseGuides(self.Params().Develop().GetString("upright.guides", "")))
+            self.Canvas().SetMode(Mode.View)
+            self.Canvas().SetTool("guide")
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Draw up to four lines along edges that should be straight"))
+            self.ScheduleRender()
+            return
+        }
+        if self.Canvas().Tool() == "guide" {
+            self.Canvas().SetTool("")
+            if self.CurrentPage() == "crop" {
+                self.Canvas().SetMode(Mode.Crop)
+            }
+        }
+        self.Record(i18n.TrIn("singularity-photos", "Upright"), false)
+        if mode == "off" {
+            self.Params().Develop().SetString("upright", .None)
+            self.Params().Develop().Set("transform.vertical", 0.0)
+            self.Params().Develop().Set("transform.horizontal", 0.0)
+            self.Params().Develop().Set("transform.rotate", 0.0)
+            self.Changed()
+            return
+        }
+        self.Params().Develop().SetString("upright", .Some(strings.Copy(mode)))
+        const p = self.Params().Copy()
+        p.Develop().ResetPrefix("transform.")
+        p.SetCrop(0.0, 0.0, 1.0, 1.0)
+        p.SetStraighten(0.0)
+        const src = self.Photo()
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        const src2 = src.Clone()
+        const p2 = p.Clone()
+        const mode2 = strings.Copy(mode)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($src2, $p2, $mode2, $owner) {
+            const img = model.DevelopPipelineRender(src2, p2, model.NewRenderOptionsPreview(1024), model.NoDevelopCache())
+            var v = 0.0
+            var h = 0.0
+            var r = 0.0
+            model.Solve(img, mode2, &v, &h, &r)
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                owner.Params().Develop().Set("transform.vertical", v)
+                owner.Params().Develop().Set("transform.horizontal", h)
+                owner.Params().Develop().Set("transform.rotate", r)
+                owner.Changed()
+                if numeric.Abs(v) < 1e-6 && numeric.Abs(h) < 1e-6 && numeric.Abs(r) < 1e-6 {
+                    owner.EmitMessage(i18n.TrIn("singularity-photos", "No lines to straighten were found"))
+                }
+            }
+            return
+        })
+    }
+
+    fn ActionRow(self, title String, icon String, actionValue BubbleAction) sinty.ActionRow {
+        const row = sinty.NewActionRow(title, "")
+        row.SetIconName(icon)
+        const row2 = row
+        row2.Row.SetActivatable(true)
+        const actionValue2 = actionValue.Clone()
+        discard row2.OnActivated(fn() void capture($actionValue2) {
+            actionValue2.Call()
+        })
+        return row2
+    }
+
+    fn RotatedSize(self, &w1 i32, &h1 i32) void {
+        w1 = 1
+        h1 = 1
+        if self.Photo().IsNull() return
+        model.RotatedSize(self.Params(), self.Photo().FullWidth(), self.Photo().FullHeight(), &w1, &h1)
+    }
+
+    fn Record(self, label String, coalesce bool) void {
+        if coalesce && self.CoalesceId() != 0 && self.CoalesceLabel() == label {
+            discard sit.RemoveSource(self.CoalesceId())
+            const owner = self.Clone()
+            self.SetCoalesceId(sit.AddTimeout(0, 600, fn() bool capture($owner) {
+                owner.SetCoalesceId(0)
+                return false
+            }))
+            return
+        }
+        if self.CoalesceId() != 0 {
+            discard sit.RemoveSource(self.CoalesceId())
+            self.SetCoalesceId(0)
+        }
+        self.UndoStack().Add(self.Params().Copy())
+        self.UndoLabels().Add(i18n.TrIn("singularity-photos", "Edit") if label == "" else strings.Copy(label))
+        if self.UndoStack().Size() > 100 {
+            discard self.UndoStack().RemoveAt(0)
+            discard self.UndoLabels().RemoveAt(0)
+        }
+        self.RedoStack().Clear()
+        self.RedoLabels().Clear()
+        self.SetCoalesceLabel(strings.Copy(label))
+        if coalesce {
+            const owner = self.Clone()
+            self.SetCoalesceId(sit.AddTimeout(0, 600, fn() bool capture($owner) {
+                owner.SetCoalesceId(0)
+                return false
+            }))
+        }
+        self.UpdateHistoryButtons()
+    }
+
+    fn Undo(self) void {
+        if self.UndoStack().Size() == 0 return
+        self.RedoStack().Add(self.Params().Copy())
+        self.RedoLabels().Add(self.UndoLabels().At(self.UndoLabels().Size() - 1))
+        self.Params().Assign(self.UndoStack().RemoveAt(self.UndoStack().Size() - 1))
+        discard self.UndoLabels().RemoveAt(self.UndoLabels().Size() - 1)
+        self.Changed()
+    }
+
+    fn Redo(self) void {
+        if self.RedoStack().Size() == 0 return
+        self.UndoStack().Add(self.Params().Copy())
+        self.UndoLabels().Add(self.RedoLabels().RemoveAt(self.RedoLabels().Size() - 1))
+        self.Params().Assign(self.RedoStack().RemoveAt(self.RedoStack().Size() - 1))
+        self.Changed()
+    }
+
+    fn HistoryLabels(self) cells.List<String> {
+        return self.UndoLabels()
+    }
+
+    fn JumpToHistory(self, index i32) void {
+        if index < 0 || index >= self.UndoStack().Size() return
+        const target = self.UndoStack().At(index).Copy()
+        self.Record(i18n.TrIn("singularity-photos", "History"), false)
+        self.Params().Assign(target)
+        self.Changed()
+    }
+
+    fn UpdateHistoryButtons(self) void {
+        self.UndoButton().SetSensitive(self.UndoStack().Size() > 0)
+        self.RedoButton().SetSensitive(self.RedoStack().Size() > 0)
+    }
+
+    fn Changed(self) void {
+        self.SyncControls()
+        self.UpdateHistoryButtons()
+        self.EmitParamsChanged()
+        self.ScheduleRender()
+    }
+
+    fn SyncControls(self) void {
+        self.SetSyncing(true)
+        self.CropControls().Sync()
+        self.DevelopPanel().Sync()
+        self.MasksPanel().Sync()
+        self.HealPanel().Sync()
+        self.PresetsPanel().Sync()
+        const fb = self.FilterButtons().At(self.Params().Filter())
+        if !fb.IsNull() {
+            fb.SetActive(true)
+        }
+        if !self.UprightSwitcher().IsNull() {
+            self.UprightSwitcher().SetActive(self.Params().Develop().GetString("upright", "off"))
+        }
+        if self.Canvas().Tool() == "guide" {
+            self.Canvas().SetGuides(model.ParseGuides(self.Params().Develop().GetString("upright.guides", "")))
+        }
+        if self.Canvas().Mode() == Mode.Crop {
+            self.Canvas().SetCropX(self.Params().CropX())
+            self.Canvas().SetCropY(self.Params().CropY())
+            self.Canvas().SetCropW(self.Params().CropW())
+            self.Canvas().SetCropH(self.Params().CropH())
+            self.Canvas().base.QueueDraw()
+        }
+        self.SetSyncing(false)
+    }
+
+    fn OnCropChanged(self) void {
+        self.Record(i18n.TrIn("singularity-photos", "Crop"), false)
+        self.Params().SetCrop(self.Canvas().CropX(), self.Canvas().CropY(), self.Canvas().CropW(), self.Canvas().CropH())
+        self.UpdateHistoryButtons()
+        self.ScheduleRender()
+    }
+
+    fn SetFilter(self, id String) void {
+        if model.FilterPresetFind(id).IsNull() || self.Params().Filter() == id {
+            self.SyncControls()
+            return
+        }
+        self.Record(i18n.TrIn("singularity-photos", "Filter"), false)
+        self.Params().SetFilter(strings.Copy(id))
+        self.Changed()
+    }
+
+    fn SetAdjustment(self, key String, valueValue f64) void {
+        const a = model.AdjustmentFromKey(key)
+        if !a.IsNone() {
+            self.Record(values.Must(a).Label(), false)
+            self.Params().SetValue(values.Must(a), valueValue)
+            self.Changed()
+            return
+        }
+        if !model.DevelopSettingsFindKey(key).IsNone() {
+            self.Record(key, false)
+            self.Params().Develop().Set(key, valueValue)
+            self.Changed()
+        }
+    }
+
+    fn SetCrop(self, x f64, y f64, w f64, h f64) void {
+        self.Record(i18n.TrIn("singularity-photos", "Crop"), false)
+        self.Params().SetCrop(x, y, w, h)
+        self.Changed()
+    }
+
+    fn SetStraighten(self, degrees f64) void {
+        self.Record(i18n.TrIn("singularity-photos", "Straighten"), false)
+        self.Params().SetStraighten(numeric.Clamp(degrees, -model.EditParamsMaxStraighten(), model.EditParamsMaxStraighten()))
+        self.Changed()
+    }
+
+    fn SelectAspect(self, index i32) void {
+        if index < 0 || index >= model.AspectPresetCount() return
+        self.ShowPage("crop")
+        self.AspectRow().SetActive("aspect-" + format.I32(index))
+        self.ApplyAspect(index)
+    }
+
+    fn ApplyAspect(self, index i32) void {
+        self.Record(i18n.TrIn("singularity-photos", "Aspect Ratio"), false)
+        var w1 = 0
+        var h1 = 0
+        self.RotatedSize(&w1, &h1)
+        self.Canvas().ApplyAspect(model.AspectPresetOf(index).Ratio(f64.From(w1) / f64.From(h1)))
+    }
+
+    fn Rotate(self, turns i32) void {
+        self.Record(i18n.TrIn("singularity-photos", "Rotate"), false)
+        self.Params().Rotate(turns)
+        self.Changed()
+    }
+
+    fn Flip(self) void {
+        self.Record(i18n.TrIn("singularity-photos", "Flip"), false)
+        self.Params().ToggleFlip()
+        self.Changed()
+    }
+
+    fn AutoEnhance(self) void {
+        if self.LastResult().IsNull() return
+        self.Record(i18n.TrIn("singularity-photos", "Auto Enhance"), false)
+        const baseParams = self.Params().Copy()
+        baseParams.ResetColor()
+        const src = self.Photo()
+        const img = model.DevelopPipelineRender(src, baseParams, model.NewRenderOptionsPreview(512), model.NoDevelopCache())
+        const encoded = model.ToSrgbEncoded(img)
+        const small = model.NewEditImageFromRgba(encoded.Width(), encoded.Height(), encoded.ToRgba8(false), encoded.Width() * 4, true)
+        const auto = model.AutoEnhance(small, self.Params())
+        self.Params().SetBlackPoint(auto.BlackPoint())
+        self.Params().SetWhitePoint(auto.WhitePoint())
+        self.Params().SetValue(model.Adjustment.Shadows, auto.GetValue(model.Adjustment.Shadows))
+        self.Params().SetValue(model.Adjustment.Highlights, auto.GetValue(model.Adjustment.Highlights))
+        self.Params().SetValue(model.Adjustment.Vibrance, auto.GetValue(model.Adjustment.Vibrance))
+        if !self.Photo().IsNull() && self.Photo().IsRaw() {
+            self.Params().Develop().SetString("wb.mode", .Some("auto"))
+        }
+        self.Changed()
+    }
+
+    fn PasteSettings(self) void {
+        if !model.HasContent() {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "There are no copied settings"))
+            return
+        }
+        self.Record(i18n.TrIn("singularity-photos", "Paste Settings"), false)
+        model.Paste(self.Params())
+        self.Changed()
+        self.EmitMessage(i18n.TrIn("singularity-photos", "Settings pasted"))
+    }
+
+    fn RequestPick(self, toolLabel String, handler PickHandler) void {
+        self.SetPreviousTool(self.Canvas().Tool())
+        self.SetPickHandler(handler.Clone())
+        if self.Canvas().Mode() != Mode.View {
+            self.CompareButton().SetActive(false)
+            self.Canvas().SetMode(Mode.View)
+        }
+        self.Canvas().SetTool("pick")
+        self.EmitMessage(toolLabel)
+    }
+
+    fn OnPicked(self, nx f64, ny f64) void {
+        if self.PickHandler().IsNull() || self.LastResult().IsNull() return
+        const res = self.LastResult()
+        var ox = 0.0
+        var oy = 0.0
+        res.Geometry().SourceToOutput(nx * f64.From(res.Geometry().SourceWidth()), ny * f64.From(res.Geometry().SourceHeight()), &ox, &oy)
+        const x = numeric.ClampInt(values.IntOfF64(ox), 0, res.Image().Width() - 1)
+        const y = numeric.ClampInt(values.IntOfF64(oy), 0, res.Image().Height() - 1)
+        var r = 0.0
+        var g = 0.0
+        var b = 0.0
+        var n = 0
+        for dy in range(-2, 2 + 1, 1) {
+            for dx in range(-2, 2 + 1, 1) {
+                const px = numeric.ClampInt(x + dx, 0, res.Image().Width() - 1)
+                const py = numeric.ClampInt(y + dy, 0, res.Image().Height() - 1)
+                const i = res.Image().Offset(px, py)
+                r = values.Single(r + res.Image().Data().At(values.IntOfU64(i)))
+                g = values.Single(g + res.Image().Data().At(values.IntOfU64(values.AddU64(i, 1))))
+                b = values.Single(b + res.Image().Data().At(values.IntOfU64(values.AddU64(i, 2))))
+                n += 1
+            }
+        }
+        const handler = self.PickHandler()
+        self.SetPickHandler(NoPickHandler())
+        self.Canvas().SetTool(self.PreviousTool())
+        handler.Call(nx, ny, values.Single(r / f64.From(n)), values.Single(g / f64.From(n)), values.Single(b / f64.From(n)))
+    }
+
+    fn SampleBase(self, nx f64, ny f64, &r f64, &g f64, &b f64) bool {
+        b = 0.0
+        g = (b * 1.0)
+        r = (g * 1.0)
+        if self.Photo().IsNull() return false
+        const o = model.NewRenderOptionsPreview(EditViewPreviewSide())
+        o.SetColor(false)
+        const res = model.RenderFull(self.Photo(), self.Params(), o, self.BeforeCache())
+        var ox = 0.0
+        var oy = 0.0
+        res.Geometry().SourceToOutput(nx * f64.From(res.Geometry().SourceWidth()), ny * f64.From(res.Geometry().SourceHeight()), &ox, &oy)
+        const x = numeric.ClampInt(values.IntOfF64(ox), 0, res.Image().Width() - 1)
+        const y = numeric.ClampInt(values.IntOfF64(oy), 0, res.Image().Height() - 1)
+        var n = 0
+        for dy in range(-2, 2 + 1, 1) {
+            for dx in range(-2, 2 + 1, 1) {
+                const i = res.Image().Offset(numeric.ClampInt(x + dx, 0, res.Image().Width() - 1), numeric.ClampInt(y + dy, 0, res.Image().Height() - 1))
+                r = values.Single(r + res.Image().Data().At(values.IntOfU64(i)))
+                g = values.Single(g + res.Image().Data().At(values.IntOfU64(values.AddU64(i, 1))))
+                b = values.Single(b + res.Image().Data().At(values.IntOfU64(values.AddU64(i, 2))))
+                n += 1
+            }
+        }
+        r = values.Single(r / f64.From(n))
+        g = values.Single(g / f64.From(n))
+        b = values.Single(b / f64.From(n))
+        return true
+    }
+
+    fn PickWhiteBalance(self, nx f64, ny f64) void {
+        var r = 0.0
+        var g = 0.0
+        var b = 0.0
+        if !self.SampleBase(nx, ny, &r, &g, &b) return
+        if r <= 9.999999974752427e-07 || g <= 9.999999974752427e-07 || b <= 9.999999974752427e-07 {
+            self.EmitMessage(i18n.TrIn("singularity-photos", "Pick a brighter neutral area"))
+            return
+        }
+        self.Record(i18n.TrIn("singularity-photos", "White Balance"), false)
+        if !self.Photo().Raw().IsNull() {
+            var cr = 0.0
+            var cg = 0.0
+            var cb = 0.0
+            model.WhiteBalanceMultipliers(self.Photo(), self.Params(), &cr, &cg, &cb)
+            const toWorking = rasters.Matrix3Multiply(rasters.Matrix3Invert(model.Primaries().ToXyz()), self.Photo().Raw().CameraToXyz())
+            const inv = rasters.Matrix3Invert(toWorking)
+            var rr = r
+            var gg = g
+            var bb = b
+            rasters.Matrix3Apply(inv, &rr, &gg, &bb)
+            const camr = rr / cr
+            const camg = gg / cg
+            const camb = bb / cb
+            if camr > 1e-9 && camb > 1e-9 && camg > 1e-9 {
+                var t = 0.0
+                var ti = 0.0
+                model.TemperatureFor(self.Photo().Raw(), camg / camr, 1.0, camg / camb, &t, &ti)
+                self.Params().Develop().SetString("wb.mode", .Some("custom"))
+                self.Params().Develop().Set("wb.temperature", t)
+                self.Params().Develop().Set("wb.tint", ti)
+            }
+        } else {
+            const lr = numeric.Log2(r)
+            const lg = numeric.Log2(g)
+            const lb = numeric.Log2(b)
+            const dw = (lb - lr) / 0.7
+            const dt = (lg - lr - 0.35 * dw) / 0.38
+            self.Params().SetValue(model.Adjustment.Warmth, dw)
+            self.Params().SetValue(model.Adjustment.Tint, dt)
+        }
+        self.Changed()
+    }
+
+    fn LoadOriginal(self) void {
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        const f = self.File()
+        const f2 = f.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($f2, $owner) {
+            var decoded = model.NoDecodedPhoto()
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = model.CodecsLoad(f2, EditViewPreviewSide()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                decoded = got.Clone()
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                if decoded.IsNull() {
+                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "This photo cannot be edited: %s"), cells.Or(error, "")))
+                    owner.EmitFinished(false)
+                    return
+                }
+                owner.SetPhoto(decoded.Clone())
+                if owner.Photo().IsRaw() && model.EditStoreFindSidecar(owner.File(), owner.Variant()).IsNull() && !model.EditStoreHasEdits(owner.File(), owner.Variant()) && owner.Params().IsIdentity() && !owner.Settings().IsNull() && owner.Settings().GetBoolean("raw-sharpening") {
+                    owner.Params().SetValue(model.Adjustment.Sharpness, 0.27)
+                    owner.Params().Develop().Set("detail.color.amount", 0.25)
+                    owner.SetSavedParams(owner.Params().Copy())
+                }
+                owner.DevelopPanel().PhotoLoaded()
+                owner.SyncControls()
+                owner.ScheduleRender()
+                owner.RenderFilterThumbnails()
+            }
+            return
+        })
+    }
+
+    fn RenderFilterThumbnails(self) void {
+        const baseParams = self.Params().Copy()
+        baseParams.ResetColor()
+        baseParams.SetFilter("none")
+        const src = self.Photo()
+        const baseParams2 = baseParams.Clone()
+        const src2 = src.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($baseParams2, $src2, $owner) {
+            const smallCache = model.NewDevelopCache()
+            const results = cells.TextMap<sit.Texture>(fn(value sit.Texture) sit.Texture { value })
+            for f in model.FilterPresetAll().Items() {
+                const p = baseParams2.Copy()
+                p.SetFilter(f.IdValue())
+                const img = model.DevelopPipelineRender(src2, p, model.NewRenderOptionsPreview(EditViewThumbSide() * 2), smallCache)
+                results.Set(f.IdValue(), model.ToDisplayTexture(img, rasters.NoColorTransform()))
+            }
+            if true {
+                for key in results.Keys().Items() {
+                    const entry = results.At(key)
+                    const pic = owner.FilterPictures().At(key)
+                    if !pic.IsNull() {
+                        pic.SetPaintable(entry)
+                    }
+                }
+            }
+            return
+        })
+    }
+
+    fn CurrentDisplayTransform(self) rasters.ColorTransform {
+        const display = self.Settings().GetString("display-profile") if !self.Settings().IsNull() else "auto"
+        const key = display + "|" + format.Bool(self.ProofEnabled()) + "|" + self.ProofProfileId() + "|" + self.ProofIntent() + "|" + format.Bool(self.GamutWarning())
+        if key == self.DisplayTransformKey() return self.DisplayTransform()
+        self.SetDisplayTransformKey(strings.Copy(key))
+        self.SetDisplayTransform(rasters.NoColorTransform())
+        const target = rasters.NoIccProfile() if display == "auto" else rasters.IccProfileBuiltin(display)
+        if self.ProofEnabled() && self.ProofProfileId() != "" {
+            var proof = rasters.NoIccProfile()
+            if strings.StartsWith(self.ProofProfileId(), "/") {
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got = rasters.IccProfileFromFile(self.ProofProfileId()) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    proof = got.Clone()
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        self.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Cannot read the proof profile: %s"), e.Message))
+                    }
+                    None: {}
+                }
+            } else {
+                proof = rasters.IccProfileBuiltin(self.ProofProfileId())
+            }
+            if !proof.IsNull() {
+                const intent = rasters.RenderingIntent.RelativeColorimetric if self.ProofIntent() == "relative" else rasters.RenderingIntent.Perceptual
+                const found = target.Clone()
+                self.SetDisplayTransform(rasters.NewColorTransformProofing(model.Profile(), found.Clone() if !found.IsNull() else rasters.IccProfileSrgb(), proof, intent, self.GamutWarning()))
+            }
+        } else {
+            if !target.IsNull() && target.IdValue() != "srgb" {
+                self.SetDisplayTransform(rasters.NewColorTransform(model.Profile(), target, rasters.RenderingIntent.Perceptual, true))
+            }
+        }
+        return self.DisplayTransform()
+    }
+
+    fn InvalidateDisplay(self) void {
+        self.SetDisplayTransformKey("")
+        self.ScheduleRender()
+    }
+
+    fn ScheduleRender(self) void {
+        if self.Photo().IsNull() return
+        if self.Rendering() {
+            self.SetRenderPending(true)
+            return
+        }
+        self.SetRendering(true)
+        self.SetRenderPending(false)
+        self.SetRenderGeneration(values.AddU32(self.RenderGeneration(), 1))
+        const gen = self.RenderGeneration()
+        const p = self.Params().Copy()
+        const src = self.Photo()
+        const cropMode = self.Canvas().Mode() == Mode.Crop
+        const compare = self.Canvas().Mode() == Mode.Compare
+        const display = self.CurrentDisplayTransform()
+        const overlayLocal = values.NewVar<model.LocalAdjustment>(model.NoLocalAdjustment(), fn(value model.LocalAdjustment) model.LocalAdjustment { value.Clone() })
+        if self.CurrentPage() == "masks" {
+            overlayLocal.Set(self.MasksPanel().ActiveLocal())
+        }
+        const c = model.Cache()
+        const bc = self.BeforeCache()
+        const src2 = src.Clone()
+        const p2 = p.Clone()
+        const c2 = c.Clone()
+        const bc2 = bc.Clone()
+        const display2 = display.Clone()
+        const overlayLocal2 = overlayLocal.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(cropMode, $src2, $p2, $c2, compare, $bc2, $display2, $overlayLocal2, $owner, gen) {
+            const o = model.NewRenderOptionsPreview(EditViewPreviewSide())
+            o.SetCrop(!cropMode)
+            const result = model.RenderFull(src2, p2, o, c2)
+            var before Option<sit.Texture> = .None
+            if compare {
+                const bo = model.NewRenderOptionsPreview(EditViewPreviewSide())
+                bo.SetColor(false)
+                before = .Some(model.ToDisplayTexture(model.DevelopPipelineRender(src2, p2, bo, bc2), display2))
+            }
+            const shown = result.Image().Copy()
+            if !display2.IsNull() && display2.Valid() {
+                display2.Apply(shown)
+            } else {
+                model.ToLinearSrgb(shown)
+                model.EncodeSrgb(shown)
+            }
+            const px = shown.ToRgba8(false)
+            const texture = sit.NewMemoryTexture(shown.Width(), shown.Height(), sit.MemoryFormat.R8G8B8A8, px.Copy().ToBytes(), values.UlongOfI32(shown.Width() * 4))
+            var overlay Option<sit.Texture> = .None
+            if !overlayLocal2.Get().IsNull() && overlayLocal2.Get().Components().Size() > 0 {
+                const mask = model.Evaluate(overlayLocal2.Get(), result.Image(), result.Coords(), result.Geometry(), c2)
+                const ov = values.NewOctets(mask.Size() * 4)
+                for i in range(0, mask.Size(), 1) {
+                    ov.Set(i * 4, 255)
+                    ov.Set(i * 4 + 1, 40)
+                    ov.Set(i * 4 + 2, 40)
+                    ov.Set(i * 4 + 3, values.ByteOfF64(values.Single(numeric.Clamp(mask.At(i), 0.0, 1.0) * 255.0)))
+                }
+                overlay = .Some(sit.NewMemoryTexture(result.Image().Width(), result.Image().Height(), sit.MemoryFormat.R8G8B8A8, ov.Copy().ToBytes(), values.UlongOfI32(result.Image().Width() * 4)))
+            }
+            if true {
+                owner.SetRendering(false)
+                if gen == owner.RenderGeneration() {
+                    owner.SetLastResult(result.Clone())
+                    owner.Canvas().SetGeometry(result.Geometry())
+                    if cropMode {
+                        owner.Canvas().SetUncropped(.Some(texture))
+                    } else {
+                        owner.Canvas().SetEdited(.Some(texture))
+                    }
+                    if !before.IsNone() {
+                        owner.Canvas().SetBefore(before)
+                    }
+                    owner.Canvas().SetMaskOverlay(overlay)
+                    owner.Histogram().UpdateFromRgba8(px)
+                    owner.EmitRendered()
+                }
+                if owner.RenderPending() {
+                    owner.ScheduleRender()
+                }
+            }
+            return
+        })
+    }
+
+    fn IsModified(self) bool {
+        return !self.Params().Equals(self.SavedParams())
+    }
+
+    fn StoreHistory(self) void {
+        self.Params().History().Clear()
+        const start = numeric.MaxInt(0, self.UndoStack().Size() - EditViewHistoryLimit())
+        for i in range(start, self.UndoStack().Size(), 1) {
+            const snap = model.NewEditSnapshot(self.UndoLabels().At(i), self.UndoStack().At(i))
+            self.Params().History().Add(snap.Clone())
+        }
+    }
+
+    fn Save(self) void {
+        if self.Busy() return
+        if !self.IsModified() {
+            self.EmitFinished(self.DisplayChanged())
+            return
+        }
+        self.StoreHistory()
+        var failure Option<values.Fault> = .None
+        while true {
+            if self.Params().IsIdentity() && self.Params().Snapshots().Size() == 0 {
+                model.EditStoreRevert(self.File(), self.Variant())
+            } else {
+                const got = model.EditStoreSave(self.File(), self.Params(), self.Variant()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save: %s"), e.Message))
+                return
+            }
+            None: {}
+        }
+        self.SetSavedParams(self.Params().Copy())
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        const p = self.Params().Copy()
+        const f = self.File()
+        const v = self.Variant()
+        const p2 = p.Clone()
+        const f2 = f.Clone()
+        const v2 = strings.Copy(v)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($p2, $f2, $v2, $owner) {
+            if !p2.IsIdentity() || model.IsRawName(cells.Or(f2.GetBasename(), "")) {
+                discard model.RenderToCache(f2, p2, v2)
+            }
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                owner.EmitFinished(true)
+            }
+            return
+        })
+    }
+
+    fn SaveCopy(self) void {
+        if self.Busy() return
+        self.SetBusy(true)
+        self.Spinner().SetSpinning(true)
+        const p = self.Params().Copy()
+        const f = self.File()
+        const name = values.Down(cells.Or(f.GetBasename(), ""))
+        const png = strings.EndsWith(name, ".png")
+        const target = model.EditStoreCopyTarget(f, ".png" if png else ".jpg")
+        const f2 = f.Clone()
+        const p2 = p.Clone()
+        const target2 = target.Clone()
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($f2, $p2, $target2, $owner) {
+            var error Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = model.CodecsLoad(f2, 0) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const full = got.Clone()
+                const img = model.DevelopPipelineRender(full, p2, model.NewRenderOptions(), model.NoDevelopCache())
+                const done = model.SaveWorking(img, target2) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                break
+            }
+            match failure {
+                Some(e): {
+                    error = .Some(strings.Copy(e.Message))
+                }
+                None: {}
+            }
+            if true {
+                owner.SetBusy(false)
+                owner.Spinner().SetSpinning(false)
+                if !error.IsNone() {
+                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Can't save: %s"), cells.OrEmpty(error)))
+                } else {
+                    owner.EmitMessage(i18n.Fill1(i18n.TrIn("singularity-photos", "Saved as %s"), cells.OrEmpty(target2.GetBasename())))
+                }
+            }
+            return
+        })
+    }
+
+    fn Revert(self) void {
+        if self.Busy() return
+        self.Record(i18n.TrIn("singularity-photos", "Revert"), false)
+        model.EditStoreRevert(self.File(), self.Variant())
+        const snaps = self.Params().Snapshots()
+        self.Params().Assign(model.NewEditParams())
+        self.Params().SetSnapshots(snaps.Clone())
+        self.SetSavedParams(self.Params().Copy())
+        self.SetCanRevert(false)
+        self.SetDisplayChanged(true)
+        self.Canvas().SetAspect(0.0)
+        if !self.AspectRow().IsNull() {
+            self.AspectRow().SetActive("aspect-0")
+        }
+        self.Changed()
+        self.EmitMessage(i18n.TrIn("singularity-photos", "Reverted to the original"))
+    }
+
+    fn Cancel(self) void {
+        self.EmitFinished(self.DisplayChanged())
+    }
+}
+
+fn NoEditView() EditView { EditView { native = .None cell = cells.NullCell<editViewData>() } }
+
+fn editViewFields() editViewData {
+
+    editViewData {
+        savedParams = model.NoEditParams()
+        pages = .None
+        spinner = .None
+        toolbar = .None
+        panel = .None
+        panelBin = .None
+        toolbarBin = .None
+        compareButton = .None
+        undoButton = .None
+        redoButton = .None
+        filterButtons = cells.TextMap<sit.ToggleButton>(fn(value sit.ToggleButton) sit.ToggleButton { value })
+        filterPictures = cells.TextMap<sit.Picture>(fn(value sit.Picture) sit.Picture { value })
+        aspectRow = NoChoiceRow()
+        undoStack = cells.Handles<model.EditParams>()
+        undoLabels = cells.Texts()
+        redoStack = cells.Handles<model.EditParams>()
+        redoLabels = cells.Texts()
+        coalesceId = 0
+        coalesceLabel = ""
+        syncing = false
+        displayChanged = false
+        rendering = false
+        renderPending = false
+        renderGeneration = 0
+        cache = model.NewDevelopCache()
+        beforeCache = model.NewDevelopCache()
+        cropControls = NewDevelopControls()
+        developPanel = NoDevelopPanel()
+        masksPanel = NoMasksPanel()
+        healPanel = NoHealPanel()
+        historyPanel = NoHistoryPanel()
+        presetsPanel = NoPresetsPanel()
+        pickHandler = NoPickHandler()
+        previousTool = ""
+        proofProfileId = ""
+        proofIntent = "perceptual"
+        proofEnabled = false
+        gamutWarning = false
+        displayTransform = rasters.NoColorTransform()
+        displayTransformKey = ""
+        uprightSwitcher = NoChoiceRow()
+        file = platform.NoFile()
+        variant = ""
+        params = model.NoEditParams()
+        busy = false
+        canRevert = false
+        photo = model.NoDecodedPhoto()
+        lastResult = model.NoRenderResult()
+        settings = appcore.NoSettings()
+        canvas = NoEditCanvas()
+        histogram = NoHistogramView()
+        finishedEvent = cells.NewSignal<bool>()
+        messageEvent = cells.NewSignal<String>()
+        paramsChangedEvent = cells.NewSignal<bool>()
+        renderedEvent = cells.NewSignal<bool>()
+        noticeEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshEditView() EditView {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    EditView { native = .Some(base) cell = cells.NewCell(editViewFields()) }
+}
+
+fn NewEditView(file platform.File, variant String) EditView {
+    const made = freshEditView()
+    made.SetFile(file.Clone())
+    made.SetVariant(strings.Copy(variant))
+    made.base().SetOrientation(sit.Orientation.Horizontal)
+    made.base().SetSpacing(0)
+    EditViewInstallStyle()
+    made.base().AddCssClass("photo-edit-view")
+    made.base().SetHexpand(true)
+    made.base().SetVexpand(true)
+    const source = unported("edit_edit_view:142", "function GLib.SettingsSchemaSource.get_default")
+    if !source.IsNone() && !unported("edit_edit_view:143", "call GLib.SettingsSchemaSource.lookup on GLib.SettingsSchemaSource?").IsNone() {
+        made.SetSettings(appcore.NewSettings("dev.sinty.photos"))
+    }
+    const found = model.EditStoreLoad(made.File(), made.Variant())
+    made.SetParams(found.Clone() if !found.IsNull() else model.NewEditParams())
+    made.SetSavedParams(made.Params().Copy())
+    made.SetCanRevert(model.EditStoreHasEdits(made.File(), made.Variant()))
+    for h in made.Params().History().Items() {
+        const restored = h.Restore()
+        if restored.IsNull() continue
+        made.UndoStack().Add(restored.Clone())
+        made.UndoLabels().Add(h.Name())
+    }
+    const stage = sit.NewOverlay()
+    stage.SetHexpand(true)
+    stage.SetVexpand(true)
+    made.SetCanvas(NewEditCanvas())
+    const owner = made.Clone()
+    discard made.Canvas().OnCropChanged(fn() void capture($owner) { discard owner.OnCropChanged() })
+    const owner2 = made.Clone()
+    discard made.Canvas().OnEditBegin(fn() void capture($owner2) {
+        owner2.Record(i18n.TrIn("singularity-photos", "Mask Edit"), false)
+    })
+    const owner3 = made.Clone()
+    discard made.Canvas().OnPicked(fn(value1 f64, value2 f64) void capture($owner3) { discard owner3.OnPicked(value1, value2) })
+    const owner4 = made.Clone()
+    discard made.Canvas().OnGuidesChanged(fn(finished bool) void capture($owner4) {
+        if finished {
+            owner4.SolveGuides()
+        }
+    })
+    stage.SetChild(made.Canvas().base)
+    made.SetSpinner(sit.NewSpinner())
+    made.Spinner().SetHalign(sit.Align.Center)
+    made.Spinner().SetValign(sit.Align.Center)
+    const place = made.Spinner()
+    place.SetSizeRequest(32, place.GetSizeRequest()[1])
+    const place2 = made.Spinner()
+    place2.SetSizeRequest(place2.GetSizeRequest()[0], 32)
+    stage.AddOverlay(made.Spinner())
+    made.BuildToolbar()
+    made.SetToolbarBin(sinty.NewMotionBin(made.Toolbar()))
+    const stageColumn = sit.NewBox(sit.Orientation.Vertical, 0)
+    stageColumn.SetHexpand(true)
+    stageColumn.SetVexpand(true)
+    stageColumn.Append(stage)
+    stageColumn.Append(made.ToolbarBin().Widget)
+    made.base().Append(stageColumn)
+    made.SetHistogram(NewHistogramView())
+    made.SetPanel(unported("edit_edit_view:182", "NewInspectorPanel wants width i32, insetHeader bool"))
+    made.Panel().Widget.AddCssClass("photo-edit-panel")
+    made.SetPages(made.Panel())
+    made.SetDevelopPanel(NewDevelopPanel(made))
+    made.SetMasksPanel(NewMasksPanel(made))
+    made.SetHealPanel(NewHealPanel(made))
+    made.SetHistoryPanel(NewHistoryPanel(made))
+    made.SetPresetsPanel(NewPresetsPanel(made))
+    made.Panel().AddPage("adjust", i18n.TrIn("singularity-photos", "Adjust"), "singularity-photos-adjust-symbolic", made.PageWrap(made.DevelopPanel().base().AsWidget()), true)
+    made.Panel().AddPage("filters", i18n.TrIn("singularity-photos", "Filters"), "singularity-photos-filters-symbolic", made.PageWrap(made.BuildFiltersPage()), true)
+    made.Panel().AddPage("crop", i18n.TrIn("singularity-photos", "Crop"), "singularity-markup-crop-symbolic", made.PageWrap(made.BuildCropPage()), true)
+    made.Panel().AddPage("masks", i18n.TrIn("singularity-photos", "Masks"), "singularity-photos-mask-symbolic", made.PageWrap(made.MasksPanel().base().AsWidget()), true)
+    made.Panel().AddPage("heal", i18n.TrIn("singularity-photos", "Spot Removal"), "singularity-photos-heal-symbolic", made.PageWrap(made.HealPanel().base().AsWidget()), false)
+    made.Panel().AddPage("history", i18n.TrIn("singularity-photos", "History and Snapshots"), "singularity-photos-history-symbolic", made.PageWrap(made.HistoryPanel().base().AsWidget()), false)
+    made.Panel().SetPage("adjust")
+    const owner5 = made.Clone()
+    discard made.Panel().OnPageChosen(fn(name String) void capture($owner5) {
+        owner5.ShowPage(name)
+    })
+    made.SetPanelBin(sinty.NewMotionBin(made.Panel().Widget))
+    made.base().Append(made.PanelBin().Widget)
+    const owner6 = made.Clone()
+    discard made.CropControls().OnBeginChange(fn(label String, coalesce bool) void capture($owner6) {
+        owner6.Record(label, coalesce)
+    })
+    const owner7 = made.Clone()
+    discard made.CropControls().OnChanged(fn() void capture($owner7) {
+        owner7.Changed()
+    })
+    const keys = sit.NewEventControllerKey()
+    const owner8 = made.Clone()
+    discard keys.OnKeyPressed(fn(value1 u32, value2 u32, value3 u32) bool capture($owner8) { owner8.OnKey(value1, value2, value3) })
+    made.base().AddController(keys)
+    made.SyncControls()
+    made.UpdateHistoryButtons()
+    made.LoadOriginal()
+    made
+}
+
+fn EditViewPreviewSide() i32 { 1600 }
+
+fn EditViewThumbSide() i32 { 132 }
+
+fn EditViewHistoryLimit() i32 { 60 }
+
+fn EditViewEditCss() String { "\n.photo-edit-host {\n    background-color: @window_bg_color;\n}\n\n.photo-edit-strip {\n    min-height: 36px;\n}\n\n.photo-edit-canvas {\n    background-color: alpha(black, 0.04);\n}\n\nbutton.photo-filter-button {\n    padding: 4px;\n    border-radius: 12px;\n}\n\nrow.photo-edit-static-row button.photo-filter-button:checked {\n    background-color: alpha(@accent_color, 0.18);\n    box-shadow: inset 0 0 0 2px @accent_color;\n}\n\n.photo-filter-thumb {\n    border-radius: 8px;\n}\n\nbutton.photo-edit-chip {\n    border-radius: 99px;\n    padding: 4px 12px;\n    min-height: 26px;\n}\n\nrow.photo-edit-static-row button.photo-edit-chip:checked {\n    background-color: @accent_color;\n    color: @accent_fg;\n}\n\nrow.photo-edit-static-row,\nrow.photo-edit-static-row:hover,\nrow.photo-edit-slider-row:hover {\n    background: none;\n}\n\n.photo-edit-exif {\n    font-size: 0.9em;\n}\n\nrow.photo-edit-list-row.selected-mask {\n    background-color: alpha(@accent_color, 0.16);\n}\n" }
+
+@threadlocal
+var editViewStyledKept bool = false
+
+fn EditViewStyled() bool { editViewStyledKept.With(fn(value bool) bool { value }) }
+
+fn SetEditViewStyled(fresh bool) void {
+    editViewStyledKept.Edit(fn(&value bool) void capture(fresh) { value = fresh })
+}
+
+fn EditViewInstallStyle() void {
+    if EditViewStyled() return
+    SetEditViewStyled(true)
+    sit.IconThemeGetForDisplay(values.Must(sit.DisplayGetDefault())).AddResourcePath("/dev/sinty/photos/icons")
+    sinty.AddAppCss(EditViewEditCss())
+}

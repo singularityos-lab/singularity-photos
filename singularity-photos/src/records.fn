@@ -1,0 +1,767 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.platform
+import sinty.samples
+import sinty.values
+import std.format
+import std.text as strings
+
+enum PickFlag {
+    None
+    Pick
+    Reject
+}
+
+methods PickFlag {
+    fn Value(self) i32 {
+        match self {
+            None: 0
+            Pick: 1
+            Reject: -1
+        }
+    }
+}
+
+/// Returns the value with a number, or the first one.
+fn PickFlagOf(value i32) PickFlag {
+    if value == 1 return PickFlag.Pick
+    if value == -1 return PickFlag.Reject
+    PickFlag.None
+}
+
+struct photoRecordData {
+    id i64
+    path String
+    masterId i64
+    copyName String
+    folderId i64
+    size i64
+    mtime i64
+    hash String
+    rating i32
+    flag i32
+    label String
+    kind String
+    captured i64
+    added i64
+    edited bool
+    missing bool
+    stackId i64
+    stackPos i32
+    camera String
+    lens String
+    iso i32
+    aperture f64
+    exposure f64
+    focal f64
+    hasGps bool
+    latitude f64
+    longitude f64
+    title String
+    caption String
+    creator String
+    copyright String
+    location String
+    city String
+    country String
+    metaJson String
+    metaMtime i64
+    keywords cells.Set<i64>
+}
+
+struct PhotoRecord implements cells.Handle<PhotoRecord> {
+    cell cells.Cell<photoRecordData>
+
+    fn Clone(self) PhotoRecord { PhotoRecord { cell = self.cell.Clone() } }
+
+    fn Same(self, other PhotoRecord) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.id = value }) }
+
+    fn Path(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.path) }) }
+
+    fn SetPath(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.path = strings.Copy(value) }) }
+
+    fn MasterId(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.masterId }) }
+
+    fn SetMasterId(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.masterId = value }) }
+
+    fn CopyName(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.copyName) }) }
+
+    fn SetCopyName(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.copyName = strings.Copy(value) }) }
+
+    fn FolderId(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.folderId }) }
+
+    fn SetFolderId(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.folderId = value }) }
+
+    fn Size(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.size }) }
+
+    fn SetSize(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.size = value }) }
+
+    fn Mtime(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.mtime }) }
+
+    fn SetMtime(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.mtime = value }) }
+
+    fn Hash(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.hash) }) }
+
+    fn SetHash(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.hash = strings.Copy(value) }) }
+
+    fn Rating(self) i32 { cells.Read(self.cell, fn(data photoRecordData) i32 { data.rating }) }
+
+    fn SetRating(self, value i32) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.rating = value }) }
+
+    fn Flag(self) i32 { cells.Read(self.cell, fn(data photoRecordData) i32 { data.flag }) }
+
+    fn SetFlag(self, value i32) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.flag = value }) }
+
+    fn Label(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.label) }) }
+
+    fn SetLabel(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.label = strings.Copy(value) }) }
+
+    fn Kind(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.kind) }) }
+
+    fn SetKind(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.kind = strings.Copy(value) }) }
+
+    fn Captured(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.captured }) }
+
+    fn SetCaptured(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.captured = value }) }
+
+    fn Added(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.added }) }
+
+    fn SetAdded(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.added = value }) }
+
+    fn Edited(self) bool { cells.Read(self.cell, fn(data photoRecordData) bool { data.edited }) }
+
+    fn SetEdited(self, value bool) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.edited = value }) }
+
+    fn Missing(self) bool { cells.Read(self.cell, fn(data photoRecordData) bool { data.missing }) }
+
+    fn SetMissing(self, value bool) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.missing = value }) }
+
+    fn StackId(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.stackId }) }
+
+    fn SetStackId(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.stackId = value }) }
+
+    fn StackPos(self) i32 { cells.Read(self.cell, fn(data photoRecordData) i32 { data.stackPos }) }
+
+    fn SetStackPos(self, value i32) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.stackPos = value }) }
+
+    fn Camera(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.camera) }) }
+
+    fn SetCamera(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.camera = strings.Copy(value) }) }
+
+    fn Lens(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.lens) }) }
+
+    fn SetLens(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.lens = strings.Copy(value) }) }
+
+    fn Iso(self) i32 { cells.Read(self.cell, fn(data photoRecordData) i32 { data.iso }) }
+
+    fn SetIso(self, value i32) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.iso = value }) }
+
+    fn Aperture(self) f64 { cells.Read(self.cell, fn(data photoRecordData) f64 { data.aperture }) }
+
+    fn SetAperture(self, value f64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.aperture = value }) }
+
+    fn Exposure(self) f64 { cells.Read(self.cell, fn(data photoRecordData) f64 { data.exposure }) }
+
+    fn SetExposure(self, value f64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.exposure = value }) }
+
+    fn Focal(self) f64 { cells.Read(self.cell, fn(data photoRecordData) f64 { data.focal }) }
+
+    fn SetFocal(self, value f64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.focal = value }) }
+
+    fn HasGps(self) bool { cells.Read(self.cell, fn(data photoRecordData) bool { data.hasGps }) }
+
+    fn SetHasGps(self, value bool) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.hasGps = value }) }
+
+    fn Latitude(self) f64 { cells.Read(self.cell, fn(data photoRecordData) f64 { data.latitude }) }
+
+    fn SetLatitude(self, value f64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.latitude = value }) }
+
+    fn Longitude(self) f64 { cells.Read(self.cell, fn(data photoRecordData) f64 { data.longitude }) }
+
+    fn SetLongitude(self, value f64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.longitude = value }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Caption(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.caption) }) }
+
+    fn SetCaption(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.caption = strings.Copy(value) }) }
+
+    fn Creator(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.creator) }) }
+
+    fn SetCreator(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.creator = strings.Copy(value) }) }
+
+    fn Copyright(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.copyright) }) }
+
+    fn SetCopyright(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.copyright = strings.Copy(value) }) }
+
+    fn Location(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.location) }) }
+
+    fn SetLocation(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.location = strings.Copy(value) }) }
+
+    fn City(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.city) }) }
+
+    fn SetCity(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.city = strings.Copy(value) }) }
+
+    fn Country(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.country) }) }
+
+    fn SetCountry(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.country = strings.Copy(value) }) }
+
+    fn MetaJson(self) String { cells.Read(self.cell, fn(data photoRecordData) String { strings.Copy(data.metaJson) }) }
+
+    fn SetMetaJson(self, value String) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.metaJson = strings.Copy(value) }) }
+
+    fn MetaMtime(self) i64 { cells.Read(self.cell, fn(data photoRecordData) i64 { data.metaMtime }) }
+
+    fn SetMetaMtime(self, value i64) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.metaMtime = value }) }
+
+    fn Keywords(self) cells.Set<i64> { cells.Read(self.cell, fn(data photoRecordData) cells.Set<i64> { data.keywords.Clone() }) }
+
+    fn SetKeywords(self, value cells.Set<i64>) void { self.cell.Edit(fn(&data photoRecordData) void capture(value) { data.keywords = value.Clone() }) }
+
+    fn IsVirtualCopy(self) bool {
+        return self.MasterId() != 0
+    }
+
+    fn Variant(self) String {
+        return "vc" + format.I64(self.IdValue()) if self.MasterId() != 0 else ""
+    }
+
+    fn Name(self) String {
+        return values.BaseName(self.Path())
+    }
+
+    fn File(self) platform.File {
+        return platform.FileForPath(self.Path())
+    }
+
+    fn CapturedTime(self) platform.DateTime {
+        if self.Captured() <= 0 return platform.NoDateTime()
+        return platform.DateTimeFromUnixLocal(self.Captured())
+    }
+
+    fn Metadata(self) model.PhotoMetadata {
+        if self.MetaJson() == "" return model.NewPhotoMetadata()
+        var failure Option<values.Fault> = .None
+        while true {
+            const parser = jsondoc.NewParser()
+            const got = parser.LoadFromData(self.MetaJson()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return model.PhotoMetadataFromJson(parser.GetRoot())
+        }
+        match failure {
+            Some(e): {
+                return model.NewPhotoMetadata()
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn ApplyMetadata(self, m model.PhotoMetadata) void {
+        self.SetCamera(m.CameraLabel())
+        self.SetLens(m.Lens())
+        self.SetIso(m.Iso())
+        self.SetAperture(m.Aperture())
+        self.SetExposure(m.ExposureTime())
+        self.SetFocal(m.FocalLength())
+        self.SetHasGps(m.HasGps())
+        self.SetLatitude(m.Latitude())
+        self.SetLongitude(m.Longitude())
+        self.SetTitle(m.Title())
+        self.SetCaption(m.Caption())
+        self.SetCreator(m.Creator())
+        self.SetCopyright(m.Copyright())
+        self.SetLocation(m.Location())
+        self.SetCity(m.City())
+        self.SetCountry(m.Country())
+        if !m.DateTaken().IsNull() {
+            self.SetCaptured(m.DateTaken().ToUnix())
+        }
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(m.ToJson())
+        self.SetMetaJson(gen.ToData())
+    }
+}
+
+fn NoPhotoRecord() PhotoRecord { PhotoRecord { cell = cells.NullCell<photoRecordData>() } }
+
+fn photoRecordFields() photoRecordData {
+
+    photoRecordData {
+        id = 0
+        path = ""
+        masterId = 0
+        copyName = ""
+        folderId = 0
+        size = 0
+        mtime = 0
+        hash = ""
+        rating = 0
+        flag = 0
+        label = ""
+        kind = "photo"
+        captured = 0
+        added = 0
+        edited = false
+        missing = false
+        stackId = 0
+        stackPos = 0
+        camera = ""
+        lens = ""
+        iso = 0
+        aperture = 0.0
+        exposure = 0.0
+        focal = 0.0
+        hasGps = false
+        latitude = 0.0
+        longitude = 0.0
+        title = ""
+        caption = ""
+        creator = ""
+        copyright = ""
+        location = ""
+        city = ""
+        country = ""
+        metaJson = ""
+        metaMtime = 0
+        keywords = cells.LongSet()
+    }
+}
+
+fn freshPhotoRecord() PhotoRecord {
+
+    PhotoRecord { cell = cells.NewCell(photoRecordFields()) }
+}
+
+fn NewPhotoRecord() PhotoRecord {
+    const made = freshPhotoRecord()
+    made
+}
+
+struct folderRecordData {
+    id i64
+    path String
+    parentId i64
+}
+
+struct FolderRecord implements cells.Handle<FolderRecord> {
+    cell cells.Cell<folderRecordData>
+
+    fn Clone(self) FolderRecord { FolderRecord { cell = self.cell.Clone() } }
+
+    fn Same(self, other FolderRecord) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data folderRecordData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data folderRecordData) void capture(value) { data.id = value }) }
+
+    fn Path(self) String { cells.Read(self.cell, fn(data folderRecordData) String { strings.Copy(data.path) }) }
+
+    fn SetPath(self, value String) void { self.cell.Edit(fn(&data folderRecordData) void capture(value) { data.path = strings.Copy(value) }) }
+
+    fn ParentId(self) i64 { cells.Read(self.cell, fn(data folderRecordData) i64 { data.parentId }) }
+
+    fn SetParentId(self, value i64) void { self.cell.Edit(fn(&data folderRecordData) void capture(value) { data.parentId = value }) }
+
+    fn Name(self) String {
+        return values.BaseName(self.Path())
+    }
+}
+
+fn NoFolderRecord() FolderRecord { FolderRecord { cell = cells.NullCell<folderRecordData>() } }
+
+fn folderRecordFields() folderRecordData {
+
+    folderRecordData {
+        id = 0
+        path = ""
+        parentId = 0
+    }
+}
+
+fn freshFolderRecord() FolderRecord {
+
+    FolderRecord { cell = cells.NewCell(folderRecordFields()) }
+}
+
+fn NewFolderRecord() FolderRecord {
+    const made = freshFolderRecord()
+    made
+}
+
+struct collectionRecordData {
+    id i64
+    name String
+    kind String
+    parentId i64
+    rules String
+    position i32
+}
+
+struct CollectionRecord implements cells.Handle<CollectionRecord> {
+    cell cells.Cell<collectionRecordData>
+
+    fn Clone(self) CollectionRecord { CollectionRecord { cell = self.cell.Clone() } }
+
+    fn Same(self, other CollectionRecord) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data collectionRecordData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data collectionRecordData) void capture(value) { data.id = value }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data collectionRecordData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data collectionRecordData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Kind(self) String { cells.Read(self.cell, fn(data collectionRecordData) String { strings.Copy(data.kind) }) }
+
+    fn SetKind(self, value String) void { self.cell.Edit(fn(&data collectionRecordData) void capture(value) { data.kind = strings.Copy(value) }) }
+
+    fn ParentId(self) i64 { cells.Read(self.cell, fn(data collectionRecordData) i64 { data.parentId }) }
+
+    fn SetParentId(self, value i64) void { self.cell.Edit(fn(&data collectionRecordData) void capture(value) { data.parentId = value }) }
+
+    fn Rules(self) String { cells.Read(self.cell, fn(data collectionRecordData) String { strings.Copy(data.rules) }) }
+
+    fn SetRules(self, value String) void { self.cell.Edit(fn(&data collectionRecordData) void capture(value) { data.rules = strings.Copy(value) }) }
+
+    fn Position(self) i32 { cells.Read(self.cell, fn(data collectionRecordData) i32 { data.position }) }
+
+    fn SetPosition(self, value i32) void { self.cell.Edit(fn(&data collectionRecordData) void capture(value) { data.position = value }) }
+
+    fn IsSmart(self) bool {
+        return self.Kind() == "smart"
+    }
+
+    fn IsSet(self) bool {
+        return self.Kind() == "set"
+    }
+}
+
+fn NoCollectionRecord() CollectionRecord { CollectionRecord { cell = cells.NullCell<collectionRecordData>() } }
+
+fn collectionRecordFields() collectionRecordData {
+
+    collectionRecordData {
+        id = 0
+        name = ""
+        kind = "manual"
+        parentId = 0
+        rules = ""
+        position = 0
+    }
+}
+
+fn freshCollectionRecord() CollectionRecord {
+
+    CollectionRecord { cell = cells.NewCell(collectionRecordFields()) }
+}
+
+fn NewCollectionRecord() CollectionRecord {
+    const made = freshCollectionRecord()
+    made
+}
+
+struct keywordRecordData {
+    id i64
+    name String
+    parentId i64
+    synonyms String
+}
+
+struct KeywordRecord implements cells.Handle<KeywordRecord> {
+    cell cells.Cell<keywordRecordData>
+
+    fn Clone(self) KeywordRecord { KeywordRecord { cell = self.cell.Clone() } }
+
+    fn Same(self, other KeywordRecord) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data keywordRecordData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data keywordRecordData) void capture(value) { data.id = value }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data keywordRecordData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data keywordRecordData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn ParentId(self) i64 { cells.Read(self.cell, fn(data keywordRecordData) i64 { data.parentId }) }
+
+    fn SetParentId(self, value i64) void { self.cell.Edit(fn(&data keywordRecordData) void capture(value) { data.parentId = value }) }
+
+    fn Synonyms(self) String { cells.Read(self.cell, fn(data keywordRecordData) String { strings.Copy(data.synonyms) }) }
+
+    fn SetSynonyms(self, value String) void { self.cell.Edit(fn(&data keywordRecordData) void capture(value) { data.synonyms = strings.Copy(value) }) }
+}
+
+fn NoKeywordRecord() KeywordRecord { KeywordRecord { cell = cells.NullCell<keywordRecordData>() } }
+
+fn keywordRecordFields() keywordRecordData {
+
+    keywordRecordData {
+        id = 0
+        name = ""
+        parentId = 0
+        synonyms = ""
+    }
+}
+
+fn freshKeywordRecord() KeywordRecord {
+
+    KeywordRecord { cell = cells.NewCell(keywordRecordFields()) }
+}
+
+fn NewKeywordRecord() KeywordRecord {
+    const made = freshKeywordRecord()
+    made
+}
+
+struct keywordSetData {
+    id i64
+    name String
+    keywords cells.List<String>
+}
+
+struct KeywordSet implements cells.Handle<KeywordSet> {
+    cell cells.Cell<keywordSetData>
+
+    fn Clone(self) KeywordSet { KeywordSet { cell = self.cell.Clone() } }
+
+    fn Same(self, other KeywordSet) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data keywordSetData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data keywordSetData) void capture(value) { data.id = value }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data keywordSetData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data keywordSetData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn Keywords(self) cells.List<String> { cells.Read(self.cell, fn(data keywordSetData) cells.List<String> { data.keywords.Clone() }) }
+
+    fn SetKeywords(self, value cells.List<String>) void { self.cell.Edit(fn(&data keywordSetData) void capture(value) { data.keywords = value.Clone() }) }
+}
+
+fn NoKeywordSet() KeywordSet { KeywordSet { cell = cells.NullCell<keywordSetData>() } }
+
+fn keywordSetFields() keywordSetData {
+
+    keywordSetData {
+        id = 0
+        name = ""
+        keywords = cells.Texts()
+    }
+}
+
+fn freshKeywordSet() KeywordSet {
+
+    KeywordSet { cell = cells.NewCell(keywordSetFields()) }
+}
+
+fn NewKeywordSet() KeywordSet {
+    const made = freshKeywordSet()
+    made
+}
+
+struct faceRecordData {
+    id i64
+    photoId i64
+    x f64
+    y f64
+    width f64
+    height f64
+    descriptor samples.Singles
+    personId i64
+    stateValue i32
+}
+
+struct FaceRecord implements cells.Handle<FaceRecord> {
+    cell cells.Cell<faceRecordData>
+
+    fn Clone(self) FaceRecord { FaceRecord { cell = self.cell.Clone() } }
+
+    fn Same(self, other FaceRecord) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data faceRecordData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.id = value }) }
+
+    fn PhotoId(self) i64 { cells.Read(self.cell, fn(data faceRecordData) i64 { data.photoId }) }
+
+    fn SetPhotoId(self, value i64) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.photoId = value }) }
+
+    fn X(self) f64 { cells.Read(self.cell, fn(data faceRecordData) f64 { data.x }) }
+
+    fn SetX(self, value f64) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.x = value }) }
+
+    fn Y(self) f64 { cells.Read(self.cell, fn(data faceRecordData) f64 { data.y }) }
+
+    fn SetY(self, value f64) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.y = value }) }
+
+    fn Width(self) f64 { cells.Read(self.cell, fn(data faceRecordData) f64 { data.width }) }
+
+    fn SetWidth(self, value f64) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.width = value }) }
+
+    fn Height(self) f64 { cells.Read(self.cell, fn(data faceRecordData) f64 { data.height }) }
+
+    fn SetHeight(self, value f64) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.height = value }) }
+
+    fn Descriptor(self) samples.Singles { cells.Read(self.cell, fn(data faceRecordData) samples.Singles { data.descriptor.Clone() }) }
+
+    fn SetDescriptor(self, value samples.Singles) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.descriptor = value.Clone() }) }
+
+    fn PersonId(self) i64 { cells.Read(self.cell, fn(data faceRecordData) i64 { data.personId }) }
+
+    fn SetPersonId(self, value i64) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.personId = value }) }
+
+    fn State(self) i32 { cells.Read(self.cell, fn(data faceRecordData) i32 { data.stateValue }) }
+
+    fn SetState(self, value i32) void { self.cell.Edit(fn(&data faceRecordData) void capture(value) { data.stateValue = value }) }
+
+    fn Confirmed(self) bool {
+        return self.State() == 1
+    }
+
+    fn Rejected(self) bool {
+        return self.State() == -1
+    }
+}
+
+fn NoFaceRecord() FaceRecord { FaceRecord { cell = cells.NullCell<faceRecordData>() } }
+
+fn faceRecordFields() faceRecordData {
+
+    faceRecordData {
+        id = 0
+        photoId = 0
+        x = 0.0
+        y = 0.0
+        width = 0.0
+        height = 0.0
+        descriptor = samples.NewSingles(0)
+        personId = 0
+        stateValue = 0
+    }
+}
+
+fn freshFaceRecord() FaceRecord {
+
+    FaceRecord { cell = cells.NewCell(faceRecordFields()) }
+}
+
+fn NewFaceRecord() FaceRecord {
+    const made = freshFaceRecord()
+    made
+}
+
+struct personRecordData {
+    id i64
+    name String
+}
+
+struct PersonRecord implements cells.Handle<PersonRecord> {
+    cell cells.Cell<personRecordData>
+
+    fn Clone(self) PersonRecord { PersonRecord { cell = self.cell.Clone() } }
+
+    fn Same(self, other PersonRecord) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) i64 { cells.Read(self.cell, fn(data personRecordData) i64 { data.id }) }
+
+    fn SetIdValue(self, value i64) void { self.cell.Edit(fn(&data personRecordData) void capture(value) { data.id = value }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data personRecordData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data personRecordData) void capture(value) { data.name = strings.Copy(value) }) }
+}
+
+fn NoPersonRecord() PersonRecord { PersonRecord { cell = cells.NullCell<personRecordData>() } }
+
+fn personRecordFields() personRecordData {
+
+    personRecordData {
+        id = 0
+        name = ""
+    }
+}
+
+fn freshPersonRecord() PersonRecord {
+
+    PersonRecord { cell = cells.NewCell(personRecordFields()) }
+}
+
+fn NewPersonRecord() PersonRecord {
+    const made = freshPersonRecord()
+    made
+}
+
+@threadlocal
+var colorLabelsKept cells.List<String> = cells.TextsOf(["red", "yellow", "green", "blue", "purple"])
+
+fn ColorLabels() cells.List<String> { colorLabelsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn IdHash(v i64) u32 {
+    const x = v
+    return values.UintOfI64(x ^ (x >> 32))
+}
+
+fn IdEqual(a i64, b i64) bool {
+    return a == b
+}
+
+fn ColorLabelTitle(label String) String {
+    if label == "red" return i18n.TrIn("singularity-photos", "Red")
+    if label == "yellow" return i18n.TrIn("singularity-photos", "Yellow")
+    if label == "green" return i18n.TrIn("singularity-photos", "Green")
+    if label == "blue" return i18n.TrIn("singularity-photos", "Blue")
+    if label == "purple" return i18n.TrIn("singularity-photos", "Purple")
+    return i18n.TrIn("singularity-photos", "None")
+}
+
+fn ColorLabelCss(label String) String {
+    if label == "red" return "#e5484d"
+    if label == "yellow" return "#f5c518"
+    if label == "green" return "#30a46c"
+    if label == "blue" return "#3e8ef7"
+    if label == "purple" return "#8e4ec6"
+    return "transparent"
+}
