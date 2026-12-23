@@ -1,0 +1,499 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import std.text
+import texts
+
+/// The formula that describes how a lens bends straight lines.
+enum DistortionKind {
+    None
+    Poly3
+    Poly5
+    Ptlens
+}
+
+/// Everything that is corrected about a lens, ready for the pixels.
+struct LensModel {
+    Distortion DistortionKind
+    D1 f64
+    D2 f64
+    D3 f64
+    TcaRed f64
+    TcaBlue f64
+    HasVignetting bool
+    V1 f64
+    V2 f64
+    V3 f64
+    ManualDistortion f64
+    ManualVignette f64
+    ManualVignetteMid f64
+    CaRed f64
+    CaBlue f64
+    Defringe f64
+    AutoCa bool
+
+    fn bends(self) bool {
+        match self.Distortion {
+            None: false
+            _: true
+        }
+    }
+
+    /// Tells whether pixels move, not only change brightness.
+    fn HasGeometry(self) bool {
+        const tiny = 0.000000001
+        self.bends() || num.Abs(self.ManualDistortion) > tiny || num.Abs(self.TcaRed - 1.0) > tiny ||
+            num.Abs(self.TcaBlue - 1.0) > tiny || num.Abs(self.CaRed - 1.0) > tiny || num.Abs(self.CaBlue - 1.0) > tiny
+    }
+
+    /// Returns where a distance from the centre falls in the photo as taken.
+    fn Distort(self, r f64) f64 {
+        var rd = r
+        if num.Abs(self.ManualDistortion) > 0.000000001 {
+            const k = 0.0 - self.ManualDistortion * 0.15
+            rd = rd * (1.0 - k + k * rd * rd)
+        }
+        const r2 = rd * rd
+        match self.Distortion {
+            None: rd
+            Poly3: rd * (1.0 - self.D1 + self.D1 * r2)
+            Poly5: rd * (1.0 + self.D1 * r2 + self.D2 * r2 * r2)
+            Ptlens: rd * (self.D1 * r2 * rd + self.D2 * r2 + self.D3 * rd + 1.0 - self.D1 - self.D2 - self.D3)
+        }
+    }
+
+    /// Returns how much a pixel is brightened at a distance from the centre.
+    fn VignetteGain(self, rc f64) f64 {
+        var g = 1.0
+        if self.HasVignetting {
+            const r2 = rc * rc
+            const c = 1.0 + self.V1 * r2 + self.V2 * r2 * r2 + self.V3 * r2 * r2 * r2
+            if c > 0.05 { g = g / c }
+        }
+        if num.Abs(self.ManualVignette) > 0.000000001 {
+            const inner = self.ManualVignetteMid * 0.8
+            const t = num.Clamp((rc - inner) / num.Max(0.001, 1.0 - inner), 0.0, 1.0)
+            g = g * num.Pow(2.0, self.ManualVignette * 1.5 * t * t * (3.0 - 2.0 * t))
+        }
+        g
+    }
+}
+
+/// Makes a model that changes nothing.
+fn NewLensModel() LensModel {
+    LensModel {
+        Distortion = .None
+        D1 = 0.0
+        D2 = 0.0
+        D3 = 0.0
+        TcaRed = 1.0
+        TcaBlue = 1.0
+        HasVignetting = false
+        V1 = 0.0
+        V2 = 0.0
+        V3 = 0.0
+        ManualDistortion = 0.0
+        ManualVignette = 0.0
+        ManualVignetteMid = 0.5
+        CaRed = 1.0
+        CaBlue = 1.0
+        Defringe = 0.0
+        AutoCa = false
+    }
+}
+
+/// Tells whether the settings ask for any lens correction.
+fn LensNeeded(d DevelopSettings) bool {
+    d.HasPrefix("lens.")
+}
+
+/// Returns the lens profile of a photo: the chosen one or the nearest.
+fn LensProfileFor(meta PhotoMetadata, d DevelopSettings) Option<LensProfile> {
+    const id = d.GetText("lens.profile.id", "")
+    if id != "" {
+        match LensById(id) {
+            Some(found): { return .Some(found) }
+            None: {}
+        }
+    }
+    FindLens(meta.Lens, meta.Make)
+}
+
+/// Lists the profiles offered for a photo, the best one first.
+fn FindLensProfiles(meta PhotoMetadata) texts.List {
+    var ids = texts.NewList()
+    var bestId = ""
+    match FindLens(meta.Lens, meta.Make) {
+        Some(best): {
+            bestId = best.Id()
+            ids.Append(best.Id())
+        }
+        None: {}
+    }
+    if meta.Make == "" return ids
+    const maker = firstWord(Down(meta.Make))
+    const all = AllLenses()
+    all.Each(fn(index i32, lens LensProfile) void capture(&ids, bestId, maker) {
+        discard index
+        const id = lens.Id()
+        if id != bestId && text.Contains(Down(lens.Maker), maker) { ids.Append(text.Copy(id)) }
+    })
+    ids
+}
+
+fn distortionKindOf(model String) DistortionKind {
+    if model == "poly3" return .Poly3
+    if model == "poly5" return .Poly5
+    if model == "ptlens" return .Ptlens
+    .None
+}
+
+fn numberOr(list num.Numbers, index i32, fallback f64) f64 {
+    if index < list.Len() return list.At(index)
+    fallback
+}
+
+fn applyLensProfile(&m LensModel, profile LensProfile, d DevelopSettings, meta PhotoMetadata) void {
+    const focal = if meta.FocalLength > 0.0 { meta.FocalLength } else { 50.0 }
+    const amountD = d.Get("lens.profile.distortion")
+    const amountV = d.Get("lens.profile.vignette")
+    match profile.Interpolate("distortion", focal, 0.0) {
+        Some(k): {
+            m.Distortion = distortionKindOf(profile.ModelOf("distortion"))
+            m.D1 = numberOr(k, 0, 0.0) * amountD
+            m.D2 = numberOr(k, 1, 0.0) * amountD
+            m.D3 = numberOr(k, 2, 0.0) * amountD
+        }
+        None: {}
+    }
+    match profile.Interpolate("tca", focal, 0.0) {
+        Some(k): {
+            m.TcaRed = numberOr(k, 0, 1.0)
+            m.TcaBlue = numberOr(k, 1, 1.0)
+        }
+        None: {}
+    }
+    match profile.Interpolate("vignetting", focal, meta.Aperture) {
+        Some(k): {
+            m.HasVignetting = k.Len() >= 3
+            m.V1 = numberOr(k, 0, 0.0) * amountV
+            m.V2 = numberOr(k, 1, 0.0) * amountV
+            m.V3 = numberOr(k, 2, 0.0) * amountV
+        }
+        None: {}
+    }
+}
+
+/// Gathers the lens corrections of a photo.
+fn LensModelFor(d DevelopSettings, meta PhotoMetadata) LensModel {
+    var m = NewLensModel()
+    if d.Get("lens.profile") >= 0.5 {
+        match LensProfileFor(meta, d) {
+            Some(profile): { applyLensProfile(&m, profile, d, meta) }
+            None: {}
+        }
+    }
+    m.ManualDistortion = d.Get("lens.distortion")
+    m.ManualVignette = d.Get("lens.vignette")
+    m.ManualVignetteMid = d.Get("lens.vignette.midpoint")
+    m.CaRed = 1.0 + d.Get("lens.ca.red") * 0.003
+    m.CaBlue = 1.0 + d.Get("lens.ca.blue") * 0.003
+    m.Defringe = d.Get("lens.defringe")
+    m.AutoCa = d.Get("lens.ca") >= 0.5
+    m
+}
+
+/// Applies the lens corrections the settings ask for.
+fn ApplyLens(image imaging.FloatImage, d DevelopSettings, meta PhotoMetadata) imaging.FloatImage {
+    if !LensNeeded(d) return image.Share()
+    var m = LensModelFor(d, meta)
+    if m.AutoCa { EstimateCa(image, &m) }
+    ApplyLensModel(image, m)
+}
+
+/// Applies a lens model to an image.
+fn ApplyLensModel(image imaging.FloatImage, m LensModel) imaging.FloatImage {
+    var out = image.Share()
+    if m.HasVignetting || num.Abs(m.ManualVignette) > 0.000000001 { out = lensVignette(out, m) }
+    if m.HasGeometry() { out = lensRemap(out, m) }
+    if m.Defringe > 0.000001 {
+        out = out.Copy()
+        Defringe(&out, m.Defringe)
+    }
+    out
+}
+
+struct lensJob {
+    Source imaging.ImageView
+    Target imaging.ImageView
+    Model LensModel
+}
+
+fn lensVignetteRows(job lensJob, start i32, end i32) void {
+    const cx = num.Real(job.Target.Width) / 2.0
+    const cy = num.Real(job.Target.Height) / 2.0
+    const halfDiagonal = num.Sqrt(cx * cx + cy * cy)
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Target.Width {
+            const dx = num.Real(x) + 0.5 - cx
+            const dy = num.Real(y) + 0.5 - cy
+            const g = job.Model.VignetteGain(num.Sqrt(dx * dx + dy * dy) / halfDiagonal)
+            const o = job.Target.Offset(x, y)
+            const p = job.Source.PixelAt(o)
+            job.Target.PutAt(o, imaging.Rgba { R = p.R * g G = p.G * g B = p.B * g A = p.A })
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn lensVignette(image imaging.FloatImage, m LensModel) imaging.FloatImage {
+    var out = imaging.NewFloatImage(image.Width, image.Height)
+    const job = lensJob { Source = image.View() Target = out.View() Model = m }
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { lensVignetteRows(job, start, end) }
+    }, 8)
+    out
+}
+
+fn lensRemapRows(job lensJob, start i32, end i32) void {
+    const cx = num.Real(job.Target.Width) / 2.0
+    const cy = num.Real(job.Target.Height) / 2.0
+    const norm = num.Min(cx, cy)
+    const kr = job.Model.TcaRed * job.Model.CaRed
+    const kb = job.Model.TcaBlue * job.Model.CaBlue
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Target.Width {
+            const dx = (num.Real(x) + 0.5 - cx) / norm
+            const dy = (num.Real(y) + 0.5 - cy) / norm
+            const r = num.Sqrt(dx * dx + dy * dy)
+            const s = if r > 0.000000001 { job.Model.Distort(r) / r } else { 1.0 }
+            const green = job.Source.Sample(cx + dx * s * norm, cy + dy * s * norm)
+            const red = job.Source.Sample(cx + dx * s * kr * norm, cy + dy * s * kr * norm)
+            const blue = job.Source.Sample(cx + dx * s * kb * norm, cy + dy * s * kb * norm)
+            job.Target.PutAt(job.Target.Offset(x, y), imaging.Rgba { R = red.R G = green.G B = blue.B A = green.A })
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn lensRemap(image imaging.FloatImage, m LensModel) imaging.FloatImage {
+    var out = imaging.NewFloatImage(image.Width, image.Height)
+    const job = lensJob { Source = image.View() Target = out.View() Model = m }
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { lensRemapRows(job, start, end) }
+    }, 8)
+    out
+}
+
+fn caError(c num.Floats, g num.Floats, w i32, h i32, k f64) f64 {
+    const cx = num.Real(w) / 2.0
+    const cy = num.Real(h) / 2.0
+    const step = num.MaxInt(1, num.MinInt(w, h) / 200)
+    var total = 0.0
+    var y = step
+    while y < h - step {
+        var x = step
+        while x < w - step {
+            const dx = num.Real(x) + 0.5 - cx
+            const dy = num.Real(y) + 0.5 - cy
+            const i = y * w + x
+            const gx = g.At(i + 1) - g.At(i - 1)
+            const gy = g.At(i + w) - g.At(i - w)
+            const slope = num.Abs(gx) + num.Abs(gy)
+            if dx * dx + dy * dy >= cx * cy * 0.1 && slope >= 0.02 {
+                total += num.Abs(samplePlane(c.View(), w, h, cx + dx * k, cy + dy * k) - g.At(i)) * slope
+            }
+            x += step
+        }
+        y += step
+    }
+    total
+}
+
+/// Finds how much larger the red and blue images are than the green one.
+fn EstimateCa(image imaging.FloatImage, &m LensModel) void {
+    const small = image.ScaledToFit(1024)
+    const g = small.Channel(1)
+    const r = small.Channel(0)
+    const b = small.Channel(2)
+    var bestRed = 1.0
+    var bestBlue = 1.0
+    var errorRed = num.MaxReal()
+    var errorBlue = num.MaxReal()
+    var i = -12
+    while i <= 12 {
+        const k = 1.0 + num.Real(i) * 0.00025
+        const red = caError(r, g, small.Width, small.Height, k)
+        if red < errorRed {
+            errorRed = red
+            bestRed = k
+        }
+        const blue = caError(b, g, small.Width, small.Height, k)
+        if blue < errorBlue {
+            errorBlue = blue
+            bestBlue = k
+        }
+        i += 1
+    }
+    m.CaRed *= bestRed
+    m.CaBlue *= bestBlue
+}
+
+struct fringeJob {
+    Target imaging.ImageView
+    Spread num.FloatsView
+    Amount f64
+}
+
+fn fringeRows(job fringeJob, start i32, end i32) void {
+    var i = start * job.Target.Width
+    while i < end * job.Target.Width {
+        const p = job.Target.PixelAt(i * 4)
+        const purple = num.Max(0.0, num.Min(p.R, p.B) - p.G)
+        const green = num.Max(0.0, p.G - num.Max(p.R, p.B))
+        const k = num.Clamp(job.Spread.At(i) * 8.0, 0.0, 1.0) * job.Amount
+        if num.Max(purple, green * 0.7) > 0.0 && k > 0.0 {
+            const l = 0.2627 * p.R + 0.678 * p.G + 0.0593 * p.B
+            job.Target.PutAt(i * 4, imaging.Rgba { R = p.R + (l - p.R) * k G = p.G + (l - p.G) * k B = p.B + (l - p.B) * k A = p.A })
+        }
+        i += 1
+    }
+}
+
+/// Takes the colour out of purple and green fringes along edges.
+fn Defringe(&image imaging.FloatImage, amount f64) void {
+    const w = image.Width
+    const h = image.Height
+    const lum = image.Luminance(0.2627, 0.678, 0.0593)
+    var edge = num.NewFloats(lum.Len())
+    var y = 1
+    while y < h - 1 {
+        var x = 1
+        while x < w - 1 {
+            const i = y * w + x
+            const gx = lum.At(i + 1) - lum.At(i - 1)
+            const gy = lum.At(i + w) - lum.At(i - w)
+            edge.Set(i, num.Sqrt(gx * gx + gy * gy))
+            x += 1
+        }
+        y += 1
+    }
+    const spread = imaging.GaussianPlane(edge, w, h, 2.0)
+    const job = fringeJob { Target = image.View() Spread = spread.View() Amount = amount }
+    imaging.Range(h, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { fringeRows(job, start, end) }
+    }, 8)
+}
+
+struct radialJob {
+    Source imaging.ImageView
+    Target imaging.ImageView
+    Planes i32
+    K [18]f64
+    Px f64
+    Py f64
+    MaxR f64
+    Amount f64
+}
+
+fn radialJobOf(image imaging.FloatImage, &out imaging.FloatImage, k num.Numbers, planes i32, cx f64, cy f64, amount f64) radialJob {
+    const px = cx * num.Real(image.Width)
+    const py = cy * num.Real(image.Height)
+    const mx = num.Max(px, num.Real(image.Width) - px)
+    const my = num.Max(py, num.Real(image.Height) - py)
+    radialJob {
+        Source = image.View()
+        Target = out.View()
+        Planes = planes
+        K = eighteen(k)
+        Px = px
+        Py = py
+        MaxR = num.Sqrt(mx * mx + my * my)
+        Amount = amount
+    }
+}
+
+fn radialRows(job radialJob, start i32, end i32) void {
+    const k = job.K
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Target.Width {
+            const dx = (num.Real(x) + 0.5 - job.Px) / job.MaxR
+            const dy = (num.Real(y) + 0.5 - job.Py) / job.MaxR
+            const r2 = dx * dx + dy * dy
+            const full = 1.0 + r2 * (k[0] + r2 * (k[1] + r2 * (k[2] + r2 * (k[3] + r2 * k[4]))))
+            const g = 1.0 + (full - 1.0) * job.Amount
+            const o = job.Target.Offset(x, y)
+            const p = job.Source.PixelAt(o)
+            job.Target.PutAt(o, imaging.Rgba { R = p.R * g G = p.G * g B = p.B * g A = p.A })
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn eighteen(list num.Numbers) [18]f64 {
+    var out [18]f64 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    var i = 0
+    while i < num.MinInt(list.Len(), 18) {
+        out[slot(i)] = list.At(i)
+        i += 1
+    }
+    out
+}
+
+/// Undoes darkening described by a polynomial of the distance from a point.
+fn VignetteRadial(image imaging.FloatImage, k num.Numbers, cx f64, cy f64, amount f64) imaging.FloatImage {
+    var out = imaging.NewFloatImage(image.Width, image.Height)
+    const job = radialJobOf(image, &out, k, 1, cx, cy, amount)
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { radialRows(job, start, end) }
+    }, 8)
+    out
+}
+
+fn warpPlane(job radialJob, dx f64, dy f64, plane i32) imaging.Rgba {
+    const p = slot(num.MinInt(plane, job.Planes - 1) * 6)
+    const k = job.K
+    const r2 = dx * dx + dy * dy
+    const radial = k[p] + r2 * (k[p + 1] + r2 * (k[p + 2] + r2 * k[p + 3]))
+    const tx = 2.0 * k[p + 4] * dx * dy + k[p + 5] * (r2 + 2.0 * dx * dx)
+    const ty = k[p + 4] * (r2 + 2.0 * dy * dy) + 2.0 * k[p + 5] * dx * dy
+    job.Source.Sample(job.Px + (dx * radial + tx) * job.MaxR, job.Py + (dy * radial + ty) * job.MaxR)
+}
+
+fn warpRows(job radialJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Target.Width {
+            const dx = (num.Real(x) + 0.5 - job.Px) / job.MaxR
+            const dy = (num.Real(y) + 0.5 - job.Py) / job.MaxR
+            const green = warpPlane(job, dx, dy, 1)
+            const red = if job.Planes > 1 { warpPlane(job, dx, dy, 0) } else { green }
+            const blue = if job.Planes > 1 { warpPlane(job, dx, dy, 2) } else { green }
+            job.Target.PutAt(job.Target.Offset(x, y), imaging.Rgba { R = red.R G = green.G B = blue.B A = green.A })
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Straightens an image as the warp of a DNG file describes, with six
+/// numbers for each colour plane.
+fn WarpRectilinear(image imaging.FloatImage, coefficients num.Numbers, planes i32, cx f64, cy f64) imaging.FloatImage {
+    var out = imaging.NewFloatImage(image.Width, image.Height)
+    const job = radialJobOf(image, &out, coefficients, planes, cx, cy, 1.0)
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { warpRows(job, start, end) }
+    }, 8)
+    out
+}

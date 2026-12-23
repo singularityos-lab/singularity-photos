@@ -1,0 +1,138 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+
+/// Returns the sidecar path next to a photo.
+fn SidecarBeside(photo String) String {
+    gio.BuildFilename(gio.PathDirname(photo), Stem(gio.PathBasename(photo)) + ".xmp")
+}
+
+/// Returns the sidecar path used when the folder of a photo is read only.
+fn SidecarFallback(photo String) String {
+    const key = gio.ComputeChecksumForString(.Sha256, FileUri(photo))
+    gio.BuildFilename4(gio.XdgUserDataDir(), "singularity-photos", "xmp", key + ".xmp")
+}
+
+/// Returns the address of a file, as g_file_get_uri writes it.
+fn FileUri(path String) String {
+    match gio.FilePathUri(path) {
+        Some(uri): uri
+        None: "file://" + path
+    }
+}
+
+/// Returns the sidecar a photo has, if any.
+fn FindSidecar(photo String) Option<String> {
+    const beside = SidecarBeside(photo)
+    if Exists(beside) return .Some(beside)
+    const fallback = SidecarFallback(photo)
+    if Exists(fallback) return .Some(fallback)
+    .None
+}
+
+fn SidecarExists(photo String) bool {
+    match FindSidecar(photo) {
+        Some(path): path != ""
+        None: false
+    }
+}
+
+/// Reads the sidecar of a photo, or an empty packet.
+fn LoadSidecar(photo String) XmpPacket {
+    const path = FindSidecar(photo) else { return NewXmpPacket() }
+    const value = ReadFileText(path) else error {
+        warn("Photos: cannot read " + path + ": " + error.Message())
+        return NewXmpPacket()
+    }
+    match ParseXmp(value) {
+        Ok(packet): packet
+        Err(error): {
+            warn("Photos: cannot read " + path + ": " + error.Message())
+            NewXmpPacket()
+        }
+    }
+}
+
+/// Reads the packet stored inside a photo file.
+fn LoadEmbeddedXmp(photo String) Option<XmpPacket> {
+    const data = ReadHead(photo, 64 * 1024 * 1024)
+    if data.Len() == 0 return .None
+    const jpeg = data.Len() > 4 && data.At(0) == 255 && data.At(1) == 216
+    const png = data.Len() > 4 && data.At(0) == 137 && data.At(1) == 80
+    if !jpeg && !png {
+        match FindTiff(data) {
+            Some(reader): {
+                match tiffPacket(reader) {
+                    Some(packet): { return .Some(packet) }
+                    None: {}
+                }
+            }
+            None: {}
+        }
+    }
+    XmpFromEmbedded(data)
+}
+
+fn tiffPacket(reader TiffReader) Option<XmpPacket> {
+    const ifds = reader.AllIfds()
+    var i = 0
+    while i < ifds.Len() {
+        const raw = reader.GetBytes(col.At(ifds, i), 700)
+        if raw.Len() > 0 {
+            match ParseXmp(OctetsText(raw, 0, raw.Len())) {
+                Ok(packet): { return .Some(packet) }
+                Err(error): { discard error }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Reads the packet inside a photo with its sidecar laid over it.
+fn LoadCombinedXmp(photo String) XmpPacket {
+    var result = match LoadEmbeddedXmp(photo) {
+        Some(packet): packet
+        None: NewXmpPacket()
+    }
+    if SidecarExists(photo) { result.Merge(LoadSidecar(photo)) }
+    result
+}
+
+fn directoryWritable(path String) bool {
+    IsDirectory(path) && gio.Access(path, 2) == 0
+}
+
+/// Writes the sidecar of a photo, over what it already says when merging,
+/// and returns where it went.
+fn SaveSidecar(photo String, packet XmpPacket, merge bool) Result<String, PhotoError> {
+    var result = packet.Copy()
+    if merge {
+        result = LoadSidecar(photo)
+        result.Merge(packet)
+    }
+    const beside = SidecarBeside(photo)
+    const near = directoryWritable(gio.PathDirname(beside))
+    const target = if near { text.Copy(beside) } else { SidecarFallback(photo) }
+    discard gio.MkdirWithParents(gio.PathDirname(target), 493)
+    const partial = target + "." + gio.StrdupPrintf("%u", [gio.PrintfU(u64.From(gio.RandomInt()))]) + ".part"
+    WriteFileText(partial, result.Serialize()) else error { return .Err(error) }
+    if gio.Rename(partial, target) != 0 {
+        discard gio.Unlink(partial)
+        return .Err(.Failed(Printf1(gio.Gettext("Cannot write %s"), target)))
+    }
+    if near {
+        const stale = SidecarFallback(photo)
+        if Exists(stale) { discard gio.Unlink(stale) }
+    }
+    .Ok(target)
+}
+
+/// Deletes the sidecars of a photo.
+fn RemoveSidecar(photo String) void {
+    discard gio.Unlink(SidecarBeside(photo))
+    discard gio.Unlink(SidecarFallback(photo))
+}

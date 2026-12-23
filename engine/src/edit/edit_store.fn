@@ -1,0 +1,170 @@
+package photos.engine
+
+import sit.gio as gio
+import std.text
+
+/// Decides on its own whether edits are written as XMP too.
+fn SetWriteXmp(enabled bool) void {
+    ShareText("edit:write-xmp", if enabled { "1" } else { "0" })
+}
+
+/// Tells whether edits are written as XMP too.
+fn WriteXmpEnabled() bool {
+    match SharedText("edit:write-xmp") {
+        Some(chosen): { return chosen == "1" }
+        None: {}
+    }
+    if !gio.SchemaHasKey("dev.sinty.photos", "write-xmp") return false
+    const settings = gio.NewSettings("dev.sinty.photos")
+    settings.GetBoolean("write-xmp")
+}
+
+/// Returns the key that names the files of a photo.
+fn EditKey(photo String, variant String) String {
+    const uri = FileUri(photo)
+    gio.ComputeChecksumForString(.Sha256, if variant == "" { uri } else { uri + "#" + variant })
+}
+
+fn parentOf(path String) String {
+    const parent = gio.PathDirname(path)
+    if parent == "." || parent == "" return gio.HomeDirectory()
+    parent
+}
+
+/// Returns where the edit of a photo is kept beside it.
+fn EditBeside(photo String, variant String) String {
+    const name = "." + gio.PathBasename(photo) + (if variant == "" { "" } else { "." + variant })
+    gio.BuildFilename(parentOf(photo), name + ".edit.json")
+}
+
+/// Returns where the edit is kept when its directory is read only.
+fn EditFallback(photo String, variant String) String {
+    gio.BuildFilename4(gio.XdgUserDataDir(), "singularity-photos", "edits", EditKey(photo, variant) + ".json")
+}
+
+/// Returns where the edited photo is kept ready to show.
+fn RenderCache(photo String, variant String) String {
+    gio.BuildFilename4(gio.XdgUserCacheDir(), "singularity-photos", "edited", EditKey(photo, variant) + ".png")
+}
+
+/// Finds the file with the edit of a photo.
+fn FindEditSidecar(photo String, variant String) Option<String> {
+    const beside = EditBeside(photo, variant)
+    if Exists(beside) return .Some(beside)
+    const fallback = EditFallback(photo, variant)
+    if Exists(fallback) return .Some(fallback)
+    .None
+}
+
+fn HasEdits(photo String, variant String) bool {
+    match FindEditSidecar(photo, variant) {
+        Some(path): path != ""
+        None: false
+    }
+}
+
+/// Loads the edit of a photo.
+fn LoadEdit(photo String, variant String) Option<EditParams> {
+    const path = FindEditSidecar(photo, variant) else {
+        if variant != "" return .None
+        return LoadXmpEdit(photo, true)
+    }
+    const source = ReadFileText(path) else error {
+        warn("cannot read " + path + ": " + error.Message())
+        return .None
+    }
+    match ParseEditParams(source) {
+        Ok(params): .Some(params)
+        Err(error): {
+            warn("cannot read " + path + ": " + error.Message())
+            .None
+        }
+    }
+}
+
+/// Loads the edit another app left in the metadata of a photo.
+fn LoadXmpEdit(photo String, embedded bool) Option<EditParams> {
+    if !embedded && !SidecarExists(photo) return .None
+    const packet = if embedded { LoadCombinedXmp(photo) } else { LoadSidecar(photo) }
+    if !HasCrsSettings(packet) return .None
+    const found = ReadCrs(packet)
+    if found.Params.IsIdentity() return .None
+    .Some(found.Params.Copy())
+}
+
+/// Saves the edit of a photo and returns the file it is in.
+fn SaveEdit(photo String, params EditParams, variant String) Result<String, PhotoError> {
+    const beside = EditBeside(photo, variant)
+    const writable = directoryWritable(gio.PathDirname(beside))
+    const target = if writable { text.Copy(beside) } else { EditFallback(photo, variant) }
+    discard gio.MkdirWithParents(gio.PathDirname(target), 493)
+    match WriteFileText(target, params.ToJson(true)) {
+        Ok: {}
+        Err(error): { return .Err(error) }
+    }
+    if writable {
+        const stale = EditFallback(photo, variant)
+        if Exists(stale) { discard gio.Unlink(stale) }
+    }
+    const cache = RenderCache(photo, variant)
+    if Exists(cache) { discard gio.Unlink(cache) }
+    if variant == "" && WriteXmpEnabled() {
+        var packet = LoadSidecar(photo)
+        WriteCrs(params, &packet, IsRawName(gio.PathBasename(photo)))
+        match SaveSidecar(photo, packet, false) {
+            Ok(path): { discard path }
+            Err(error): { warn("cannot write XMP for " + photo + ": " + error.Message()) }
+        }
+    }
+    .Ok(target)
+}
+
+/// Forgets the edit of a photo.
+fn RevertEdit(photo String, variant String) void {
+    for path in [EditBeside(photo, variant), EditFallback(photo, variant), RenderCache(photo, variant)] {
+        if Exists(path) { discard gio.Unlink(path) }
+    }
+    if variant != "" || !SidecarExists(photo) return
+    var packet = LoadSidecar(photo)
+    if !HasCrsSettings(packet) return
+    ClearCrs(&packet)
+    match SaveSidecar(photo, packet, false) {
+        Ok(path): { discard path }
+        Err(error): { warn("cannot update XMP for " + photo + ": " + error.Message()) }
+    }
+}
+
+fn modifiedAt(path String) i64 {
+    match gio.Stat(path) {
+        Ok(info): info.Mtime * 1000000 + i64.From(info.MtimeNsec) / 1000
+        Err(code): {
+            discard code
+            -1
+        }
+    }
+}
+
+/// Returns the ready edited photo while it is newer than photo and edit.
+fn ValidRender(photo String, variant String) Option<String> {
+    const sidecar = FindEditSidecar(photo, variant) else { return .None }
+    const cache = RenderCache(photo, variant)
+    const made = modifiedAt(cache)
+    const edited = modifiedAt(sidecar)
+    const taken = modifiedAt(photo)
+    if made < 0 || edited < 0 || taken < 0 || made < edited || made < taken return .None
+    .Some(cache)
+}
+
+/// Returns a free name for an edited copy beside a photo.
+fn CopyTarget(photo String, suffix String) String {
+    const directory = parentOf(photo)
+    const stem = Stem(gio.PathBasename(photo))
+    var candidate = gio.BuildFilename(directory, Printf1(gio.Gettext("%s (Edited)"), stem) + suffix)
+    var n = 2
+    while Exists(candidate) {
+        const name = gio.StrdupPrintf(gio.Gettext("%s (Edited %d)"), [gio.PrintfS(stem), gio.PrintfD(wide(n))])
+        candidate = gio.BuildFilename(directory, name + suffix)
+        n += 1
+    }
+    candidate
+}

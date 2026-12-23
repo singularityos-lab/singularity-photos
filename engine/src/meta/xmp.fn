@@ -1,0 +1,723 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sinty.xmldoc as xml
+import sit.gio as gio
+import std.text
+import texts
+
+/// The namespace of Camera Raw settings.
+fn nsCrs() String { "http://ns.adobe.com/camera-raw-settings/1.0/" }
+
+fn nsXmp() String { "http://ns.adobe.com/xap/1.0/" }
+
+fn nsDc() String { "http://purl.org/dc/elements/1.1/" }
+
+fn nsLr() String { "http://ns.adobe.com/lightroom/1.0/" }
+
+fn nsPhotoshop() String { "http://ns.adobe.com/photoshop/1.0/" }
+
+fn nsIptc() String { "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/" }
+
+fn nsExif() String { "http://ns.adobe.com/exif/1.0/" }
+
+fn nsTiff() String { "http://ns.adobe.com/tiff/1.0/" }
+
+fn nsXmpRights() String { "http://ns.adobe.com/xap/1.0/rights/" }
+
+/// The namespace of the settings only this app knows.
+fn nsSinty() String { "https://sinty.dev/ns/photos/1.0/" }
+
+fn nsRdf() String { "http://www.w3.org/1999/02/22-rdf-syntax-ns#" }
+
+fn nsAux() String { "http://ns.adobe.com/exif/1.0/aux/" }
+
+fn nsXmpMm() String { "http://ns.adobe.com/xap/1.0/mm/" }
+
+/// A list property and the RDF container it was written in.
+struct xmpList implements col.Cloner<xmpList> {
+    Kind String
+    Items texts.List
+
+    fn Clone(self) xmpList {
+        xmpList { Kind = text.Copy(self.Kind) Items = self.Items.Copy() }
+    }
+}
+
+/// The properties of an XMP packet: simple texts, lists and raw XML.
+struct XmpPacket implements col.Cloner<XmpPacket> {
+    prefixes col.Map<String>
+    simple col.Map<String>
+    lists col.Map<xmpList>
+    raw col.Map<String>
+    order texts.List
+
+    fn touch(&self, key String) void {
+        if !self.order.Contains(key) { self.order.Append(text.Copy(key)) }
+    }
+
+    /// Names a namespace, with a number added when the prefix is taken.
+    fn RegisterPrefix(&self, ns String, prefix String) void {
+        if self.prefixes.Has(ns) return
+        var candidate = text.Copy(prefix)
+        var n = 1
+        while self.prefixTaken(candidate) {
+            candidate = prefix + IntText(n)
+            n += 1
+        }
+        self.prefixes.Set(ns, text.Copy(candidate))
+    }
+
+    fn prefixTaken(self, prefix String) bool {
+        var taken = false
+        self.prefixes.Each(fn(ns String, value String) void capture(&taken, prefix) {
+            discard Size(ns)
+            if text.Equal(value, prefix) { taken = true }
+        })
+        taken
+    }
+
+    /// Returns the prefix of a namespace, if it was registered.
+    fn PrefixFor(self, ns String) Option<String> {
+        textIn(self.prefixes, ns)
+    }
+
+    fn clearKey(&self, key String) void {
+        discard self.simple.Remove(key)
+        discard self.lists.Remove(key)
+        discard self.raw.Remove(key)
+    }
+
+    fn SetSimple(&self, ns String, prefix String, name String, value String) void {
+        self.RegisterPrefix(ns, prefix)
+        const key = xmpKey(ns, name)
+        self.clearKey(key)
+        self.simple.Set(key, text.Copy(value))
+        self.touch(key)
+    }
+
+    fn GetSimple(self, ns String, name String) Option<String> {
+        textIn(self.simple, xmpKey(ns, name))
+    }
+
+    fn Remove(&self, ns String, name String) void {
+        const key = xmpKey(ns, name)
+        self.clearKey(key)
+        self.order = self.order.Without(key)
+    }
+
+    fn Has(self, ns String, name String) bool {
+        self.hasKey(xmpKey(ns, name))
+    }
+
+    fn hasKey(self, key String) bool {
+        self.simple.Has(key) || self.lists.Has(key) || self.raw.Has(key)
+    }
+
+    fn SetList(&self, ns String, prefix String, name String, kind String, items texts.List) void {
+        self.RegisterPrefix(ns, prefix)
+        const key = xmpKey(ns, name)
+        self.clearKey(key)
+        self.lists.Set(key, xmpList { Kind = text.Copy(kind) Items = items.Copy() })
+        self.touch(key)
+    }
+
+    /// Returns the items of a list; a simple text counts as one item.
+    fn GetList(self, ns String, name String) texts.List {
+        const key = xmpKey(ns, name)
+        match col.Get(self.lists, key) {
+            Some(found): { return found.Items.Copy() }
+            None: {}
+        }
+        var items = texts.NewList()
+        match textIn(self.simple, key) {
+            Some(value): { items.Append(text.Copy(value)) }
+            None: {}
+        }
+        items
+    }
+
+    /// Returns the container of a list, Bag, Seq or Alt, or an empty text.
+    fn ListKind(self, ns String, name String) String {
+        match col.Get(self.lists, xmpKey(ns, name)) {
+            Some(found): text.Copy(found.Kind)
+            None: ""
+        }
+    }
+
+    fn SetLangAlt(&self, ns String, prefix String, name String, value String) void {
+        self.SetList(ns, prefix, name, "Alt", listOf([text.Copy(value)]))
+    }
+
+    fn GetLangAlt(self, ns String, name String) Option<String> {
+        match col.Get(self.lists, xmpKey(ns, name)) {
+            Some(found): {
+                if found.Items.Len() == 0 return .None
+                return .Some(found.Items.At(0))
+            }
+            None: {}
+        }
+        self.GetSimple(ns, name)
+    }
+
+    fn SetRaw(&self, ns String, prefix String, name String, source String) void {
+        self.RegisterPrefix(ns, prefix)
+        const key = xmpKey(ns, name)
+        self.clearKey(key)
+        self.raw.Set(key, text.Copy(source))
+        self.touch(key)
+    }
+
+    fn GetRaw(self, ns String, name String) Option<String> {
+        textIn(self.raw, xmpKey(ns, name))
+    }
+
+    fn IsEmpty(self) bool {
+        self.simple.Len() == 0 && self.lists.Len() == 0 && self.raw.Len() == 0
+    }
+
+    /// Lists the properties in the order they were written, each as its
+    /// namespace, a line break and its name.
+    fn PropertyKeys(self) texts.List {
+        var keys = texts.NewList()
+        var i = 0
+        while i < self.order.Len() {
+            const key = self.order.At(i)
+            if self.hasKey(key) { keys.Append(text.Copy(key)) }
+            i += 1
+        }
+        keys
+    }
+
+    /// Lays the properties of another packet over this one.
+    fn Merge(&self, other XmpPacket) void {
+        var p = 0
+        while p < other.prefixes.Len() {
+            const ns = other.prefixes.KeyAt(p)
+            match textIn(other.prefixes, ns) {
+                Some(prefix): { self.RegisterPrefix(ns, prefix) }
+                None: {}
+            }
+            p += 1
+        }
+        var i = 0
+        while i < other.order.Len() {
+            self.mergeKey(other, other.order.At(i))
+            i += 1
+        }
+    }
+
+    fn mergeKey(&self, other XmpPacket, key String) void {
+        const ns = keySpace(key)
+        const name = keyName(key)
+        const prefix = match self.PrefixFor(ns) {
+            Some(found): found
+            None: "ns"
+        }
+        match textIn(other.simple, key) {
+            Some(value): {
+                self.SetSimple(ns, prefix, name, value)
+                return
+            }
+            None: {}
+        }
+        match col.Get(other.lists, key) {
+            Some(list): {
+                self.SetList(ns, prefix, name, list.Kind, list.Items)
+                return
+            }
+            None: {}
+        }
+        match textIn(other.raw, key) {
+            Some(value): { self.SetRaw(ns, prefix, name, value) }
+            None: {}
+        }
+    }
+
+    fn Clone(self) XmpPacket {
+        self.Copy()
+    }
+
+    fn Copy(self) XmpPacket {
+        var packet = NewXmpPacket()
+        packet.Merge(self)
+        packet
+    }
+
+    /// Writes the packet with the padding other programs edit in place.
+    fn Serialize(self) String {
+        var out = text.NewBuilder()
+        put(&out, "<?xpacket begin=\"" + texts.FromCode(65279) + "\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
+        put(&out, "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Singularity Photos\"")
+        self.prefixes.Each(fn(ns String, prefix String) void capture(&out) {
+            put(&out, "\n    xmlns:" + prefix + "=\"" + gio.MarkupEscapeText(ns) + "\"")
+        })
+        put(&out, ">\n <rdf:RDF>\n  <rdf:Description rdf:about=\"\">\n")
+        var i = 0
+        while i < self.order.Len() {
+            self.writeKey(&out, self.order.At(i))
+            i += 1
+        }
+        put(&out, "  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n")
+        i = 0
+        while i < 20 {
+            put(&out, texts.PadRight("", 80) + "\n")
+            i += 1
+        }
+        put(&out, "<?xpacket end=\"w\"?>")
+        finishText(&out)
+    }
+
+    fn writeKey(self, &out text.Builder, key String) void {
+        const prefix = match self.PrefixFor(keySpace(key)) {
+            Some(found): found
+            None: "ns"
+        }
+        const tag = prefix + ":" + keyName(key)
+        match textIn(self.simple, key) {
+            Some(value): {
+                put(&out, "   <" + tag + ">" + gio.MarkupEscapeText(value) + "</" + tag + ">\n")
+                return
+            }
+            None: {}
+        }
+        match col.Get(self.lists, key) {
+            Some(list): {
+                writeXmpList(&out, tag, list)
+                return
+            }
+            None: {}
+        }
+        match textIn(self.raw, key) {
+            Some(value): { put(&out, "   <" + tag + ">" + value + "</" + tag + ">\n") }
+            None: {}
+        }
+    }
+
+    fn collectNamespaces(&self, node xml.Node) void {
+        var i = 0
+        while true {
+            const found = node.DeclarationAt(i) else { break }
+            const known = found.Href == "" || found.Prefix == "" || found.Prefix == "x" || found.Href == "adobe:ns:meta/"
+            if !known { self.RegisterPrefix(found.Href, found.Prefix) }
+            i += 1
+        }
+        var c = node.Children()
+        while !c.IsNull() {
+            if c.IsElement() { self.collectNamespaces(c) }
+            c = c.Next()
+        }
+    }
+
+    fn walk(&self, document xml.Document, node xml.Node) void {
+        var c = node.Children()
+        while !c.IsNull() {
+            if isRdf(c, "Description") { self.readDescription(document, c) }
+            if isRdf(c, "RDF") || c.IsElementNamed("xmpmeta") || c.IsElementNamed("xapmeta") { self.walk(document, c) }
+            c = c.Next()
+        }
+    }
+
+    fn readDescription(&self, document xml.Document, node xml.Node) void {
+        var a = node.Properties()
+        while !a.IsNull() {
+            self.readAttribute(a)
+            a = a.Next()
+        }
+        var c = node.Children()
+        while !c.IsNull() {
+            if c.IsElement() { self.readProperty(document, c) }
+            c = c.Next()
+        }
+    }
+
+    fn readAttribute(&self, a xml.Node) void {
+        const ns = a.NsHref() else { return }
+        const prefix = nsPrefixOf(a, "")
+        if ns == nsRdf() || prefix == "xml" return
+        self.SetSimple(ns, prefix, a.Name(), a.Content())
+    }
+
+    fn readProperty(&self, document xml.Document, node xml.Node) void {
+        const ns = node.NsHref() else { return }
+        const prefix = nsPrefixOf(node, "ns")
+        const name = node.Name()
+        self.RegisterPrefix(ns, prefix)
+        match node.NsProp("resource", nsRdf()) {
+            Some(resource): {
+                self.SetSimple(ns, prefix, name, resource)
+                return
+            }
+            None: {}
+        }
+        if literalOnly(node) {
+            if hasValueAttributes(node) {
+                self.SetRaw(ns, prefix, name, innerXml(document, node))
+                return
+            }
+            self.SetSimple(ns, prefix, name, node.Content())
+            return
+        }
+        match soleContainer(node) {
+            Some(container): {
+                match literalItems(container) {
+                    Some(list): {
+                        self.SetList(ns, prefix, name, list.Kind, list.Items)
+                        return
+                    }
+                    None: {}
+                }
+            }
+            None: {}
+        }
+        self.SetRaw(ns, prefix, name, innerXml(document, node))
+    }
+}
+
+fn xmpKey(ns String, name String) String {
+    ns + "\n" + name
+}
+
+/// Returns the namespace of a property key.
+fn keySpace(key String) String {
+    Sub(key, 0, IndexOf(key, "\n"))
+}
+
+/// Returns the name in a property key.
+fn keyName(key String) String {
+    From(key, IndexOf(key, "\n") + 1)
+}
+
+fn textIn(map col.Map<String>, key String) Option<String> {
+    var found Option<String> = .None
+    discard map.Visit(key, fn(value String) void capture(&found) { found = .Some(text.Copy(value)) })
+    found
+}
+
+fn put(&out text.Builder, value String) void {
+    match out.Write(value) {
+        Ok(done): { discard done }
+        Err(error): {
+            discard error
+            panic("out of memory")
+        }
+    }
+}
+
+fn finishText(&out text.Builder) String {
+    const done = out.Finish() else { return "" }
+    done
+}
+
+fn writeXmpList(&out text.Builder, tag String, list xmpList) void {
+    put(&out, "   <" + tag + ">\n    <rdf:" + list.Kind + ">\n")
+    const item = if list.Kind == "Alt" { "<rdf:li xml:lang=\"x-default\">" } else { "<rdf:li>" }
+    var i = 0
+    while i < list.Items.Len() {
+        put(&out, "     " + item + gio.MarkupEscapeText(list.Items.At(i)) + "</rdf:li>\n")
+        i += 1
+    }
+    put(&out, "    </rdf:" + list.Kind + ">\n   </" + tag + ">\n")
+}
+
+/// Makes an empty packet that knows the usual namespaces.
+fn NewXmpPacket() XmpPacket {
+    var prefixes = col.NewMap<String>()
+    prefixes.Set(nsRdf(), "rdf")
+    prefixes.Set(nsCrs(), "crs")
+    prefixes.Set(nsXmp(), "xmp")
+    prefixes.Set(nsDc(), "dc")
+    prefixes.Set(nsLr(), "lr")
+    prefixes.Set(nsPhotoshop(), "photoshop")
+    prefixes.Set(nsIptc(), "Iptc4xmpCore")
+    prefixes.Set(nsExif(), "exif")
+    prefixes.Set(nsTiff(), "tiff")
+    prefixes.Set(nsXmpRights(), "xmpRights")
+    prefixes.Set(nsSinty(), "sinty")
+    prefixes.Set(nsAux(), "aux")
+    prefixes.Set(nsXmpMm(), "xmpMM")
+    XmpPacket {
+        prefixes = prefixes
+        simple = col.NewMap<String>()
+        lists = col.NewMap<xmpList>()
+        raw = col.NewMap<String>()
+        order = texts.NewList()
+    }
+}
+
+fn nsPrefixOf(node xml.Node, fallback String) String {
+    match node.NsPrefix() {
+        Some(prefix): prefix
+        None: text.Copy(fallback)
+    }
+}
+
+fn inRdf(node xml.Node) bool {
+    match node.NsHref() {
+        Some(href): href == nsRdf()
+        None: false
+    }
+}
+
+fn isRdf(node xml.Node, name String) bool {
+    node.IsElementNamed(name) && inRdf(node)
+}
+
+fn literalOnly(node xml.Node) bool {
+    var c = node.Children()
+    while !c.IsNull() {
+        if c.IsElement() return false
+        c = c.Next()
+    }
+    true
+}
+
+fn hasValueAttributes(node xml.Node) bool {
+    var a = node.Properties()
+    while !a.IsNull() {
+        if !inRdf(a) && nsPrefixOf(a, "") != "xml" return true
+        a = a.Next()
+    }
+    false
+}
+
+fn innerXml(document xml.Document, node xml.Node) String {
+    var out = text.NewBuilder()
+    var c = node.Children()
+    while !c.IsNull() {
+        put(&out, c.Dump(0, false))
+        c = c.Next()
+    }
+    gio.StrStrip(finishText(&out))
+}
+
+fn soleContainer(node xml.Node) Option<xml.Node> {
+    var container = xml.NoNode()
+    var elements = 0
+    var c = node.Children()
+    while !c.IsNull() {
+        if c.IsElement() { elements += 1 }
+        if isRdf(c, "Bag") || isRdf(c, "Seq") || isRdf(c, "Alt") { container = c }
+        c = c.Next()
+    }
+    if container.IsNull() || elements != 1 return .None
+    .Some(container)
+}
+
+fn isLiteralItem(item xml.Node) bool {
+    if !isRdf(item, "li") || !literalOnly(item) || hasValueAttributes(item) return false
+    match item.NsProp("parseType", nsRdf()) {
+        Some(kind): {
+            discard Size(kind)
+            false
+        }
+        None: true
+    }
+}
+
+fn literalItems(container xml.Node) Option<xmpList> {
+    var items = texts.NewList()
+    var chosen = texts.NewList()
+    var li = container.Children()
+    while !li.IsNull() {
+        if li.IsElement() {
+            if !isLiteralItem(li) return .None
+            items.Append(li.Content())
+            const byDefault = match li.Prop("lang") {
+                Some(lang): lang == "x-default"
+                None: false
+            }
+            if chosen.Len() == 0 || byDefault { chosen = listOf([li.Content()]) }
+        }
+        li = li.Next()
+    }
+    const kind = container.Name()
+    if kind == "Alt" return .Some(xmpList { Kind = kind Items = chosen })
+    .Some(xmpList { Kind = kind Items = items })
+}
+
+/// Reads a packet from XML text that may have other text around it.
+fn ParseXmp(source String) Result<XmpPacket, PhotoError> {
+    var value = text.Copy(source)
+    var start = IndexOf(value, "<x:xmpmeta")
+    if start < 0 { start = IndexOf(value, "<rdf:RDF") }
+    if start < 0 { start = IndexOf(value, "<x:xapmeta") }
+    if start > 0 { value = From(value, start) }
+    const endMeta = LastIndexOf(value, "</x:xmpmeta>")
+    const endRdf = LastIndexOf(value, "</rdf:RDF>")
+    if endMeta > 0 { value = Sub(value, 0, endMeta + 12) }
+    if endMeta <= 0 && endRdf > 0 { value = Sub(value, 0, endRdf + 10) }
+    const options = xml.NoNet() | xml.NoError() | xml.NoWarning() | xml.NoBlanks()
+    const document = xml.Read(value, options) else {
+        return .Err(.Invalid(gio.Gettext("Invalid XMP packet")))
+    }
+    const root = document.Root()
+    if root.IsNull() return .Err(.Invalid(gio.Gettext("Invalid XMP packet")))
+    var packet = NewXmpPacket()
+    packet.collectNamespaces(root)
+    if isRdf(root, "Description") {
+        packet.readDescription(document, root)
+        return .Ok(packet)
+    }
+    packet.walk(document, root)
+    .Ok(packet)
+}
+
+/// Reads the packet stored in the bytes of a photo.
+fn XmpFromEmbedded(data num.Octets) Option<XmpPacket> {
+    const source = FindXmp(data) else { return .None }
+    const parts = SplitText(source, extendedSeparator())
+    var result Option<XmpPacket> = .None
+    var i = 0
+    while i < parts.Len() {
+        match ParseXmp(parts.At(i)) {
+            Ok(packet): { result = mergedPacket(result, packet) }
+            Err(error): { discard error }
+        }
+        i += 1
+    }
+    const merged = result else { return .None }
+    var found = merged
+    found.Remove("http://ns.adobe.com/xmp/note/", "HasExtendedXMP")
+    .Some(found)
+}
+
+fn mergedPacket(first Option<XmpPacket>, second XmpPacket) Option<XmpPacket> {
+    match first {
+        Some(packet): {
+            var merged = packet.Copy()
+            merged.Merge(second)
+            .Some(merged)
+        }
+        None: .Some(second.Copy())
+    }
+}
+
+fn extendedSeparator() String { "<!--sinty-extended-xmp-->" }
+
+/// Finds the XML text of the packet in the bytes of a photo.
+fn FindXmp(data num.Octets) Option<String> {
+    if data.Len() > 4 && data.At(0) == 255 && data.At(1) == 216 return xmpOfJpeg(data)
+    if data.Len() > 8 && data.At(0) == 137 && matches(data, 1, "PNG") return xmpOfPng(data)
+    scanXmp(data)
+}
+
+fn xmpOfJpeg(data num.Octets) Option<String> {
+    const main = mainJpegXmp(data)
+    const extended = extendedJpegXmp(data) else { return main }
+    match main {
+        Some(value): .Some(value + "\n" + extendedSeparator() + "\n" + extended)
+        None: .Some(extended)
+    }
+}
+
+/// Returns the place of the segment after the one at a position, or -1 when
+/// the headers of a JPEG file end there.
+fn nextSegment(data num.Octets, pos i32) i32 {
+    if pos + 4 > data.Len() || data.At(pos) != 255 return -1
+    const marker = data.At(pos + 1)
+    if marker == 217 || marker == 218 return -1
+    const length = be16(data, pos + 2)
+    if length < 2 || pos + 2 + length > data.Len() return -1
+    pos + 2 + length
+}
+
+fn mainJpegXmp(data num.Octets) Option<String> {
+    const signature = nsXmp()
+    const size = Size(signature)
+    var pos = 2
+    while true {
+        const next = nextSegment(data, pos)
+        if next < 0 return .None
+        const length = next - pos - 2
+        if data.At(pos + 1) == 225 && length > size + 3 && matches(data, pos + 4, signature) && data.At(pos + 4 + size) == 0 {
+            return .Some(OctetsText(data, pos + 5 + size, next))
+        }
+        pos = next
+    }
+    .None
+}
+
+fn extendedJpegXmp(data num.Octets) Option<String> {
+    const signature = "http://ns.adobe.com/xmp/extension/"
+    const header = 4 + Size(signature) + 1 + 32 + 8
+    var whole = num.NewOctets(0)
+    var pos = 2
+    while true {
+        const next = nextSegment(data, pos)
+        if next < 0 break
+        if data.At(pos + 1) == 225 && next - pos > header && matches(data, pos + 4, signature) {
+            const full = be32(data, pos + header - 8)
+            const offset = be32(data, pos + header - 4)
+            const chunk = next - pos - header
+            if full > 0 && full < 67108864 {
+                if wide(whole.Len()) != full { whole = num.NewOctets(num.IntOf(full)) }
+                if offset + wide(chunk) <= full { copyOctets(&whole, num.IntOf(offset), data, pos + header, chunk) }
+            }
+        }
+        pos = next
+    }
+    if whole.Len() == 0 return .None
+    .Some(OctetsText(whole, 0, whole.Len()))
+}
+
+fn copyOctets(&target num.Octets, at i32, source num.Octets, from i32, amount i32) void {
+    var i = 0
+    while i < amount {
+        target.Set(at + i, source.At(from + i))
+        i += 1
+    }
+}
+
+fn afterZero(data num.Octets, from i32, end i32) i32 {
+    var p = from
+    while p < end && data.At(p) != 0 {
+        p += 1
+    }
+    p + 1
+}
+
+fn xmpOfPng(data num.Octets) Option<String> {
+    var pos = 8
+    while pos + 12 <= data.Len() {
+        const length = be32(data, pos)
+        if wide(pos + 12) + length > wide(data.Len()) return .None
+        const end = pos + 8 + num.IntOf(length)
+        if matches(data, pos + 4, "iTXt") {
+            const keywordEnd = afterZero(data, pos + 8, end) - 1
+            const keyword = OctetsText(data, pos + 8, keywordEnd)
+            if keyword == "XML:com.adobe.xmp" && keywordEnd + 3 < end return pngItxt(data, keywordEnd, end)
+        }
+        if matches(data, pos + 4, "IEND") return .None
+        pos = end + 4
+    }
+    .None
+}
+
+fn pngItxt(data num.Octets, keywordEnd i32, end i32) Option<String> {
+    const body = afterZero(data, afterZero(data, keywordEnd + 3, end), end)
+    if body >= end return .None
+    if data.At(keywordEnd + 1) == 0 return .Some(OctetsText(data, body, end))
+    const unpacked = Inflate(data.Slice(body, end - body), 15) else { return .None }
+    .Some(OctetsText(unpacked, 0, unpacked.Len()))
+}
+
+fn scanXmp(data num.Octets) Option<String> {
+    const opening = "<x:xmpmeta"
+    const closing = "</x:xmpmeta>"
+    const limit = data.Len() - Size(closing)
+    var i = 0
+    while i + Size(opening) < data.Len() {
+        if data.At(i) == 60 && matches(data, i, opening) {
+            var j = i
+            while j < limit {
+                if data.At(j) == 60 && matches(data, j, closing) return .Some(OctetsText(data, i, j + Size(closing)))
+                j += 1
+            }
+            return .None
+        }
+        i += 1
+    }
+    .None
+}

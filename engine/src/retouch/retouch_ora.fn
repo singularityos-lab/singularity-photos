@@ -1,0 +1,301 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import sinty.xmldoc as xml
+import sit.gio as gio
+import std.text
+
+fn OraMime() String { "image/openraster" }
+
+fn maskPng(plane num.Floats, w i32, h i32) Result<num.Octets, PhotoError> {
+    var image = imaging.NewFloatImage(w, h)
+    var i = 0
+    while i < plane.Len() {
+        const v = unit(plane.At(i))
+        image.Data.Set(i * 4, v)
+        image.Data.Set(i * 4 + 1, v)
+        image.Data.Set(i * 4 + 2, v)
+        image.Data.Set(i * 4 + 3, 1.0)
+        i += 1
+    }
+    PngOfImage(image, true, false)
+}
+
+fn labelled(name String, value String) String {
+    " " + name + "=\"" + gio.MarkupEscapeText(value) + "\""
+}
+
+/// Collects the files and the description of an OpenRaster archive.
+struct oraWriter {
+    zip RetouchZipWriter
+    xml String
+    counter i32
+    problem Option<PhotoError>
+
+    fn next(&self, kind String) String {
+        const name = "data/" + kind + "-" + IntText(self.counter) + ".png"
+        self.counter += 1
+        name
+    }
+
+    fn put(&self, name String, picture Result<num.Octets, PhotoError>) void {
+        match picture {
+            Ok(data): { self.zip.Add(name, data, false) }
+            Err(error): { self.problem = .Some(error.Copy()) }
+        }
+    }
+
+    fn writeList(&self, document RetouchDocument, list col.Vec<RetouchLayer>, indent i32) void {
+        var i = list.Len() - 1
+        while i >= 0 {
+            list.Visit(i, fn(layer RetouchLayer) void capture(&self, document, indent) { self.writeLayer(document, layer, indent) })
+            i -= 1
+        }
+    }
+
+    fn common(&self, document RetouchDocument, layer RetouchLayer) String {
+        var out = labelled("name", layer.Name) + labelled("opacity", num.Fixed(layer.Opacity, 4))
+        out = out + labelled("visibility", if layer.Visible { "visible" } else { "hidden" })
+        out = out + labelled("composite-op", imaging.BlendModeOraKey(layer.Mode)) + labelled("sinty:blend", imaging.BlendModeKey(layer.Mode))
+        out = out + labelled("sinty:kind", layer.Kind.Key())
+        if layer.Locked { out = out + labelled("edit-locked", "true") }
+        if !layer.HasMask() return out
+        const name = self.next("mask")
+        self.put(name, maskPng(layer.MaskPlane(), document.Width, document.Height))
+        out + labelled("sinty:mask", name) + labelled("sinty:mask-enabled", if layer.MaskEnabled { "true" } else { "false" })
+    }
+
+    fn writeLayer(&self, document RetouchDocument, layer RetouchLayer, indent i32) void {
+        var pad = ""
+        var i = 0
+        while i < indent {
+            pad = pad + "  "
+            i += 1
+        }
+        var line = self.common(document, layer)
+        if layer.Kind.IsGroup() {
+            self.xml = self.xml + pad + "<stack" + line + labelled("isolation", "isolate") + ">\n"
+            self.writeList(document, layer.Children, indent + 1)
+            self.xml = self.xml + pad + "</stack>\n"
+            return
+        }
+        const plain = layer.IsPixelLayer()
+        const source = self.next("layer")
+        if plain { self.put(source, PngOfWorking(layer.Image(), true)) }
+        if layer.Kind.IsAdjustment() { self.put(source, PngOfWorking(imaging.NewFloatImage(1, 1), true)) }
+        if !plain && !layer.Kind.IsAdjustment() { self.put(source, PngOfWorking(document.DrawLayerPixels(layer.Id), true)) }
+        line = line + labelled("src", source) + labelled("x", IntText(if plain { layer.X } else { 0 })) + labelled("y", IntText(if plain { layer.Y } else { 0 }))
+        peek(layer.Adjustment, fn(adjustment RetouchAdjustment) void capture(&line) { line = line + labelled("sinty:adjustment", adjustment.ToJson()) })
+        peek(layer.Text, fn(words RetouchText) void capture(&line) { line = line + labelled("sinty:text", words.ToJson()) })
+        if layer.Kind.IsEmbedded() {
+            line = line + labelled("sinty:source", layer.SourceUri) + labelled("sinty:edit", layer.SourceEdit) + labelled("sinty:scale", num.Fixed(layer.EmbedScale, 6))
+        }
+        self.xml = self.xml + pad + "<layer" + line + "/>\n"
+    }
+}
+
+/// Returns the bytes of an OpenRaster file with all the layers.
+fn SaveOra(document RetouchDocument) Result<num.Octets, PhotoError> {
+    var out = oraWriter { zip = NewZipWriter() xml = "<?xml version='1.0' encoding='UTF-8'?>\n" counter = 0 problem = .None }
+    out.zip.AddText("mimetype", OraMime(), false)
+    out.xml = out.xml + "<image version=\"0.0.5\" w=\"" + IntText(document.Width) + "\" h=\"" + IntText(document.Height) + "\" xmlns:sinty=\"" + nsSinty() + "\""
+    if document.SourcePath != "" { out.xml = out.xml + labelled("sinty:original", gio.FilenameToUri(document.SourcePath)) }
+    out.xml = out.xml + ">\n  <stack>\n"
+    out.writeList(document, document.Layers, 2)
+    out.xml = out.xml + "  </stack>\n</image>\n"
+    out.zip.AddText("stack.xml", out.xml, true)
+    out.put("mergedimage.png", PngOfWorking(document.Composite, false))
+    out.put("Thumbnails/thumbnail.png", PngOfWorking(document.Composite.ScaledToFit(256), false))
+    const problem = replace out.problem with .None
+    match problem {
+        Some(error): { return .Err(error) }
+        None: {}
+    }
+    .Ok(out.zip.Finish())
+}
+
+fn propOr(node xml.Node, name String, fallback String) String {
+    match node.Prop(name) {
+        Some(value): value
+        None: text.Copy(fallback)
+    }
+}
+
+fn loadPng(zip RetouchZipReader, name String) Result<imaging.FloatImage, PhotoError> {
+    const data = zip.Read(name) else error { return .Err(error) }
+    const texture = TextureOfOctets(data) else error { return .Err(error) }
+    .Ok(WorkingFromTexture(texture))
+}
+
+fn loadMask(zip RetouchZipReader, name String, w i32, h i32) Result<num.Floats, PhotoError> {
+    const data = zip.Read(name) else error { return .Err(error) }
+    const texture = TextureOfOctets(data) else error { return .Err(error) }
+    const image = imaging.FromTexture(texture, false)
+    var plane = num.NewFloats(w * h)
+    var y = 0
+    while y < num.MinInt(h, image.Height) {
+        var x = 0
+        while x < num.MinInt(w, image.Width) {
+            plane.Set(y * w + x, image.Data.At(image.Offset(x, y)))
+            x += 1
+        }
+        y += 1
+    }
+    .Ok(plane)
+}
+
+fn readOraLayer(zip RetouchZipReader, node xml.Node, w i32, h i32) Result<Option<RetouchLayer>, PhotoError> {
+    const stack = node.Named("stack")
+    const kind = RetouchLayerKindFromKey(propOr(node, "kind", if stack { "group" } else { "raster" }))
+    var layer = NewRetouchLayer(propOr(node, "name", gio.Gettext("Layer")), if stack { .Group } else { kind })
+    layer.Opacity = unit(ParseDouble(propOr(node, "opacity", "1")))
+    layer.Visible = propOr(node, "visibility", "visible") != "hidden"
+    layer.Locked = propOr(node, "edit-locked", "false") == "true"
+    layer.Mode = imaging.BlendModeFromKey(propOr(node, "blend", propOr(node, "composite-op", "svg:src-over")))
+    const mask = propOr(node, "mask", "")
+    if mask != "" && zip.Has(mask) {
+        const plane = loadMask(zip, mask, w, h) else error { return .Err(error) }
+        layer.Mask = .Some(plane)
+        layer.MaskEnabled = propOr(node, "mask-enabled", "true") == "true"
+    }
+    if layer.Kind.IsGroup() {
+        const children = readOraStack(zip, node, w, h) else error { return .Err(error) }
+        layer.Children = children
+        return .Ok(.Some(layer))
+    }
+    const source = propOr(node, "src", "")
+    if source != "" && zip.Has(source) && !layer.Kind.IsAdjustment() {
+        const image = loadPng(zip, source) else error { return .Err(error) }
+        layer.Pixels = .Some(image)
+    }
+    layer.X = num.ParseInt(propOr(node, "x", "0"))
+    layer.Y = num.ParseInt(propOr(node, "y", "0"))
+    const adjustment = propOr(node, "adjustment", "")
+    if adjustment != "" {
+        const parsed = ParseRetouchAdjustment(adjustment) else error { return .Err(error) }
+        layer.Adjustment = .Some(parsed)
+    }
+    const words = propOr(node, "text", "")
+    if words != "" {
+        const parsed = ParseRetouchText(words) else error { return .Err(error) }
+        layer.Text = .Some(parsed)
+    }
+    layer.SourceUri = propOr(node, "source", "")
+    layer.SourceEdit = propOr(node, "edit", "")
+    layer.EmbedScale = ParseDouble(propOr(node, "scale", "1"))
+    if layer.Kind.IsText() && words == "" { layer.Kind = .Raster }
+    if layer.Kind.IsAdjustment() && adjustment == "" return .Ok(.None)
+    .Ok(.Some(layer))
+}
+
+fn readOraStack(zip RetouchZipReader, stack xml.Node, w i32, h i32) Result<col.Vec<RetouchLayer>, PhotoError> {
+    var out = col.NewVec<RetouchLayer>()
+    var node = stack.Children()
+    while !node.IsNull() {
+        if node.IsElement() && (node.Named("layer") || node.Named("stack")) {
+            const found = readOraLayer(zip, node, w, h) else error { return .Err(error) }
+            match found {
+                Some(layer): { out.Insert(0, $layer) }
+                None: {}
+            }
+        }
+        node = node.Next()
+    }
+    .Ok(out)
+}
+
+/// Reads an OpenRaster file with its layers.
+fn LoadOra(data num.Octets) Result<RetouchDocument, PhotoError> {
+    const zip = OpenZip(data) else error { return .Err(error) }
+    const source = zip.ReadText("stack.xml") else error { return .Err(error) }
+    const document = xml.Read(source, xml.NoNet()) else { return .Err(.Invalid("Invalid stack.xml")) }
+    const root = document.Root()
+    if root.IsNull() || !root.Named("image") return .Err(.Invalid("Invalid stack.xml"))
+    const w = num.ParseInt(propOr(root, "w", "0"))
+    const h = num.ParseInt(propOr(root, "h", "0"))
+    if w <= 0 || h <= 0 return .Err(.Invalid("Invalid image size"))
+    var out = NewRetouchDocument(w, h)
+    const original = propOr(root, "original", "")
+    if original != "" { out.SourcePath = PathOfUri(original) }
+    var node = root.Children()
+    while !node.IsNull() {
+        if node.IsElement() && node.Named("stack") {
+            const layers = readOraStack(zip, node, w, h) else error { return .Err(error) }
+            out.Layers = layers
+            break
+        }
+        node = node.Next()
+    }
+    out.Recomposite()
+    .Ok(out)
+}
+
+/// Returns the merged picture stored in an OpenRaster file.
+fn MergedOra(data num.Octets) Result<imaging.FloatImage, PhotoError> {
+    const zip = OpenZip(data) else error { return .Err(error) }
+    if zip.Has("mergedimage.png") return loadPng(zip, "mergedimage.png")
+    const document = LoadOra(data) else error { return .Err(error) }
+    .Ok(document.Composite.Share())
+}
+
+fn oraHandles(name String, head num.Octets) bool {
+    text.EndsWith(name, ".ora") && head.Len() >= 4 && head.At(0) == 80 && head.At(1) == 75
+}
+
+fn decodeOraPhoto(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    const data = ReadFile(path) else error { return .Err(error) }
+    if maxSide > 0 && maxSide <= 1024 {
+        const merged = MergedOra(data) else error { return .Err(error) }
+        return .Ok(layeredPhoto(merged, "ora", maxSide))
+    }
+    const document = LoadOra(data) else error { return .Err(error) }
+    var photo = layeredPhoto(document.Composite, "ora", maxSide)
+    photo.Layers = .Some(DecodedLayersOf(document))
+    .Ok(photo)
+}
+
+fn layeredPhoto(image imaging.FloatImage, format String, maxSide i32) DecodedPhoto {
+    var photo = NewDecodedPhoto(if maxSide > 0 { image.ScaledToFit(maxSide) } else { image.Share() })
+    photo.FullWidth = image.Width
+    photo.FullHeight = image.Height
+    photo.Format = text.Copy(format)
+    photo.Meta.Width = image.Width
+    photo.Meta.Height = image.Height
+    photo
+}
+
+/// Lists the layers of a document for programs that only read them.
+fn DecodedLayersOf(document RetouchDocument) col.Vec<DecodedLayer> {
+    var out = col.NewVec<DecodedLayer>()
+    walkLayers(document, document.Layers, 0, &out)
+    out
+}
+
+fn walkLayers(document RetouchDocument, list col.Vec<RetouchLayer>, depth i32, &out col.Vec<DecodedLayer>) void {
+    list.Each(fn(_index i32, layer RetouchLayer) void capture(document, &out, depth) {
+        const group = layer.Kind.IsGroup()
+        const empty = group || layer.Kind.IsAdjustment()
+        var plain = NewDecodedLayer(layer.Name, if empty { imaging.NewFloatImage(1, 1) } else { imageOr(document.LayerSource(layer)) })
+        plain.X = if layer.Kind.IsRaster() { layer.X } else { 0 }
+        plain.Y = if layer.Kind.IsRaster() { layer.Y } else { 0 }
+        plain.Opacity = layer.Opacity
+        plain.Mode = layer.Mode
+        plain.Visible = layer.Visible
+        plain.GroupDepth = depth
+        if layer.HasMask() {
+            plain.Mask = .Some(layer.MaskPlane())
+            plain.MaskWidth = document.Width
+            plain.MaskHeight = document.Height
+        }
+        plain.GroupStart = group
+        out.Push($plain)
+        if !group return
+        walkLayers(document, layer.Children, depth + 1, &out)
+        var end = NewDecodedLayer(layer.Name, imaging.NewFloatImage(1, 1))
+        end.GroupEnd = true
+        end.GroupDepth = depth
+        out.Push($end)
+    })
+}

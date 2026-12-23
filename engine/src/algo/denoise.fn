@@ -1,0 +1,206 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+
+/// Estimates how strong the noise of an encoded plane is.
+fn EstimateNoise(plane num.Floats, w i32, h i32) f64 {
+    const step = num.MaxInt(1, num.Int(num.Sqrt(num.Real(w) * num.Real(h) / 200000.0)))
+    var samples = num.NewNumbers()
+    var y = 1
+    while y < h - 1 {
+        var x = 1
+        while x < w - 1 {
+            const i = y * w + x
+            samples.Push(num.Abs(4.0 * plane.At(i) - plane.At(i - 1) - plane.At(i + 1) - plane.At(i - w) - plane.At(i + w)))
+            x += step
+        }
+        y += step
+    }
+    if samples.Len() == 0 return 0.01
+    samples.Sort()
+    num.Max(0.002, samples.At(samples.Len() / 2) / 0.6745 / num.Sqrt(20.0))
+}
+
+struct nlmJob {
+    Source num.FloatsView
+    Target num.FloatsView
+    W i32
+    H i32
+    Factor f64
+    Search i32
+    Patch i32
+}
+
+/// Scratch rows of a worker, as wide as the plane.
+struct nlmScratch {
+    Gap num.FloatsView
+    Across num.FloatsView
+    Sum num.FloatsView
+    Weights num.FloatsView
+    Most num.FloatsView
+}
+
+fn nlmRows(job nlmJob, start i32, end i32) void {
+    const w = job.W
+    const rows = end - start + 2 * job.Patch
+    var gap = num.NewFloats(rows * w)
+    var across = num.NewFloats(rows * w)
+    var sum = num.NewFloats((end - start) * w)
+    var weights = num.NewFloats((end - start) * w)
+    var most = num.NewFloats((end - start) * w)
+    const s = nlmScratch { Gap = gap.View() Across = across.View() Sum = sum.View() Weights = weights.View() Most = most.View() }
+    var dy = 0 - job.Search
+    while dy <= job.Search {
+        var dx = 0 - job.Search
+        while dx <= job.Search {
+            if dx != 0 || dy != 0 {
+                nlmGaps(job, s, start, rows, dx, dy)
+                nlmGather(job, s, start, end, dx, dy)
+            }
+            dx += 1
+        }
+        dy += 1
+    }
+    var i = 0
+    const base = start * w
+    while i < (end - start) * w {
+        const best = s.Most.At(i)
+        const wm = if best > 0.0 { best } else { 1.0 }
+        job.Target.Set(base + i, (s.Sum.At(i) + wm * job.Source.At(base + i)) / (s.Weights.At(i) + wm))
+        i += 1
+    }
+}
+
+fn nlmGaps(job nlmJob, s nlmScratch, start i32, rows i32, dx i32, dy i32) void {
+    const w = job.W
+    var r = 0
+    while r < rows {
+        const y = num.ClampInt(start - job.Patch + r, 0, job.H - 1)
+        const a = y * w
+        const b = num.ClampInt(y + dy, 0, job.H - 1) * w
+        const row = r * w
+        var x = 0
+        while x < w {
+            const d = job.Source.At(a + x) - job.Source.At(b + num.ClampInt(x + dx, 0, w - 1))
+            s.Gap.Set(row + x, d * d)
+            x += 1
+        }
+        x = 0
+        while x < w {
+            var total = 0.0
+            var i = 0 - job.Patch
+            while i <= job.Patch {
+                total += s.Gap.At(row + num.ClampInt(x + i, 0, w - 1))
+                i += 1
+            }
+            s.Across.Set(row + x, total)
+            x += 1
+        }
+        r += 1
+    }
+}
+
+fn nlmGather(job nlmJob, s nlmScratch, start i32, end i32, dx i32, dy i32) void {
+    const w = job.W
+    var y = start
+    while y < end {
+        const r = y - start + job.Patch
+        const other = num.ClampInt(y + dy, 0, job.H - 1) * w
+        const row = (y - start) * w
+        var x = 0
+        while x < w {
+            var total = 0.0
+            var j = 0 - job.Patch
+            while j <= job.Patch {
+                total += s.Across.At((r + j) * w + x)
+                j += 1
+            }
+            const weight = num.Exp(0.0 - total * job.Factor)
+            const at = row + x
+            s.Sum.Set(at, s.Sum.At(at) + weight * job.Source.At(other + num.ClampInt(x + dx, 0, w - 1)))
+            s.Weights.Set(at, s.Weights.At(at) + weight)
+            if weight > s.Most.At(at) { s.Most.Set(at, weight) }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Smooths a plane by averaging places that look alike.
+fn NlmPlane(plane num.Floats, w i32, h i32, strength f64, search i32, patch i32) num.Floats {
+    var out = num.NewFloats(plane.Len())
+    const side = num.Real(2 * patch + 1)
+    const job = nlmJob {
+        Source = plane.View()
+        Target = out.View()
+        W = w
+        H = h
+        Factor = 1.0 / (side * side) / num.Max(strength * strength, 0.0000000001)
+        Search = search
+        Patch = patch
+    }
+    imaging.Range(h, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { nlmRows(job, start, end) }
+    }, 16)
+    out
+}
+
+struct ratioJob {
+    Target imaging.ImageView
+    Clean num.FloatsView
+    Before num.FloatsView
+}
+
+fn ratioRows(job ratioJob, start i32, end i32) void {
+    var i = start * job.Target.Width
+    while i < end * job.Target.Width {
+        const wanted = imaging.SrgbToLinear(job.Clean.At(i))
+        const l = job.Before.At(i)
+        const p = job.Target.PixelAt(i * 4)
+        if l > 0.00001 {
+            const k = num.Clamp(wanted / l, 0.0, 8.0)
+            job.Target.PutAt(i * 4, imaging.Rgba { R = p.R * k G = p.G * k B = p.B * k A = p.A })
+        } else {
+            const d = wanted - l
+            job.Target.PutAt(i * 4, imaging.Rgba { R = p.R + d G = p.G + d B = p.B + d A = p.A })
+        }
+        i += 1
+    }
+}
+
+/// Changes the brightness of an image to that of an encoded plane.
+fn applyLuminance(&image imaging.FloatImage, clean num.Floats, before num.Floats) void {
+    const job = ratioJob { Target = image.View() Clean = clean.View() Before = before.View() }
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { ratioRows(job, start, end) }
+    }, 8)
+}
+
+/// Takes noise out of the brightness of an image.
+fn DenoiseLuminance(&image imaging.FloatImage, amount f64, detail f64, contrast f64) void {
+    if amount <= 0.0001 return
+    const w = image.Width
+    const h = image.Height
+    const before = Luma(image)
+    var plane = before.Copy()
+    EncodePlane(&plane)
+    const strength = EstimateNoise(plane, w, h) * (0.6 + 2.4 * num.Clamp(amount, 0.0, 1.0))
+    var clean = NlmPlane(plane, w, h, strength, if amount > 0.6 { 4 } else { 3 }, 1)
+    const keep = num.Clamp(detail, 0.0, 1.0) * 0.45
+    var i = 0
+    while keep > 0.0 && i < clean.Len() {
+        clean.Set(i, clean.At(i) + (plane.At(i) - clean.At(i)) * keep)
+        i += 1
+    }
+    if contrast > 0.0001 {
+        const blur = imaging.GaussianPlane(clean, w, h, 2.5)
+        const k = num.Clamp(contrast, 0.0, 1.0) * 0.6
+        i = 0
+        while i < clean.Len() {
+            clean.Set(i, clean.At(i) + (clean.At(i) - blur.At(i)) * k)
+            i += 1
+        }
+    }
+    applyLuminance(&image, clean, before)
+}

@@ -1,0 +1,223 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+import texts
+
+/// Writes a coordinate as XMP wants it: degrees, minutes and a letter.
+fn GpsCoordinate(value f64, latitude bool) String {
+    const a = num.Abs(value)
+    const degrees = num.FloorInt(a)
+    const minutes = (a - num.Real(degrees)) * 60.0
+    const north = if latitude { "N" } else { "E" }
+    const south = if latitude { "S" } else { "W" }
+    const letter = if value >= 0.0 { north } else { south }
+    IntText(degrees) + "," + num.Fixed(minutes, 6) + letter
+}
+
+/// Reads a coordinate written as degrees, minutes, seconds and a letter.
+fn ParseGps(value String) f64 {
+    var s = gio.StrStrip(value)
+    if s == "" return 0.0
+    const last = ByteAt(s, Size(s) - 1)
+    const letter = last == 78 || last == 83 || last == 69 || last == 87
+    if letter { s = Sub(s, 0, Size(s) - 1) }
+    const parts = SplitText(s, ",")
+    var v = 0.0
+    if parts.Len() > 0 { v = ParseDouble(parts.At(0)) }
+    if parts.Len() >= 2 { v += ParseDouble(parts.At(1)) / 60.0 }
+    if parts.Len() >= 3 { v += ParseDouble(parts.At(2)) / 3600.0 }
+    if last == 83 || last == 87 return 0.0 - v
+    v
+}
+
+fn putSimple(&p XmpPacket, ns String, prefix String, name String, value String) void {
+    if value == "" {
+        p.Remove(ns, name)
+        return
+    }
+    p.SetSimple(ns, prefix, name, value)
+}
+
+fn putLang(&p XmpPacket, ns String, prefix String, name String, value String) void {
+    if value == "" {
+        p.Remove(ns, name)
+        return
+    }
+    p.SetLangAlt(ns, prefix, name, value)
+}
+
+fn putList(&p XmpPacket, ns String, prefix String, name String, kind String, values texts.List) void {
+    if values.Len() == 0 {
+        p.Remove(ns, name)
+        return
+    }
+    p.SetList(ns, prefix, name, kind, values)
+}
+
+/// Lists every keyword of a photo: the plain ones and the last part of the
+/// ones kept in a tree.
+fn subjectsOf(m PhotoMetadata) texts.List {
+    var subjects = texts.NewList()
+    var i = 0
+    while i < m.Keywords.Len() {
+        const word = m.Keywords.At(i)
+        if word != "" && !subjects.Contains(word) { subjects.Append(text.Copy(word)) }
+        i += 1
+    }
+    i = 0
+    while i < m.HierarchicalKeywords.Len() {
+        const leaf = LeafOf(m.HierarchicalKeywords.At(i))
+        if leaf != "" && !subjects.Contains(leaf) { subjects.Append(text.Copy(leaf)) }
+        i += 1
+    }
+    subjects
+}
+
+/// Returns the last part of a keyword path such as Places|Italy|Rome.
+fn LeafOf(path String) String {
+    From(path, LastIndexOf(path, "|") + 1)
+}
+
+/// Writes the metadata into an XMP packet.
+fn MetadataToXmp(m PhotoMetadata, &p XmpPacket) void {
+    if m.Rating != 0 { p.SetSimple(nsXmp(), "xmp", "Rating", IntText(m.Rating)) }
+    if m.Rating == 0 { p.Remove(nsXmp(), "Rating") }
+    putSimple(&p, nsXmp(), "xmp", "Label", m.Label)
+    putLang(&p, nsDc(), "dc", "title", m.Title)
+    putLang(&p, nsDc(), "dc", "description", m.Caption)
+    putLang(&p, nsDc(), "dc", "rights", m.Copyright)
+    var creators = texts.NewList()
+    if m.Creator != "" { creators.Append(text.Copy(m.Creator)) }
+    putList(&p, nsDc(), "dc", "creator", "Seq", creators)
+    putList(&p, nsDc(), "dc", "subject", "Bag", subjectsOf(m))
+    putList(&p, nsLr(), "lr", "hierarchicalSubject", "Bag", m.HierarchicalKeywords)
+    putSimple(&p, nsPhotoshop(), "photoshop", "Headline", m.Headline)
+    putSimple(&p, nsPhotoshop(), "photoshop", "Credit", m.Credit)
+    putSimple(&p, nsPhotoshop(), "photoshop", "City", m.City)
+    putSimple(&p, nsPhotoshop(), "photoshop", "State", m.State)
+    putSimple(&p, nsPhotoshop(), "photoshop", "Country", m.Country)
+    putSimple(&p, nsIptc(), "Iptc4xmpCore", "Location", m.Location)
+    putSimple(&p, nsIptc(), "Iptc4xmpCore", "CountryCode", m.CountryCode)
+    peek(m.DateTaken, fn(date gio.DateTime) void capture(&p) { p.SetSimple(nsPhotoshop(), "photoshop", "DateCreated", IsoDate(date)) })
+    writeXmpPlace(m, &p)
+}
+
+fn writeXmpPlace(m PhotoMetadata, &p XmpPacket) void {
+    const exif = nsExif()
+    if !m.HasGps {
+        p.Remove(exif, "GPSLatitude")
+        p.Remove(exif, "GPSLongitude")
+        p.Remove(exif, "GPSAltitude")
+        p.Remove(exif, "GPSAltitudeRef")
+        return
+    }
+    p.SetSimple(exif, "exif", "GPSLatitude", GpsCoordinate(m.Latitude, true))
+    p.SetSimple(exif, "exif", "GPSLongitude", GpsCoordinate(m.Longitude, false))
+    if m.Altitude == 0.0 return
+    p.SetSimple(exif, "exif", "GPSAltitude", PrintfInt("%d/1000", num.RoundInt(num.Abs(m.Altitude) * 1000.0)))
+    const below = if m.Altitude < 0.0 { "1" } else { "0" }
+    p.SetSimple(exif, "exif", "GPSAltitudeRef", below)
+}
+
+fn rational(value String) f64 {
+    const parts = SplitText(value, "/")
+    if parts.Len() != 2 return ParseDouble(value)
+    const bottom = ParseDouble(parts.At(1))
+    if bottom == 0.0 return 0.0
+    ParseDouble(parts.At(0)) / bottom
+}
+
+fn xmpSimpleOr(p XmpPacket, ns String, name String, fallback String) String {
+    match p.GetSimple(ns, name) {
+        Some(value): value
+        None: text.Copy(fallback)
+    }
+}
+
+fn langOr(p XmpPacket, name String, fallback String) String {
+    match p.GetLangAlt(nsDc(), name) {
+        Some(value): value
+        None: text.Copy(fallback)
+    }
+}
+
+/// Fills the metadata from what an XMP packet says.
+fn MetadataFromXmp(p XmpPacket, &m PhotoMetadata) void {
+    match p.GetSimple(nsXmp(), "Rating") {
+        Some(rating): { m.Rating = num.Int(ParseDouble(rating)) }
+        None: {}
+    }
+    m.Label = xmpSimpleOr(p, nsXmp(), "Label", m.Label)
+    m.Title = langOr(p, "title", m.Title)
+    m.Caption = langOr(p, "description", m.Caption)
+    m.Copyright = langOr(p, "rights", m.Copyright)
+    const creators = p.GetList(nsDc(), "creator")
+    if creators.Len() > 0 { m.Creator = texts.Join(creators, "; ") }
+    const subjects = p.GetList(nsDc(), "subject")
+    if subjects.Len() > 0 { m.Keywords = subjects }
+    const paths = p.GetList(nsLr(), "hierarchicalSubject")
+    if paths.Len() > 0 { m.HierarchicalKeywords = paths }
+    m.Headline = xmpSimpleOr(p, nsPhotoshop(), "Headline", m.Headline)
+    m.Credit = xmpSimpleOr(p, nsPhotoshop(), "Credit", m.Credit)
+    m.City = xmpSimpleOr(p, nsPhotoshop(), "City", m.City)
+    m.State = xmpSimpleOr(p, nsPhotoshop(), "State", m.State)
+    m.Country = xmpSimpleOr(p, nsPhotoshop(), "Country", m.Country)
+    m.Location = xmpSimpleOr(p, nsIptc(), "Location", m.Location)
+    m.CountryCode = xmpSimpleOr(p, nsIptc(), "CountryCode", m.CountryCode)
+    readXmpDate(p, &m)
+    readXmpPlace(p, &m)
+    if m.Lens == "" { m.Lens = xmpSimpleOr(p, nsAux(), "Lens", "") }
+    if m.Make == "" { m.Make = xmpSimpleOr(p, nsTiff(), "Make", "") }
+    if m.Model == "" { m.Model = xmpSimpleOr(p, nsTiff(), "Model", "") }
+}
+
+fn readXmpDate(p XmpPacket, &m PhotoMetadata) void {
+    if m.DateTaken.IsSome() return
+    var value = p.GetSimple(nsPhotoshop(), "DateCreated")
+    if isNone(value) { value = p.GetSimple(nsExif(), "DateTimeOriginal") }
+    if isNone(value) { value = p.GetSimple(nsXmp(), "CreateDate") }
+    const found = value else { return }
+    match ParseIsoDate(found) {
+        Some(date): { m.DateTaken = .Some(date) }
+        None: {
+            if Size(found) == 10 { m.DateTaken = ParseIsoDate(found + "T00:00:00") }
+        }
+    }
+}
+
+fn isNone(value Option<String>) bool {
+    match value {
+        Some(found): {
+            discard Size(found)
+            false
+        }
+        None: true
+    }
+}
+
+fn readXmpPlace(p XmpPacket, &m PhotoMetadata) void {
+    const latitude = p.GetSimple(nsExif(), "GPSLatitude") else { return }
+    const longitude = p.GetSimple(nsExif(), "GPSLongitude") else { return }
+    m.Latitude = ParseGps(latitude)
+    m.Longitude = ParseGps(longitude)
+    m.HasGps = true
+    const altitude = p.GetSimple(nsExif(), "GPSAltitude") else { return }
+    m.Altitude = rational(altitude)
+    if xmpSimpleOr(p, nsExif(), "GPSAltitudeRef", "") == "1" { m.Altitude = 0.0 - m.Altitude }
+}
+
+/// Writes the metadata into the sidecar of a photo.
+fn SaveMetadataSidecar(photo String, m PhotoMetadata) Result<void, PhotoError> {
+    var existing = LoadSidecar(photo)
+    MetadataToXmp(m, &existing)
+    match SaveSidecar(photo, existing, false) {
+        Ok(path): {
+            discard path
+            .Ok
+        }
+        Err(error): .Err(error)
+    }
+}

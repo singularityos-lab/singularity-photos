@@ -1,0 +1,997 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.json as jsons
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.text
+
+/// What a retouch layer holds.
+enum RetouchLayerKind {
+    Raster
+    Group
+    Adjustment
+    Text
+    Embedded
+}
+
+methods RetouchLayerKind {
+    fn Key(self) String {
+        match self {
+            Raster: "raster"
+            Group: "group"
+            Adjustment: "adjustment"
+            Text: "text"
+            Embedded: "embedded"
+        }
+    }
+
+    fn IsRaster(self) bool { self.Key() == "raster" }
+
+    fn IsGroup(self) bool { self.Key() == "group" }
+
+    fn IsAdjustment(self) bool { self.Key() == "adjustment" }
+
+    fn IsText(self) bool { self.Key() == "text" }
+
+    fn IsEmbedded(self) bool { self.Key() == "embedded" }
+}
+
+fn RetouchLayerKindFromKey(key String) RetouchLayerKind {
+    if key == "group" return .Group
+    if key == "adjustment" return .Adjustment
+    if key == "text" return .Text
+    if key == "embedded" return .Embedded
+    .Raster
+}
+
+/// The words of a text layer and how they look.
+struct RetouchText {
+    Text String
+    Font String
+    R f64
+    G f64
+    B f64
+    A f64
+    X i32
+    Y i32
+    Width i32
+    Align String
+    Shadow bool
+
+    fn Copy(self) RetouchText {
+        RetouchText {
+            Text = text.Copy(self.Text)
+            Font = text.Copy(self.Font)
+            R = self.R
+            G = self.G
+            B = self.B
+            A = self.A
+            X = self.X
+            Y = self.Y
+            Width = self.Width
+            Align = text.Copy(self.Align)
+            Shadow = self.Shadow
+        }
+    }
+
+    fn ToJson(self) String {
+        var out = jsons.NewWriter(false)
+        out.BeginObject()
+        writeText(&out, "text", self.Text)
+        writeText(&out, "font", self.Font)
+        out.SetMemberName("color")
+        out.BeginArray()
+        out.AddDoubleValue(self.R)
+        out.AddDoubleValue(self.G)
+        out.AddDoubleValue(self.B)
+        out.AddDoubleValue(self.A)
+        out.EndArray()
+        writeInt(&out, "x", num.Int64Of(self.X))
+        writeInt(&out, "y", num.Int64Of(self.Y))
+        writeInt(&out, "width", num.Int64Of(self.Width))
+        writeText(&out, "align", self.Align)
+        writeFlag(&out, "shadow", self.Shadow)
+        out.EndObject()
+        out.Text()
+    }
+
+    /// Draws the words on a clear image of a given size.
+    fn Render(self, width i32, height i32) imaging.FloatImage {
+        const surface = sit.NewImageSurface(width, height)
+        const canvas = sit.NewCanvas(surface)
+        var layout = sit.CreateLayout(canvas)
+        layout.SetText(self.Text)
+        layout.SetFontDescription(sit.ParseFontDescription(self.Font))
+        if self.Width > 0 {
+            layout.SetWidth(self.Width * 1024)
+            layout.SetWrap(.WordChar)
+        }
+        layout.SetAlignment(alignmentOf(self.Align))
+        if self.Shadow {
+            canvas.MoveTo(num.Real(self.X + 2), num.Real(self.Y + 2))
+            canvas.SetSourceRgba(0.0, 0.0, 0.0, self.A * 0.55)
+            sit.ShowLayout(canvas, &layout)
+        }
+        canvas.MoveTo(num.Real(self.X), num.Real(self.Y))
+        canvas.SetSourceRgba(self.R, self.G, self.B, self.A)
+        sit.ShowLayout(canvas, &layout)
+        surface.Flush()
+        SurfaceToWorking(surface)
+    }
+}
+
+fn alignmentOf(name String) sit.LayoutAlignment {
+    if name == "center" return .Center
+    if name == "right" return .Right
+    .Left
+}
+
+fn NewRetouchText() RetouchText {
+    RetouchText { Text = "" Font = "Sans Bold 48" R = 1.0 G = 1.0 B = 1.0 A = 1.0 X = 0 Y = 0 Width = 0 Align = "left" Shadow = false }
+}
+
+fn ParseRetouchText(source String) Result<RetouchText, PhotoError> {
+    const parsed = parseObject(source) else { return .Err(.Invalid("Invalid text layer")) }
+    var object = parsed
+    var out = NewRetouchText()
+    out.Text = jsons.TakeText(&object, "text", "")
+    out.Font = jsons.TakeText(&object, "font", "Sans Bold 48")
+    match jsons.TakeArray(&object, "color") {
+        Some(list): {
+            const color = readReals($list)
+            if color.Len() >= 4 {
+                out.R = color.At(0)
+                out.G = color.At(1)
+                out.B = color.At(2)
+                out.A = color.At(3)
+            }
+        }
+        None: {}
+    }
+    out.X = num.IntOf(jsons.TakeInt(&object, "x", 0))
+    out.Y = num.IntOf(jsons.TakeInt(&object, "y", 0))
+    out.Width = num.IntOf(jsons.TakeInt(&object, "width", 0))
+    out.Align = jsons.TakeText(&object, "align", "left")
+    out.Shadow = jsons.TakeBool(&object, "shadow", false)
+    .Ok(out)
+}
+
+/// Returns what was drawn on a surface as a working image.
+fn SurfaceToWorking(surface sit.ImageSurface) imaging.FloatImage {
+    const w = surface.Width()
+    const h = surface.Height()
+    var image = imaging.NewFloatImage(w, h)
+    const pixels = num.OctetsOf(surface.Pixels()) else { return image }
+    const stride = surface.Stride()
+    var y = 0
+    while y < h && (y + 1) * stride <= pixels.Len() {
+        var x = 0
+        while x < w {
+            const s = y * stride + x * 4
+            const a = num.Real(pixels.At(s + 3)) / 255.0
+            if a > 0.0 {
+                image.SetPixel(x, y, imaging.Rgba { R = plainByte(pixels.At(s + 2), a) G = plainByte(pixels.At(s + 1), a) B = plainByte(pixels.At(s), a) A = a })
+            }
+            x += 1
+        }
+        y += 1
+    }
+    FromLinearSrgb(&image)
+    image
+}
+
+fn plainByte(value i32, alpha f64) f64 {
+    imaging.SrgbToLinear(num.Real(num.Int(num.Clamp(num.Real(value) / alpha + 0.5, 0.0, 255.0))) / 255.0)
+}
+
+/// One layer of a retouched photo. Copies share the pixels, so that
+/// painting shows in all of them.
+struct RetouchLayer implements col.Cloner<RetouchLayer> {
+    Id String
+    Name String
+    Kind RetouchLayerKind
+    Opacity f64
+    Mode imaging.BlendMode
+    Visible bool
+    Locked bool
+    MaskEnabled bool
+    Expanded bool
+    Pixels Option<imaging.FloatImage>
+    X i32
+    Y i32
+    Mask Option<num.Floats>
+    Children col.Vec<RetouchLayer>
+    Adjustment Option<RetouchAdjustment>
+    Text Option<RetouchText>
+    SourceUri String
+    SourceEdit String
+    EmbedScale f64
+
+    fn Clone(self) RetouchLayer { self.ShallowCopy() }
+
+    fn ShallowCopy(self) RetouchLayer {
+        RetouchLayer {
+            Id = text.Copy(self.Id)
+            Name = text.Copy(self.Name)
+            Kind = self.Kind
+            Opacity = self.Opacity
+            Mode = self.Mode
+            Visible = self.Visible
+            Locked = self.Locked
+            MaskEnabled = self.MaskEnabled
+            Expanded = self.Expanded
+            Pixels = copyOptional<imaging.FloatImage>(self.Pixels, shareImage)
+            X = self.X
+            Y = self.Y
+            Mask = copyOptional<num.Floats>(self.Mask, sharePlane)
+            Children = col.CloneVec(self.Children)
+            Adjustment = copyOptional<RetouchAdjustment>(self.Adjustment, fn(value RetouchAdjustment) RetouchAdjustment { value.Copy() })
+            Text = copyOptional<RetouchText>(self.Text, fn(value RetouchText) RetouchText { value.Copy() })
+            SourceUri = text.Copy(self.SourceUri)
+            SourceEdit = text.Copy(self.SourceEdit)
+            EmbedScale = self.EmbedScale
+        }
+    }
+
+    /// Returns a layer of its own, with a new name and its own pixels.
+    fn DeepCopy(self) RetouchLayer {
+        var out = self.ShallowCopy()
+        out.Id = gio.UuidStringRandom()
+        out.Name = Printf1(gio.Gettext("%s Copy"), self.Name)
+        out.Pixels = copyOptional<imaging.FloatImage>(self.Pixels, fn(image imaging.FloatImage) imaging.FloatImage { image.Copy() })
+        out.Mask = copyOptional<num.Floats>(self.Mask, fn(plane num.Floats) num.Floats { plane.Copy() })
+        var children = col.NewVec<RetouchLayer>()
+        self.Children.Each(fn(_index i32, child RetouchLayer) void capture(&children) { children.Push(child.DeepCopy()) })
+        out.Children = children
+        out
+    }
+
+    fn HasPixels(self) bool { self.Pixels.IsSome() }
+
+    fn HasMask(self) bool { self.Mask.IsSome() }
+
+    fn IsPixelLayer(self) bool { self.Kind.IsRaster() && self.HasPixels() }
+
+    /// Returns the pixels, shared, or an empty image.
+    fn Image(self) imaging.FloatImage { imageOr(self.Pixels) }
+
+    /// Returns the mask, shared, or an empty plane.
+    fn MaskPlane(self) num.Floats { planeOr(self.Mask) }
+}
+
+fn imageOr(image Option<imaging.FloatImage>) imaging.FloatImage {
+    match image {
+        Some(value): value.Share()
+        None: imaging.NewFloatImage(1, 1)
+    }
+}
+
+fn planeOr(plane Option<num.Floats>) num.Floats {
+    match plane {
+        Some(value): value.Share()
+        None: num.NewFloats(0)
+    }
+}
+
+fn NewRetouchLayer(name String, kind RetouchLayerKind) RetouchLayer {
+    RetouchLayer {
+        Id = gio.UuidStringRandom()
+        Name = text.Copy(name)
+        Kind = kind
+        Opacity = 1.0
+        Mode = .Normal
+        Visible = true
+        Locked = false
+        MaskEnabled = true
+        Expanded = true
+        Pixels = .None
+        X = 0
+        Y = 0
+        Mask = .None
+        Children = col.NewVec<RetouchLayer>()
+        Adjustment = .None
+        Text = .None
+        SourceUri = ""
+        SourceEdit = ""
+        EmbedScale = 1.0
+    }
+}
+
+/// A new layer holding an image.
+fn NewRasterLayer(name String, image imaging.FloatImage) RetouchLayer {
+    var layer = NewRetouchLayer(name, .Raster)
+    layer.Pixels = .Some(image.Share())
+    layer
+}
+
+/// What undoing one change puts back.
+struct undoStep {
+    Label String
+    Structure Option<col.Vec<RetouchLayer>>
+    Selection Option<num.Floats>
+    HasSelection bool
+    Layer String
+    X i32
+    Y i32
+    W i32
+    H i32
+    Region Option<imaging.FloatImage>
+    MaskRegion Option<num.Floats>
+}
+
+fn newUndoStep(label String) undoStep {
+    undoStep { Label = text.Copy(label) Structure = .None Selection = .None HasSelection = false Layer = "" X = 0 Y = 0 W = 0 H = 0 Region = .None MaskRegion = .None }
+}
+
+/// Cuts a box to an image; W or H are not positive when nothing is left.
+fn ClipBox(box PixelRect, maxW i32, maxH i32) PixelRect {
+    const x = num.MaxInt(0, box.X)
+    const y = num.MaxInt(0, box.Y)
+    PixelRect { X = x Y = y W = num.MinInt(maxW, box.X + box.W) - x H = num.MinInt(maxH, box.Y + box.H) - y }
+}
+
+fn CropPlane(plane num.Floats, width i32, box PixelRect) num.Floats {
+    var out = num.NewFloats(box.W * box.H)
+    var y = 0
+    while y < box.H {
+        out.CopyFrom(y * box.W, plane, (box.Y + y) * width + box.X, box.W)
+        y += 1
+    }
+    out
+}
+
+fn PastePlane(&plane num.Floats, width i32, region num.Floats, box PixelRect) void {
+    var y = 0
+    while y < box.H {
+        plane.CopyFrom((box.Y + y) * width + box.X, region, y * box.W, box.W)
+        y += 1
+    }
+}
+
+/// A picture made for a layer and what it was made from.
+struct madePixels {
+    Key String
+    Image imaging.FloatImage
+}
+
+/// A layered photo being retouched, with its undo history.
+struct RetouchDocument {
+    Width i32
+    Height i32
+    Layers col.Vec<RetouchLayer>
+    Selection Option<num.Floats>
+    Composite imaging.FloatImage
+    SourcePath String
+    SourceEdit String
+    Modifications i32
+    undoSteps col.Vec<undoStep>
+    redoSteps col.Vec<undoStep>
+    texts col.Map<madePixels>
+    embeds col.Map<madePixels>
+
+    fn whole(self) PixelRect { PixelRect { X = 0 Y = 0 W = self.Width H = self.Height } }
+
+    fn CanUndo(self) bool { self.undoSteps.Len() > 0 }
+
+    fn CanRedo(self) bool { self.redoSteps.Len() > 0 }
+
+    fn UndoLabel(self) String { lastLabel(self.undoSteps) }
+
+    fn RedoLabel(self) String { lastLabel(self.redoSteps) }
+
+    fn HasSelection(self) bool { self.Selection.IsSome() }
+
+    /// Returns the selection, shared, or an empty plane.
+    fn SelectionPlane(self) num.Floats { planeOr(self.Selection) }
+
+    fn push(&self, $step undoStep) void {
+        self.undoSteps.Push($step)
+        if self.undoSteps.Len() > 60 { discard self.undoSteps.RemoveAt(0) }
+        self.redoSteps.Clear()
+        self.Modifications += 1
+    }
+
+    /// Remembers the layers and the selection before a change.
+    fn RecordStructure(&self, label String) void {
+        var step = newUndoStep(label)
+        step.Structure = .Some(col.CloneVec(self.Layers))
+        step.Selection = copiedPlane(self.Selection)
+        step.HasSelection = true
+        self.push($step)
+    }
+
+    fn RecordSelection(&self, label String) void {
+        var step = newUndoStep(label)
+        step.Selection = copiedPlane(self.Selection)
+        step.HasSelection = true
+        self.push($step)
+    }
+
+    /// Remembers a box of a layer's pixels before painting on it.
+    fn RecordPixels(&self, id String, box PixelRect) void {
+        const image = self.PixelsOf(id) else { return }
+        const inside = ClipBox(box, image.Width, image.Height)
+        if inside.W <= 0 || inside.H <= 0 return
+        self.PushPixelStep(id, inside.X, inside.Y, image.Cropped(inside.X, inside.Y, inside.W, inside.H))
+    }
+
+    fn PushPixelStep(&self, id String, x i32, y i32, $before imaging.FloatImage) void {
+        var step = newUndoStep(gio.Gettext("Paint"))
+        step.Layer = text.Copy(id)
+        step.X = x
+        step.Y = y
+        step.W = before.Width
+        step.H = before.Height
+        step.Region = .Some(before)
+        self.push($step)
+    }
+
+    fn PushMaskStep(&self, id String, box PixelRect, $before num.Floats) void {
+        var step = newUndoStep(gio.Gettext("Mask"))
+        step.Layer = text.Copy(id)
+        step.X = box.X
+        step.Y = box.Y
+        step.W = box.W
+        step.H = box.H
+        step.MaskRegion = .Some(before)
+        self.push($step)
+    }
+
+    /// Remembers a box of a layer's mask, making the mask when missing.
+    fn RecordMask(&self, id String, box PixelRect) void {
+        const inside = ClipBox(box, self.Width, self.Height)
+        if inside.W <= 0 || inside.H <= 0 return
+        const full = self.FullPlane(1.0)
+        discard self.EditLayer(id, fn(&layer RetouchLayer) void capture(full) {
+            if !layer.HasMask() { layer.Mask = .Some(full.Share()) }
+        })
+        const mask = self.MaskOf(id) else { return }
+        self.PushMaskStep(id, inside, CropPlane(mask, self.Width, inside))
+    }
+
+    fn FullPlane(self, value f64) num.Floats {
+        var plane = num.NewFloats(self.Width * self.Height)
+        if value != 0.0 { plane.Fill(value) }
+        plane
+    }
+
+    /// Returns the pixels of a layer, shared with it.
+    fn PixelsOf(self, id String) Option<imaging.FloatImage> {
+        var found Option<imaging.FloatImage> = .None
+        discard self.VisitLayer(id, fn(layer RetouchLayer) void capture(&found) { found = copyOptional<imaging.FloatImage>(layer.Pixels, shareImage) })
+        found
+    }
+
+    /// Returns the mask of a layer, shared with it.
+    fn MaskOf(self, id String) Option<num.Floats> {
+        var found Option<num.Floats> = .None
+        discard self.VisitLayer(id, fn(layer RetouchLayer) void capture(&found) { found = copyOptional<num.Floats>(layer.Mask, sharePlane) })
+        found
+    }
+
+    /// Runs a step and returns the one that takes it back.
+    fn swap(&self, $step undoStep) undoStep {
+        var done = step
+        var inverse = newUndoStep(done.Label)
+        const structure = replace done.Structure with .None
+        match structure {
+            Some(layers): { inverse.Structure = .Some(replace self.Layers with layers) }
+            None: {}
+        }
+        if done.HasSelection {
+            inverse.HasSelection = true
+            const selection = replace done.Selection with .None
+            inverse.Selection = replace self.Selection with selection
+        }
+        if done.Layer == "" return inverse
+        const box = PixelRect { X = done.X Y = done.Y W = done.W H = done.H }
+        inverse.Layer = text.Copy(done.Layer)
+        inverse.X = box.X
+        inverse.Y = box.Y
+        inverse.W = box.W
+        inverse.H = box.H
+        const maskRegion = replace done.MaskRegion with .None
+        match maskRegion {
+            Some(region): { inverse.MaskRegion = self.swapMask(done.Layer, region, box) }
+            None: {}
+        }
+        const region = replace done.Region with .None
+        match region {
+            Some(image): { inverse.Region = self.swapPixels(done.Layer, image, box) }
+            None: {}
+        }
+        inverse
+    }
+
+    fn swapMask(&self, id String, region num.Floats, box PixelRect) Option<num.Floats> {
+        const found = self.MaskOf(id) else { return .None }
+        var mask = found
+        const before = CropPlane(mask, self.Width, box)
+        PastePlane(&mask, self.Width, region, box)
+        .Some(before)
+    }
+
+    fn swapPixels(&self, id String, region imaging.FloatImage, box PixelRect) Option<imaging.FloatImage> {
+        const found = self.PixelsOf(id) else { return .None }
+        var image = found
+        const before = image.Cropped(box.X, box.Y, box.W, box.H)
+        image.Paste(region, box.X, box.Y)
+        .Some(before)
+    }
+
+    /// Takes the last change back; reports whether the layers changed too.
+    fn Undo(&self) bool {
+        if !self.CanUndo() return false
+        const step = self.undoSteps.RemoveAt(self.undoSteps.Len() - 1)
+        const structure = step.Structure.IsSome()
+        self.redoSteps.Push(self.swap($step))
+        self.Modifications += 1
+        self.Recomposite()
+        structure
+    }
+
+    /// Runs the last undone change again.
+    fn Redo(&self) bool {
+        if !self.CanRedo() return false
+        const step = self.redoSteps.RemoveAt(self.redoSteps.Len() - 1)
+        const structure = step.Structure.IsSome()
+        self.undoSteps.Push(self.swap($step))
+        self.Modifications += 1
+        self.Recomposite()
+        structure
+    }
+
+    fn MarkModified(&self) void { self.Modifications += 1 }
+
+    /// Hands a layer out by its id, wherever it is in the groups.
+    fn VisitLayer(self, id String, visit fn(RetouchLayer) void) bool {
+        visitIn(self.Layers, id, visit)
+    }
+
+    fn EditLayer(&self, id String, change fn(&RetouchLayer) void) bool {
+        editIn(&self.Layers, id, change)
+    }
+
+    fn Has(self, id String) bool {
+        self.VisitLayer(id, fn(_layer RetouchLayer) void {})
+    }
+
+    /// Lists the ids from the top down, with how deep in groups each one
+    /// is; closed groups keep theirs to themselves.
+    fn FlattenList(self) FlatLayers {
+        var out = FlatLayers { Ids = col.NewVec<String>() Depths = col.NewVec<i32>() }
+        flattenInto(self.Layers, 0, &out)
+        out
+    }
+
+    fn InvalidateLayer(&self, id String) void {
+        discard self.texts.Remove(id)
+        discard self.embeds.Remove(id)
+    }
+
+    /// Puts all the layers together again.
+    fn Recomposite(&self) void { self.compositeBox(self.whole()) }
+
+    /// Puts the layers together again in a box; returns the part inside.
+    fn UpdateBox(&self, box PixelRect) PixelRect {
+        const inside = ClipBox(box, self.Width, self.Height)
+        if inside.W > 0 && inside.H > 0 { self.compositeBox(inside) }
+        inside
+    }
+
+    fn compositeBox(&self, box PixelRect) void {
+        self.makePixels()
+        var canvas = imaging.NewFloatImage(box.W, box.H)
+        self.compositeList(self.Layers, &canvas, box)
+        EncodedToWorking(&canvas)
+        self.Composite.Paste(canvas, box.X, box.Y)
+    }
+
+    /// Draws the texts and loads the embedded photos not made yet.
+    fn makePixels(&self) void {
+        var missing = col.NewVec<RetouchLayer>()
+        self.collectMissing(self.Layers, &missing)
+        while missing.Len() > 0 {
+            const layer = missing.RemoveAt(missing.Len() - 1)
+            self.makeLayer(layer)
+        }
+    }
+
+    fn makeLayer(&self, layer RetouchLayer) void {
+        if layer.Kind.IsText() {
+            const width = self.Width
+            const height = self.Height
+            const drawn = mapped<RetouchText, madePixels>(layer.Text, fn(words RetouchText) madePixels capture(width, height) {
+                madePixels { Key = words.ToJson() Image = words.Render(width, height) }
+            }) else { return }
+            self.texts.Set(layer.Id, $drawn)
+            return
+        }
+        const image = embeddedImage(layer) else error {
+            warn(Printf1("Retouch: cannot render embedded photo: %s", error.Message()))
+            return
+        }
+        self.embeds.Set(layer.Id, madePixels { Key = "" Image = image.Share() })
+        discard self.EditLayer(layer.Id, fn(&target RetouchLayer) void capture(image) { target.Pixels = .Some(image.Share()) })
+    }
+
+    fn collectMissing(self, list col.Vec<RetouchLayer>, &out col.Vec<RetouchLayer>) void {
+        list.Each(fn(_index i32, layer RetouchLayer) void capture(self, &out) {
+            if layer.Kind.IsGroup() {
+                self.collectMissing(layer.Children, &out)
+                return
+            }
+            if layer.Kind.IsText() && !self.textIsMade(layer) { out.Push(layer.ShallowCopy()) }
+            if layer.Kind.IsEmbedded() && layer.SourceUri != "" && !self.embeds.Has(layer.Id) { out.Push(layer.ShallowCopy()) }
+        })
+    }
+
+    fn textIsMade(self, layer RetouchLayer) bool {
+        const key = mapped<RetouchText, String>(layer.Text, fn(words RetouchText) String { words.ToJson() }) else { return true }
+        var same = false
+        discard self.texts.Visit(layer.Id, fn(made madePixels) void capture(&same, key) { same = text.Equal(made.Key, key) })
+        same
+    }
+
+    /// Returns the picture of a layer: its pixels, its drawn text or the
+    /// photo it embeds.
+    fn LayerSource(self, layer RetouchLayer) Option<imaging.FloatImage> {
+        var found Option<imaging.FloatImage> = .None
+        if layer.Kind.IsText() {
+            discard self.texts.Visit(layer.Id, fn(made madePixels) void capture(&found) { found = .Some(made.Image.Share()) })
+            return found
+        }
+        if layer.Kind.IsEmbedded() && self.embeds.Visit(layer.Id, fn(made madePixels) void capture(&found) { found = .Some(made.Image.Share()) }) return found
+        copyOptional<imaging.FloatImage>(layer.Pixels, shareImage)
+    }
+
+    fn compositeList(self, list col.Vec<RetouchLayer>, &canvas imaging.FloatImage, box PixelRect) void {
+        list.Each(fn(_index i32, layer RetouchLayer) void capture(self, &canvas, box) {
+            if layer.Visible { self.compositeLayer(layer, &canvas, box) }
+        })
+    }
+
+    fn compositeLayer(self, layer RetouchLayer, &canvas imaging.FloatImage, box PixelRect) void {
+        const masked = layer.MaskEnabled && layer.HasMask()
+        const mask = if masked { CropPlane(layer.MaskPlane(), self.Width, box) } else { num.NewFloats(0) }
+        if layer.Kind.IsGroup() {
+            var inner = imaging.NewFloatImage(canvas.Width, canvas.Height)
+            self.compositeList(layer.Children, &inner, box)
+            imaging.Composite(&canvas, inner, 0, 0, layeringOf(layer, mask))
+            return
+        }
+        if layer.Kind.IsAdjustment() {
+            var adjusted = canvas.Copy()
+            peek(layer.Adjustment, fn(adjustment RetouchAdjustment) void capture(&adjusted) { adjustment.ApplyEncoded(&adjusted) })
+            if layer.Adjustment.IsSome() { imaging.Composite(&canvas, adjusted, 0, 0, layeringOf(layer, mask)) }
+            return
+        }
+        const source = self.LayerSource(layer) else { return }
+        const placed = layer.Kind.IsRaster() || layer.Kind.IsEmbedded()
+        const sx = box.X - if placed { layer.X } else { 0 }
+        const sy = box.Y - if placed { layer.Y } else { 0 }
+        const ox = num.MaxInt(0, 0 - sx)
+        const oy = num.MaxInt(0, 0 - sy)
+        const from = PixelRect { X = num.MaxInt(0, sx) Y = num.MaxInt(0, sy) W = 0 H = 0 }
+        const w = num.MinInt(canvas.Width - ox, source.Width - from.X)
+        const h = num.MinInt(canvas.Height - oy, source.Height - from.Y)
+        if w <= 0 || h <= 0 return
+        var piece = source.Cropped(from.X, from.Y, w, h)
+        WorkingToEncoded(&piece)
+        const pieceMask = if masked { CropPlane(mask, canvas.Width, PixelRect { X = ox Y = oy W = w H = h }) } else { num.NewFloats(0) }
+        imaging.Composite(&canvas, piece, ox, oy, layeringOf(layer, pieceMask))
+    }
+
+    fn Flatten(self) imaging.FloatImage { self.Composite.Copy() }
+
+    /// Puts a layer above another, or on top when that one is not there.
+    fn AddLayer(&self, $layer RetouchLayer, above String) void {
+        var pending Option<RetouchLayer> = .Some(layer)
+        const placed = editListOf(&self.Layers, above, fn(&list col.Vec<RetouchLayer>, index i32) void capture(&pending) {
+            const taken = replace pending with .None
+            match taken {
+                Some(value): { list.Insert(index + 1, $value) }
+                None: {}
+            }
+        })
+        if placed return
+        const rest = replace pending with .None
+        match rest {
+            Some(value): { self.Layers.Push($value) }
+            None: {}
+        }
+    }
+
+    /// Puts a layer on top of those of a group.
+    fn AddToGroup(&self, $layer RetouchLayer, group String) void {
+        var pending Option<RetouchLayer> = .Some(layer)
+        discard self.EditLayer(group, fn(&target RetouchLayer) void capture(&pending) {
+            const taken = replace pending with .None
+            match taken {
+                Some(value): { target.Children.Push($value) }
+                None: {}
+            }
+        })
+    }
+
+    /// Takes a layer out and returns it.
+    fn RemoveLayer(&self, id String) Option<RetouchLayer> {
+        var out Option<RetouchLayer> = .None
+        discard editListOf(&self.Layers, id, fn(&list col.Vec<RetouchLayer>, index i32) void capture(&out) { out = .Some(list.RemoveAt(index)) })
+        self.InvalidateLayer(id)
+        out
+    }
+
+    /// Moves a layer among the ones beside it.
+    fn MoveLayer(&self, id String, delta i32) bool {
+        var moved = false
+        discard editListOf(&self.Layers, id, fn(&list col.Vec<RetouchLayer>, index i32) void capture(&moved, delta) {
+            const to = index + delta
+            if to < 0 || to >= list.Len() return
+            const layer = list.RemoveAt(index)
+            list.Insert(to, $layer)
+            moved = true
+        })
+        moved
+    }
+
+    /// Returns the id of the layer under another, or nothing.
+    fn LayerBelow(self, id String) String {
+        var found = ""
+        discard visitListOf(self.Layers, id, fn(list col.Vec<RetouchLayer>, index i32) void capture(&found) {
+            if index > 0 { list.Visit(index - 1, fn(layer RetouchLayer) void capture(&found) { found = text.Copy(layer.Id) }) }
+        })
+        found
+    }
+
+    /// Returns a layer drawn by itself on a clear canvas.
+    fn RenderLayerPixels(&self, id String) imaging.FloatImage {
+        self.makePixels()
+        self.DrawLayerPixels(id)
+    }
+
+    fn DrawLayerPixels(self, id String) imaging.FloatImage {
+        var canvas = imaging.NewFloatImage(self.Width, self.Height)
+        discard self.VisitLayer(id, fn(layer RetouchLayer) void capture(self, &canvas) {
+            var alone = layer.ShallowCopy()
+            alone.Opacity = 1.0
+            alone.Mode = .Normal
+            alone.Mask = .None
+            self.compositeLayer(alone, &canvas, self.whole())
+        })
+        EncodedToWorking(&canvas)
+        canvas
+    }
+
+    fn layerCopy(self, id String) RetouchLayer {
+        var found = NewRetouchLayer("", .Raster)
+        discard self.VisitLayer(id, fn(layer RetouchLayer) void capture(&found) { found = layer.ShallowCopy() })
+        found
+    }
+
+    /// Draws a layer into the one below; returns the id of that one.
+    fn MergeDown(&self, id String) Option<String> {
+        const below = self.LayerBelow(id)
+        if below == "" return .None
+        var drawable = false
+        discard self.VisitLayer(below, fn(layer RetouchLayer) void capture(&drawable) { drawable = layer.IsPixelLayer() })
+        if !drawable return .None
+        self.makePixels()
+        var merged = imaging.NewFloatImage(self.Width, self.Height)
+        const box = self.whole()
+        var base = self.layerCopy(below)
+        base.Opacity = 1.0
+        base.Mode = .Normal
+        self.compositeLayer(base, &merged, box)
+        const above = self.layerCopy(id)
+        if above.Visible { self.compositeLayer(above, &merged, box) }
+        EncodedToWorking(&merged)
+        discard self.EditLayer(below, fn(&layer RetouchLayer) void capture(merged) {
+            layer.Pixels = .Some(merged.Share())
+            layer.Mask = .None
+            layer.X = 0
+            layer.Y = 0
+        })
+        discard self.RemoveLayer(id)
+        .Some(below)
+    }
+
+    fn FlattenToLayer(self) RetouchLayer {
+        NewRasterLayer(gio.Gettext("Background"), self.Composite.Copy())
+    }
+
+    fn StampVisible(self) RetouchLayer {
+        NewRasterLayer(gio.Gettext("Merged"), self.Composite.Copy())
+    }
+
+    /// Returns the document as it is now, without its history, for a
+    /// worker to write.
+    fn Snapshot(self) RetouchDocument {
+        var out = NewRetouchDocument(self.Width, self.Height)
+        out.Layers = col.CloneVec(self.Layers)
+        out.Composite = self.Composite.Copy()
+        out.SourcePath = text.Copy(self.SourcePath)
+        out.SourceEdit = text.Copy(self.SourceEdit)
+        out.texts = shareMade(self.texts)
+        out.embeds = shareMade(self.embeds)
+        out
+    }
+}
+
+/// The layers of a document as a list shows them.
+struct FlatLayers {
+    Ids col.Vec<String>
+    Depths col.Vec<i32>
+}
+
+fn lastLabel(steps col.Vec<undoStep>) String {
+    var label = ""
+    steps.Visit(steps.Len() - 1, fn(step undoStep) void capture(&label) { label = text.Copy(step.Label) })
+    label
+}
+
+fn copiedPlane(plane Option<num.Floats>) Option<num.Floats> {
+    copyOptional<num.Floats>(plane, fn(value num.Floats) num.Floats { value.Copy() })
+}
+
+fn shareMade(made col.Map<madePixels>) col.Map<madePixels> {
+    var out = col.NewMap<madePixels>()
+    made.Each(fn(key String, value madePixels) void capture(&out) { out.Set(key, madePixels { Key = text.Copy(value.Key) Image = value.Image.Share() }) })
+    out
+}
+
+fn layeringOf(layer RetouchLayer, mask num.Floats) imaging.Layering {
+    imaging.Layering { Mode = layer.Mode Opacity = layer.Opacity Mask = mask.Share() Perceptual = false }
+}
+
+fn visitListOf(list col.Vec<RetouchLayer>, id String, visit fn(col.Vec<RetouchLayer>, i32) void) bool {
+    var i = 0
+    while i < list.Len() {
+        var done = false
+        list.Visit(i, fn(layer RetouchLayer) void capture(list, &done, id, visit, i) {
+            if text.Equal(layer.Id, id) {
+                visit(list, i)
+                done = true
+                return
+            }
+            done = visitListOf(layer.Children, id, visit)
+        })
+        if done return true
+        i += 1
+    }
+    false
+}
+
+fn editListOf(&list col.Vec<RetouchLayer>, id String, change fn(&col.Vec<RetouchLayer>, i32) void) bool {
+    var i = 0
+    while i < list.Len() {
+        var here = false
+        var done = false
+        list.Edit(i, fn(&layer RetouchLayer) void capture(&here, &done, id, change) {
+            here = text.Equal(layer.Id, id)
+            if !here { done = editListOf(&layer.Children, id, change) }
+        })
+        if here { change(&list, i) }
+        if here || done return true
+        i += 1
+    }
+    false
+}
+
+fn visitIn(list col.Vec<RetouchLayer>, id String, visit fn(RetouchLayer) void) bool {
+    visitListOf(list, id, fn(found col.Vec<RetouchLayer>, index i32) void capture(visit) { found.Visit(index, visit) })
+}
+
+fn editIn(&list col.Vec<RetouchLayer>, id String, change fn(&RetouchLayer) void) bool {
+    editListOf(&list, id, fn(&found col.Vec<RetouchLayer>, index i32) void capture(change) { found.Edit(index, change) })
+}
+
+fn flattenInto(list col.Vec<RetouchLayer>, depth i32, &out FlatLayers) void {
+    var i = list.Len() - 1
+    while i >= 0 {
+        list.Visit(i, fn(layer RetouchLayer) void capture(&out, depth) {
+            out.Ids.Push(text.Copy(layer.Id))
+            out.Depths.Push(depth)
+            if layer.Kind.IsGroup() && layer.Expanded { flattenInto(layer.Children, depth + 1, &out) }
+        })
+        i -= 1
+    }
+}
+
+fn embeddedImage(layer RetouchLayer) Result<imaging.FloatImage, PhotoError> {
+    const path = PathOfUri(layer.SourceUri)
+    const photo = LoadPhoto(path, 0) else error { return .Err(error) }
+    var params Option<EditParams> = .None
+    if layer.SourceEdit != "" {
+        const parsed = ParseEditParams(layer.SourceEdit) else error { return .Err(error) }
+        params = .Some(parsed)
+    }
+    const image = RenderForRetouch(photo, params)
+    if num.Abs(layer.EmbedScale - 1.0) <= 0.000001 return .Ok(image)
+    const w = num.MaxInt(1, num.Int(num.Real(image.Width) * layer.EmbedScale))
+    const h = num.MaxInt(1, num.Int(num.Real(image.Height) * layer.EmbedScale))
+    .Ok(image.Resized(w, h))
+}
+
+/// Returns the path a file URI names, or an empty text.
+fn PathOfUri(uri String) String {
+    match gio.FilenameFromUri(uri) {
+        Some(found): text.Copy(found.Filename)
+        None: ""
+    }
+}
+
+fn NewRetouchDocument(width i32, height i32) RetouchDocument {
+    RetouchDocument {
+        Width = width
+        Height = height
+        Layers = col.NewVec<RetouchLayer>()
+        Selection = .None
+        Composite = imaging.NewFloatImage(width, height)
+        SourcePath = ""
+        SourceEdit = ""
+        Modifications = 0
+        undoSteps = col.NewVec<undoStep>()
+        redoSteps = col.NewVec<undoStep>()
+        texts = col.NewMap<madePixels>()
+        embeds = col.NewMap<madePixels>()
+    }
+}
+
+/// Starts a document with one layer holding an image.
+fn RetouchDocumentOf(image imaging.FloatImage, name String) RetouchDocument {
+    var out = NewRetouchDocument(image.Width, image.Height)
+    out.Layers.Push(NewRasterLayer(name, image))
+    out.Recomposite()
+    out
+}
+
+/// Opens a layered file, or a photo with its edits as one layer.
+fn OpenRetouchDocument(path String) Result<RetouchDocument, PhotoError> {
+    const name = Down(gio.PathBasename(path))
+    if text.EndsWith(name, ".ora") {
+        const data = ReadFile(path) else error { return .Err(error) }
+        return LoadOra(data)
+    }
+    if text.EndsWith(name, ".psd") {
+        const data = ReadFile(path) else error { return .Err(error) }
+        const found = ReadPsd(data) else error { return .Err(error) }
+        var layered = found
+        layered.SourcePath = text.Copy(path)
+        return .Ok(layered)
+    }
+    const photo = LoadPhoto(path, 0) else error { return .Err(error) }
+    var edits = LoadEdit(path, "")
+    var written = ""
+    var plain = true
+    peek(edits, fn(params EditParams) void capture(&plain, &written) {
+        plain = params.IsIdentity()
+        if !plain { written = params.ToJson(false) }
+    })
+    if plain { edits = .None }
+    var out = RetouchDocumentOf(RenderForRetouch(photo, edits), gio.Gettext("Background"))
+    out.SourcePath = text.Copy(path)
+    out.SourceEdit = written
+    .Ok(out)
+}
+
+/// Renders a photo for a layer; a photo without edits stays as it is.
+fn RenderForRetouch(photo DecodedPhoto, params Option<EditParams>) imaging.FloatImage {
+    match params {
+        Some(p): RenderPhoto(photo, p, NewRenderOptions())
+        None: {
+            if !photo.IsRaw() return photo.Image.Share()
+            RenderPhoto(photo, NewEditParams(), NewRenderOptions())
+        }
+    }
+}
+
+/// Runs the colour stage of some edits on sRGB encoded pixels.
+fn DevelopLayer(&encoded imaging.FloatImage, p EditParams) void {
+    EncodedToWorking(&encoded)
+    RenderTone(&encoded, p, 1.0)
+    WorkingToEncoded(&encoded)
+}

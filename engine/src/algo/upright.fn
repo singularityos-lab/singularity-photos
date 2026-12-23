@@ -1,0 +1,390 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+/// The angle the perspective sliders reach at their ends, in degrees.
+fn MaxTiltDegrees() f64 { 30.0 }
+
+/// A straight line found in a photo.
+struct Segment {
+    X0 f64
+    Y0 f64
+    X1 f64
+    Y1 f64
+    Weight f64
+}
+
+/// How a photo is turned and shifted to look straight.
+struct Perspective {
+    Vertical f64
+    Horizontal f64
+    Rotate f64
+    Aspect f64
+    Scale f64
+    X f64
+    Y f64
+}
+
+fn tilted(vertical f64, horizontal f64, rotate f64) Perspective {
+    Perspective { Vertical = vertical Horizontal = horizontal Rotate = rotate Aspect = 0.0 Scale = 1.0 X = 0.0 Y = 0.0 }
+}
+
+/// Returns the projection from the photo to what is shown.
+fn PerspectiveForward(p Perspective, width i32, height i32) num.Numbers {
+    const f = num.Real(num.MaxInt(width, height))
+    const cx = num.Real(width) / 2.0
+    const cy = num.Real(height) / 2.0
+    const ax = p.Vertical * MaxTiltDegrees() * num.Pi() / 180.0
+    const ay = p.Horizontal * MaxTiltDegrees() * num.Pi() / 180.0
+    const az = p.Rotate * num.Pi() / 180.0
+    const rx = num.NumbersOf([1.0, 0.0, 0.0, 0.0, num.Cos(ax), 0.0 - num.Sin(ax), 0.0, num.Sin(ax), num.Cos(ax)])
+    const ry = num.NumbersOf([num.Cos(ay), 0.0, num.Sin(ay), 0.0, 1.0, 0.0, 0.0 - num.Sin(ay), 0.0, num.Cos(ay)])
+    const rz = num.NumbersOf([num.Cos(az), 0.0 - num.Sin(az), 0.0, num.Sin(az), num.Cos(az), 0.0, 0.0, 0.0, 1.0])
+    const turn = imaging.Matrix3Multiply(rz, imaging.Matrix3Multiply(ry, rx))
+    const lens = num.NumbersOf([f, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 1.0])
+    const back = num.NumbersOf([1.0 / f, 0.0, 0.0, 0.0, 1.0 / f, 0.0, 0.0, 0.0, 1.0])
+    const sx = if p.Aspect > 0.0 { p.Scale * (1.0 + p.Aspect * 0.5) } else { p.Scale }
+    const sy = if p.Aspect > 0.0 { p.Scale } else { p.Scale * (1.0 - p.Aspect * 0.5) }
+    const into = num.NumbersOf([1.0, 0.0, 0.0 - cx, 0.0, 1.0, 0.0 - cy, 0.0, 0.0, 1.0])
+    const out = num.NumbersOf([sx, 0.0, cx + p.X * num.Real(width) * 0.5, 0.0, sy, cy + p.Y * num.Real(height) * 0.5, 0.0, 0.0, 1.0])
+    const seen = imaging.Matrix3Multiply(lens, imaging.Matrix3Multiply(turn, imaging.Matrix3Multiply(back, into)))
+    unitScale(imaging.Matrix3Multiply(out, seen))
+}
+
+/// Returns the projection from what is shown to the photo.
+fn PerspectiveHomography(p Perspective, width i32, height i32) num.Numbers {
+    unitScale(imaging.Matrix3Invert(PerspectiveForward(p, width, height)))
+}
+
+/// The lines of a photo and the size they were measured at.
+struct Segments {
+    Items col.Vec<Segment>
+    W i32
+    H i32
+
+    fn Len(self) i32 { self.Items.Len() }
+
+    fn At(self, index i32) Segment {
+        var found = Segment { X0 = 0.0 Y0 = 0.0 X1 = 0.0 Y1 = 0.0 Weight = 0.0 }
+        self.Items.Visit(index, fn(segment Segment) void capture(&found) { found = segment })
+        found
+    }
+}
+
+fn edgeThreshold(size num.Floats) f64 {
+    var most = 0.000001
+    var i = 0
+    while i < size.Len() {
+        most = num.Max(most, size.At(i))
+        i += 1
+    }
+    var hist = num.NewInts(1024)
+    i = 0
+    while i < size.Len() {
+        const bin = num.MinInt(1023, num.Int(size.At(i) / most * 1023.0))
+        hist.Set(bin, hist.At(bin) + 1)
+        i += 1
+    }
+    const target = num.Int(num.Real(size.Len()) * 0.9)
+    var total = 0
+    i = 0
+    while i < 1024 {
+        total += hist.At(i)
+        if total >= target return num.Max(num.Real(i) / 1023.0 * most, 0.04)
+        i += 1
+    }
+    most
+}
+
+fn edgesOf(slopes Slopes, w i32, h i32) num.Ints {
+    const limit = edgeThreshold(slopes.Size)
+    var list = num.NewNumbers()
+    var y = 1
+    while y < h - 1 {
+        var x = 1
+        while x < w - 1 {
+            const i = y * w + x
+            const m = slopes.Size.At(i)
+            if m >= limit {
+                const ox = num.RoundInt(slopes.X.At(i) / m)
+                const oy = num.RoundInt(slopes.Y.At(i) / m)
+                const peak = slopes.Size.At((y + oy) * w + x + ox) <= m && slopes.Size.At((y - oy) * w + x - ox) <= m
+                if peak { list.Push(num.Real(i)) }
+            }
+            x += 1
+        }
+        y += 1
+    }
+    var out = num.NewInts(list.Len())
+    var k = 0
+    while k < list.Len() {
+        out.Set(k, num.Int(list.At(k)))
+        k += 1
+    }
+    out
+}
+
+fn angleSteps() i32 { 360 }
+
+fn lineAngle(t i32) f64 { num.Real(t) * num.Pi() / num.Real(angleSteps()) }
+
+fn voteLines(slopes Slopes, edges num.Ints, w i32, diag f64, nr i32) num.Ints {
+    const nt = angleSteps()
+    var votes = num.NewInts(nt * nr)
+    var cosines = num.NewNumbers()
+    var sines = num.NewNumbers()
+    var t = 0
+    while t < nt {
+        cosines.Push(num.Cos(lineAngle(t)))
+        sines.Push(num.Sin(lineAngle(t)))
+        t += 1
+    }
+    var k = 0
+    while k < edges.Len() {
+        const i = edges.At(k)
+        const x = num.Real(i % w)
+        const y = num.Real(i / w)
+        var angle = num.Atan2(slopes.Y.At(i), slopes.X.At(i))
+        if angle < 0.0 { angle += num.Pi() }
+        const centre = num.RoundInt(angle / num.Pi() * num.Real(nt))
+        var dt = -6
+        while dt <= 6 {
+            t = ((centre + dt) % nt + nt) % nt
+            const r = num.RoundInt(x * cosines.At(t) + y * sines.At(t) + diag)
+            if r >= 0 && r < nr { votes.Set(t * nr + r, votes.At(t * nr + r) + 1) }
+            dt += 1
+        }
+        k += 1
+    }
+    votes
+}
+
+fn clearAround(&votes num.Ints, best i32, nr i32) void {
+    var dt = -4
+    while dt <= 4 {
+        const t = best / nr + dt
+        var dr = -6
+        while dr <= 6 {
+            const r = best % nr + dr
+            if t >= 0 && t < angleSteps() && r >= 0 && r < nr { votes.Set(t * nr + r, 0) }
+            dr += 1
+        }
+        dt += 1
+    }
+}
+
+fn measureLine(edges num.Ints, w i32, angle f64, rho f64) Segment {
+    const ct = num.Cos(angle)
+    const st = num.Sin(angle)
+    var low = num.MaxReal()
+    var high = 0.0 - num.MaxReal()
+    var support = 0
+    var k = 0
+    while k < edges.Len() {
+        const x = num.Real(edges.At(k) % w)
+        const y = num.Real(edges.At(k) / w)
+        if num.Abs(x * ct + y * st - rho) <= 1.5 {
+            const along = y * ct - x * st
+            low = num.Min(low, along)
+            high = num.Max(high, along)
+            support += 1
+        }
+        k += 1
+    }
+    Segment {
+        X0 = rho * ct - low * st
+        Y0 = rho * st + low * ct
+        X1 = rho * ct - high * st
+        Y1 = rho * st + high * ct
+        Weight = num.Real(support)
+    }
+}
+
+/// Finds the straight lines of a photo.
+fn DetectSegments(image imaging.FloatImage) Segments {
+    const small = image.ScaledToFit(900)
+    const w = small.Width
+    const h = small.Height
+    const slopes = SobelSlopes(imaging.GaussianPlane(PerceptualLuma(small), w, h, 1.2), w, h)
+    const edges = edgesOf(slopes, w, h)
+    const diag = num.Sqrt(num.Real(w) * num.Real(w) + num.Real(h) * num.Real(h))
+    const nr = num.Int(2.0 * diag) + 1
+    var votes = voteLines(slopes, edges, w, diag, nr)
+    const needed = num.MaxInt(25, num.MinInt(w, h) / 10)
+    var list = col.NewVec<Segment>()
+    var pick = 0
+    while pick < 80 {
+        var best = -1
+        var most = needed - 1
+        var i = 0
+        while i < votes.Len() {
+            if votes.At(i) > most {
+                most = votes.At(i)
+                best = i
+            }
+            i += 1
+        }
+        if best < 0 { break }
+        clearAround(&votes, best, nr)
+        const line = measureLine(edges, w, lineAngle(best / nr), num.Real(best % nr) - diag)
+        const length = num.Hypot(line.X1 - line.X0, line.Y1 - line.Y0)
+        if line.Weight >= num.Real(needed) && length >= num.Real(num.MinInt(w, h)) * 0.12 {
+            list.Push(Segment { X0 = line.X0 Y0 = line.Y0 X1 = line.X1 Y1 = line.Y1 Weight = num.Min(line.Weight, length) })
+        }
+        pick += 1
+    }
+    Segments { Items = list W = w H = h }
+}
+
+fn deviation(dx f64, dy f64, vertical bool) f64 {
+    var a = if vertical { num.Atan2(dx, dy) } else { num.Atan2(dy, dx) }
+    while a > num.Pi() / 2.0 { a -= num.Pi() }
+    while a <= 0.0 - num.Pi() / 2.0 { a += num.Pi() }
+    a * 180.0 / num.Pi()
+}
+
+/// Which lines count, and what turning costs.
+struct costRules {
+    Vertical bool
+    Horizontal bool
+    Lambda f64
+}
+
+fn lineCost(lines Segments, kinds num.Ints, rules costRules, p Perspective) f64 {
+    const m = mat3(PerspectiveForward(p, lines.W, lines.H))
+    var total = 0.0
+    var i = 0
+    while i < lines.Len() {
+        const upright = kinds.At(i) != 0
+        const counts = if upright { rules.Vertical } else { rules.Horizontal }
+        if counts {
+            const line = lines.At(i)
+            const a = m.Apply(line.X0, line.Y0)
+            const b = m.Apply(line.X1, line.Y1)
+            const d = deviation(b.X - a.X, b.Y - a.Y, upright)
+            total += line.Weight * num.Min(d * d, 100.0)
+        }
+        i += 1
+    }
+    total + rules.Lambda * (p.Vertical * p.Vertical + p.Horizontal * p.Horizontal) * 1000.0
+}
+
+/// Which of the three turns is being searched.
+enum turnAxis {
+    Vertical
+    Horizontal
+    Rotate
+}
+
+methods turnAxis {
+    fn put(self, p Perspective, x f64) Perspective {
+        match self {
+            Vertical: tilted(x, p.Horizontal, p.Rotate)
+            Horizontal: tilted(p.Vertical, x, p.Rotate)
+            Rotate: tilted(p.Vertical, p.Horizontal, x)
+        }
+    }
+
+    fn reach(self) f64 {
+        match self {
+            Rotate: 10.0
+            _: 1.0
+        }
+    }
+}
+
+fn searchTurn(lines Segments, kinds num.Ints, rules costRules, p Perspective, axis turnAxis) f64 {
+    const reach = axis.reach()
+    var best = 0.0
+    var least = lineCost(lines, kinds, rules, axis.put(p, 0.0))
+    var i = 0
+    while i <= 40 {
+        const x = 2.0 * reach * num.Real(i) / 40.0 - reach
+        const cost = lineCost(lines, kinds, rules, axis.put(p, x))
+        if cost < least {
+            least = cost
+            best = x
+        }
+        i += 1
+    }
+    var span = 2.0 * reach / 40.0
+    var round = 0
+    while round < 3 {
+        const from = best - span
+        i = 0
+        while i <= 20 {
+            const x = from + 2.0 * span * num.Real(i) / 20.0
+            const cost = lineCost(lines, kinds, rules, axis.put(p, x))
+            if cost < least {
+                least = cost
+                best = x
+            }
+            i += 1
+        }
+        span = span / 10.0
+        round += 1
+    }
+    best
+}
+
+/// Finds the turns that make the lines of a photo straight; the mode is
+/// level, vertical, full, auto or guided.
+fn SolveUpright(image imaging.FloatImage, mode String) Perspective {
+    const all = DetectSegments(image)
+    var kept = col.NewVec<Segment>()
+    var flags = num.NewNumbers()
+    var nv = 0
+    var nh = 0
+    var i = 0
+    while i < all.Len() {
+        const line = all.At(i)
+        const upright = num.Abs(deviation(line.X1 - line.X0, line.Y1 - line.Y0, true)) < 25.0
+        const flat = num.Abs(deviation(line.X1 - line.X0, line.Y1 - line.Y0, false)) < 25.0
+        if upright || flat {
+            kept.Push(line)
+            flags.Push(if upright { 1.0 } else { 0.0 })
+            if upright { nv += 1 } else { nh += 1 }
+        }
+        i += 1
+    }
+    var p = tilted(0.0, 0.0, 0.0)
+    if kept.Len() == 0 return p
+    var kinds = num.NewInts(kept.Len())
+    i = 0
+    while i < kept.Len() {
+        kinds.Set(i, num.Int(flags.At(i)))
+        i += 1
+    }
+    const lines = Segments { Items = kept W = all.W H = all.H }
+    if mode == "level" {
+        const level = costRules { Vertical = nv > 0 Horizontal = nh > 0 Lambda = 0.0 }
+        p = turnAxis.Rotate.put(p, searchTurn(lines, kinds, level, p, .Rotate))
+        return limited(p)
+    }
+    if mode == "vertical" {
+        const first = costRules { Vertical = nv > 0 Horizontal = false Lambda = 0.0 }
+        const second = costRules { Vertical = nv > 0 Horizontal = nh > 0 && nv < 2 Lambda = 0.0 }
+        i = 0
+        while i < 5 {
+            p = turnAxis.Vertical.put(p, searchTurn(lines, kinds, first, p, .Vertical))
+            p = turnAxis.Rotate.put(p, searchTurn(lines, kinds, second, p, .Rotate))
+            i += 1
+        }
+        return limited(p)
+    }
+    const rules = costRules { Vertical = nv > 0 Horizontal = nh > 0 Lambda = if mode == "auto" { 0.02 } else { 0.0 } }
+    i = 0
+    while i < 6 {
+        p = turnAxis.Vertical.put(p, searchTurn(lines, kinds, rules, p, .Vertical))
+        if mode == "full" || nh >= 2 { p = turnAxis.Horizontal.put(p, searchTurn(lines, kinds, rules, p, .Horizontal)) }
+        p = turnAxis.Rotate.put(p, searchTurn(lines, kinds, rules, p, .Rotate))
+        i += 1
+    }
+    limited(p)
+}
+
+fn limited(p Perspective) Perspective {
+    tilted(num.Clamp(p.Vertical, -1.0, 1.0), num.Clamp(p.Horizontal, -1.0, 1.0), num.Clamp(p.Rotate, -10.0, 10.0))
+}

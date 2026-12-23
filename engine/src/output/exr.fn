@@ -1,0 +1,391 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+import texts
+
+/// How the lines of an OpenEXR file are packed: 0 plain, 2 one line at a
+/// time, 3 sixteen lines at a time.
+fn ExrPlain() i32 { 0 }
+
+fn ExrZipLine() i32 { 2 }
+
+fn ExrZip() i32 { 3 }
+
+/// Returns the half precision bits closest to a number.
+fn FloatToHalf(value f64) i32 {
+    const f = bitsFromFloat(value)
+    const sign = num.IntOf(f / 65536) & 32768
+    const power = num.IntOf(f / 8388608) & 255
+    const rest = num.IntOf(f % 8388608)
+    if power == 255 return sign + 31744 + if rest != 0 { 512 } else { 0 }
+    const exponent = power - 112
+    if exponent >= 31 return sign + 31744
+    if exponent < -10 return sign
+    if exponent <= 0 {
+        const full = rest + 8388608
+        const half = 1 << (13 - exponent)
+        return sign + full / (half * 2) + (full / half & 1)
+    }
+    sign + exponent * 1024 + rest / 8192 + (rest / 4096 & 1)
+}
+
+fn putCText(&out num.Octets, value String) void {
+    out.AppendText(value)
+    out.Push(0)
+}
+
+fn putReal(&out num.Octets, value f64) void {
+    pushLe32(&out, bitsFromFloat(value))
+}
+
+fn putAttribute(&out num.Octets, name String, kind String, value num.Octets) void {
+    putCText(&out, name)
+    putCText(&out, kind)
+    pushLe32(&out, wide(value.Len()))
+    appendOctets(&out, value)
+}
+
+/// Splits the bytes of samples apart and packs them.
+fn exrPack(raw num.Octets) num.Octets {
+    const n = raw.Len()
+    var mixed = num.NewOctets(n)
+    var i = 0
+    while i < n {
+        mixed.Set(if i % 2 == 0 { i / 2 } else { (n + 1) / 2 + i / 2 }, raw.At(i))
+        i += 1
+    }
+    i = n - 1
+    while i > 0 {
+        mixed.Set(i, (mixed.At(i) - mixed.At(i - 1) + 384) & 255)
+        i -= 1
+    }
+    Deflate(mixed, 15, 6)
+}
+
+fn exrUnpack(packed num.Octets, expected i32) Result<num.Octets, PhotoError> {
+    const found = Inflate(packed, 15) else { return .Err(.Invalid("Damaged ZIP block")) }
+    var mixed = found
+    const n = mixed.Len()
+    if n != expected return .Err(.Invalid("Damaged ZIP block"))
+    var i = 1
+    while i < n {
+        mixed.Set(i, (mixed.At(i - 1) + mixed.At(i) + 128) & 255)
+        i += 1
+    }
+    var raw = num.NewOctets(n)
+    i = 0
+    while i < n {
+        raw.Set(i, mixed.At(if i % 2 == 0 { i / 2 } else { (n + 1) / 2 + i / 2 }))
+        i += 1
+    }
+    .Ok(raw)
+}
+
+/// Lists which number of a pixel each channel of a file holds; the names
+/// go in alphabetical order.
+fn exrChannels(alpha bool) texts.List {
+    if alpha return listOf(["A", "B", "G", "R"])
+    listOf(["B", "G", "R"])
+}
+
+fn exrHeader(image imaging.FloatImage, names texts.List, half bool, compression i32, primaries Option<imaging.Primaries>) num.Octets {
+    var out = num.NewOctets(0)
+    pushLe32(&out, 20000630)
+    pushLe32(&out, 2)
+    var channels = num.NewOctets(0)
+    var i = 0
+    while i < names.Len() {
+        putCText(&channels, names.At(i))
+        pushLe32(&channels, if half { 1 } else { 2 })
+        pushLe32(&channels, 0)
+        pushLe32(&channels, 1)
+        pushLe32(&channels, 1)
+        i += 1
+    }
+    channels.Push(0)
+    putAttribute(&out, "channels", "chlist", channels)
+    putAttribute(&out, "compression", "compression", octetsOfInts([compression]))
+    var box = num.NewOctets(0)
+    pushLe32(&box, 0)
+    pushLe32(&box, 0)
+    pushLe32(&box, wide(image.Width - 1))
+    pushLe32(&box, wide(image.Height - 1))
+    putAttribute(&out, "dataWindow", "box2i", box)
+    putAttribute(&out, "displayWindow", "box2i", box)
+    putAttribute(&out, "lineOrder", "lineOrder", octetsOfInts([0]))
+    var one = num.NewOctets(0)
+    putReal(&one, 1.0)
+    putAttribute(&out, "pixelAspectRatio", "float", one)
+    var centre = num.NewOctets(0)
+    putReal(&centre, 0.0)
+    putReal(&centre, 0.0)
+    putAttribute(&out, "screenWindowCenter", "v2f", centre)
+    putAttribute(&out, "screenWindowWidth", "float", one)
+    match primaries {
+        Some(p): {
+            var chroma = num.NewOctets(0)
+            for value in [p.Rx, p.Ry, p.Gx, p.Gy, p.Bx, p.By, p.Wx, p.Wy] {
+                putReal(&chroma, value)
+            }
+            putAttribute(&out, "chromaticities", "chromaticities", chroma)
+        }
+        None: {}
+    }
+    putAttribute(&out, "software", "string", octetsOfText("Singularity Photos"))
+    out.Push(0)
+    out
+}
+
+fn exrLines(image imaging.FloatImage, from i32, to i32, channels i32, half bool) num.Octets {
+    var out = num.NewOctets(0)
+    var y = from
+    while y < to {
+        var k = 0
+        while k < channels {
+            const c = channels - 1 - k
+            var x = 0
+            while x < image.Width {
+                const v = image.Data.At(image.Offset(x, y) + c)
+                if half { pushLe16(&out, FloatToHalf(v)) } else { putReal(&out, v) }
+                x += 1
+            }
+            k += 1
+        }
+        y += 1
+    }
+    out
+}
+
+/// Writes an image as an OpenEXR file with half or full precision.
+fn WriteExr(image imaging.FloatImage, path String, half bool, compression i32, primaries Option<imaging.Primaries>) Result<void, PhotoError> {
+    const names = exrChannels(!image.IsOpaque())
+    const lines = if compression == ExrZip() { 16 } else { 1 }
+    const chunks = (image.Height + lines - 1) / lines
+    var out = exrHeader(image, names, half, compression, primaries)
+    var blocks = num.NewOctets(0)
+    const start = out.Len() + chunks * 8
+    var c = 0
+    while c < chunks {
+        const y = c * lines
+        const raw = exrLines(image, y, num.MinInt(image.Height, y + lines), names.Len(), half)
+        const packed = if compression == ExrPlain() { num.NewOctets(0) } else { exrPack(raw) }
+        const small = packed.Len() > 0 && packed.Len() < raw.Len()
+        pushLe32(&out, wide(start + blocks.Len()))
+        pushLe32(&out, 0)
+        pushLe32(&blocks, wide(y))
+        pushLe32(&blocks, wide(if small { packed.Len() } else { raw.Len() }))
+        appendOctets(&blocks, if small { packed } else { raw })
+        c += 1
+    }
+    appendOctets(&out, blocks)
+    WriteFile(path, out)
+}
+
+/// An OpenEXR picture and the colours it is written in.
+struct ExrImage {
+    Image imaging.FloatImage
+    Primaries imaging.Primaries
+    HasChromaticities bool
+}
+
+fn IsExr(head num.Octets) bool {
+    head.Len() >= 4 && head.At(0) == 118 && head.At(1) == 47 && head.At(2) == 49 && head.At(3) == 1
+}
+
+/// What the header of an OpenEXR file says.
+struct exrHead {
+    Names texts.List
+    Kinds num.Ints
+    Compression i32
+    X i32
+    Y i32
+    W i32
+    H i32
+    Primaries imaging.Primaries
+    HasPrimaries bool
+    End i32
+}
+
+fn exrText(data num.Octets, at i32) Option<String> {
+    var end = at
+    while end < data.Len() && data.At(end) != 0 {
+        end += 1
+    }
+    if end >= data.Len() return .None
+    .Some(OctetsText(data, at, end))
+}
+
+fn signedAt(data num.Octets, at i32) i32 {
+    num.IntOfWrapping(le32(data, at))
+}
+
+fn readExrHead(data num.Octets) Result<exrHead, PhotoError> {
+    var head = exrHead {
+        Names = texts.NewList()
+        Kinds = num.NewInts(256)
+        Compression = 0
+        X = 0
+        Y = 0
+        W = 0
+        H = 0
+        Primaries = imaging.Rec709()
+        HasPrimaries = false
+        End = 0
+    }
+    var at = 8
+    while true {
+        const name = exrText(data, at) else { return .Err(.Invalid("Truncated header")) }
+        at += Size(name) + 1
+        if name == "" { break }
+        const kind = exrText(data, at) else { return .Err(.Invalid("Truncated header")) }
+        at += Size(kind) + 1
+        if at + 4 > data.Len() return .Err(.Invalid("Truncated file"))
+        const size = le32(data, at)
+        at += 4
+        if wide(at) + size > wide(data.Len()) return .Err(.Invalid("Truncated header"))
+        const end = at + num.IntOf(size)
+        readExrValue(data, name, kind, at, end, &head)
+        at = end
+    }
+    head.End = at
+    .Ok(head)
+}
+
+fn readExrValue(data num.Octets, name String, kind String, at i32, end i32, &head exrHead) void {
+    if kind == "chlist" {
+        var p = at
+        while p < end && data.At(p) != 0 && head.Names.Len() < 256 {
+            const channel = exrText(data, p) else { return }
+            p += Size(channel) + 1
+            if p + 16 > end return
+            head.Kinds.Set(head.Names.Len(), num.IntOf(le32(data, p)))
+            head.Names.Append($channel)
+            p += 16
+        }
+        return
+    }
+    if name == "compression" && end > at { head.Compression = data.At(at) }
+    if name == "dataWindow" && end - at >= 16 {
+        head.X = signedAt(data, at)
+        head.Y = signedAt(data, at + 4)
+        head.W = signedAt(data, at + 8) - head.X + 1
+        head.H = signedAt(data, at + 12) - head.Y + 1
+    }
+    if name == "chromaticities" && end - at >= 32 {
+        var c = num.NewNumbers()
+        var i = 0
+        while i < 8 {
+            c.Push(floatFromBits(le32(data, at + i * 4)))
+            i += 1
+        }
+        head.Primaries = imaging.Primaries { Rx = c.At(0) Ry = c.At(1) Gx = c.At(2) Gy = c.At(3) Bx = c.At(4) By = c.At(5) Wx = c.At(6) Wy = c.At(7) }
+        head.HasPrimaries = true
+    }
+}
+
+fn exrTarget(name String, gray bool) i32 {
+    if name == "R" return 0
+    if name == "G" return 1
+    if name == "B" return 2
+    if name == "A" return 3
+    if name == "Y" && gray return 4
+    -1
+}
+
+/// Reads an OpenEXR file made of plain or zipped lines.
+fn ReadExr(path String) Result<ExrImage, PhotoError> {
+    const data = ReadFile(path) else error { return .Err(error) }
+    if !IsExr(data) || data.Len() < 8 return .Err(.Invalid("Not an OpenEXR file"))
+    if (data.At(5) & 26) != 0 return .Err(.Unsupported(gio.Gettext("Tiled, deep or multi-part OpenEXR files are not supported")))
+    const head = readExrHead(data) else error { return .Err(error) }
+    if head.Compression != ExrPlain() && head.Compression != ExrZipLine() && head.Compression != ExrZip() {
+        return .Err(.Unsupported(gio.Gettext("This OpenEXR compression is not supported")))
+    }
+    if head.W <= 0 || head.H <= 0 || head.W > 65535 || head.H > 65535 return .Err(.Invalid("Bad data window"))
+    const gray = !head.Names.Contains("R") && !head.Names.Contains("G") && !head.Names.Contains("B")
+    var targets = num.NewInts(num.MaxInt(1, head.Names.Len()))
+    var row = 0
+    var k = 0
+    while k < head.Names.Len() {
+        targets.Set(k, exrTarget(head.Names.At(k), gray))
+        row += head.W * if head.Kinds.At(k) == 1 { 2 } else { 4 }
+        k += 1
+    }
+    var image = imaging.FilledImage(head.W, head.H, imaging.Rgba { R = 0.0 G = 0.0 B = 0.0 A = 1.0 })
+    const lines = if head.Compression == ExrZip() { 16 } else { 1 }
+    var c = 0
+    while c < (head.H + lines - 1) / lines {
+        const slot = head.End + c * 8
+        if slot + 8 > data.Len() || le32(data, slot + 4) != 0 || le32(data, slot) + 8 > wide(data.Len()) return .Err(.Invalid("Truncated file"))
+        const at = num.IntOf(le32(data, slot))
+        const y = signedAt(data, at) - head.Y
+        const size = le32(data, at + 4)
+        if wide(at) + 8 + size > wide(data.Len()) return .Err(.Invalid("Truncated block"))
+        const rows = num.MinInt(lines, head.H - y)
+        if y < 0 || rows <= 0 return .Err(.Invalid("Truncated block"))
+        const part = data.Slice(at + 8, num.IntOf(size))
+        if part.Len() < rows * row {
+            const plain = exrUnpack(part, rows * row) else error { return .Err(error) }
+            putExrRows(&image, plain, head, targets, y, rows)
+        } else {
+            putExrRows(&image, part, head, targets, y, rows)
+        }
+        c += 1
+    }
+    .Ok(ExrImage { Image = image Primaries = head.Primaries HasChromaticities = head.HasPrimaries })
+}
+
+fn putExrRows(&image imaging.FloatImage, block num.Octets, head exrHead, targets num.Ints, from i32, rows i32) void {
+    var p = 0
+    var y = from
+    while y < from + rows {
+        var k = 0
+        while k < head.Names.Len() {
+            const kind = head.Kinds.At(k)
+            const target = targets.At(k)
+            var x = 0
+            while x < head.W {
+                var v = 0.0
+                if kind == 1 {
+                    v = HalfToFloat(le16(block, p))
+                    p += 2
+                } else {
+                    const bits = le32(block, p)
+                    v = if kind == 2 { floatFromBits(bits) } else { num.Real(num.IntOf(bits / 65536)) * 65536.0 + num.Real(num.IntOf(bits % 65536)) }
+                    p += 4
+                }
+                const o = image.Offset(x, y)
+                if target >= 0 && target < 4 { image.Data.Set(o + target, v) }
+                if target == 4 {
+                    image.Data.Set(o, v)
+                    image.Data.Set(o + 1, v)
+                    image.Data.Set(o + 2, v)
+                }
+                x += 1
+            }
+            k += 1
+        }
+        y += 1
+    }
+}
+
+fn exrHandles(name String, head num.Octets) bool {
+    IsExr(head) || text.EndsWith(name, ".exr")
+}
+
+fn decodeExrPhoto(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    const source = ReadExr(path) else error { return .Err(error) }
+    var image = if maxSide > 0 { source.Image.ScaledToFit(maxSide) } else { source.Image.Copy() }
+    imaging.Matrix3ApplyImage(imaging.PrimariesConversion(source.Primaries, WorkingPrimaries()), &image)
+    var photo = NewDecodedPhoto($image)
+    photo.FullWidth = source.Image.Width
+    photo.FullHeight = source.Image.Height
+    photo.Format = "exr"
+    photo.Meta = ReadMetadata(path)
+    photo.Meta.Width = photo.FullWidth
+    photo.Meta.Height = photo.FullHeight
+    .Ok(photo)
+}

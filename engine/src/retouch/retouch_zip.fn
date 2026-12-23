@@ -1,0 +1,150 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import texts
+
+struct zipEntry implements col.Cloner<zipEntry> {
+    Method i32
+    Packed i64
+    Size i64
+    Offset i64
+
+    fn Clone(self) zipEntry { zipEntry { Method = self.Method Packed = self.Packed Size = self.Size Offset = self.Offset } }
+}
+
+/// The files of a zip archive held in memory.
+struct RetouchZipReader {
+    data num.Octets
+    entries col.Map<zipEntry>
+
+    fn Has(self, name String) bool { self.entries.Has(name) }
+
+    fn Names(self) texts.List {
+        var out = texts.NewList()
+        self.entries.Each(fn(name String, _entry zipEntry) void capture(&out) { out.Append(name + "") })
+        out
+    }
+
+    fn Read(self, name String) Result<num.Octets, PhotoError> {
+        var found Option<zipEntry> = .None
+        discard self.entries.Visit(name, fn(entry zipEntry) void capture(&found) { found = .Some(entry) })
+        const e = found else { return .Err(.Invalid(Printf1("Missing entry %s", name))) }
+        const length = wide(self.data.Len())
+        if e.Offset + 30 > length return .Err(.Invalid("Broken zip entry"))
+        const p = num.IntOf(e.Offset)
+        if le32(self.data, p) != 67324752 return .Err(.Invalid("Broken zip entry"))
+        const first = p + 30 + le16(self.data, p + 26) + le16(self.data, p + 28)
+        if wide(first) + e.Packed > length return .Err(.Invalid("Truncated zip entry"))
+        if e.Size > 1073741824 return .Err(.Unsupported("The zip entry is too large"))
+        const stored = self.data.Slice(first, num.IntOf(e.Packed))
+        if e.Method == 0 return .Ok(stored)
+        if e.Method != 8 return .Err(.Unsupported("Unsupported zip compression"))
+        const plain = Inflate(stored, -15) else { return .Err(.Invalid("Broken zip entry")) }
+        .Ok(plain)
+    }
+
+    fn ReadText(self, name String) Result<String, PhotoError> {
+        const data = self.Read(name) else error { return .Err(error) }
+        .Ok(OctetsText(data, 0, data.Len()))
+    }
+}
+
+fn OpenZip(data num.Octets) Result<RetouchZipReader, PhotoError> {
+    var end = data.Len() - 22
+    const least = num.MaxInt(0, data.Len() - 65557)
+    while end >= least && le32(data, end) != 101010256 {
+        end -= 1
+    }
+    if end < least return .Err(.Invalid("Not a zip archive"))
+    const count = le16(data, end + 10)
+    const length = wide(data.Len())
+    const start = le32(data, end + 16)
+    if start > length return .Err(.Invalid("Broken zip directory"))
+    var entries = col.NewMap<zipEntry>()
+    var p = num.IntOf(start)
+    var i = 0
+    while i < count {
+        if wide(p) + 46 > length || le32(data, p) != 33639248 return .Err(.Invalid("Broken zip directory"))
+        const nameLength = le16(data, p + 28)
+        if p + 46 + nameLength > data.Len() return .Err(.Invalid("Broken zip directory"))
+        const entry = zipEntry { Method = le16(data, p + 10) Packed = le32(data, p + 20) Size = le32(data, p + 24) Offset = le32(data, p + 42) }
+        entries.Set(OctetsText(data, p + 46, p + 46 + nameLength), entry)
+        const step = 46 + nameLength + le16(data, p + 30) + le16(data, p + 32)
+        p += step
+        i += 1
+    }
+    .Ok(RetouchZipReader { data = data.Share() entries = entries })
+}
+
+/// Builds a zip archive in memory.
+struct RetouchZipWriter {
+    body num.Octets
+    directory num.Octets
+    count i32
+
+    fn Add(&self, name String, content num.Octets, compress bool) void {
+        const checksum = Crc32(content)
+        var stored = content.Share()
+        var method = 0
+        if compress && content.Len() > 64 {
+            const packed = Deflate(content, -15, 6)
+            if packed.Len() > 0 && packed.Len() < content.Len() {
+                stored = packed
+                method = 8
+            }
+        }
+        const offset = self.body.Len()
+        pushLe32(&self.body, 67324752)
+        describeEntry(&self.body, name, method, checksum, stored.Len(), content.Len())
+        self.body.AppendText(name)
+        appendOctets(&self.body, stored)
+        pushLe32(&self.directory, 33639248)
+        pushLe16(&self.directory, 20)
+        describeEntry(&self.directory, name, method, checksum, stored.Len(), content.Len())
+        pushLe16(&self.directory, 0)
+        pushLe16(&self.directory, 0)
+        pushLe16(&self.directory, 0)
+        pushLe32(&self.directory, 0)
+        pushLe32(&self.directory, wide(offset))
+        self.directory.AppendText(name)
+        self.count += 1
+    }
+
+    fn AddText(&self, name String, content String, compress bool) void {
+        self.Add(name, octetsOfText(content), compress)
+    }
+
+    fn Finish(&self) num.Octets {
+        const start = self.body.Len()
+        const listing = self.directory.Share()
+        const count = self.count
+        appendOctets(&self.body, listing)
+        pushLe32(&self.body, 101010256)
+        pushLe16(&self.body, 0)
+        pushLe16(&self.body, 0)
+        pushLe16(&self.body, count)
+        pushLe16(&self.body, count)
+        pushLe32(&self.body, wide(listing.Len()))
+        pushLe32(&self.body, wide(start))
+        pushLe16(&self.body, 0)
+        self.body.Share()
+    }
+}
+
+fn describeEntry(&out num.Octets, name String, method i32, checksum i64, packed i32, size i32) void {
+    pushLe16(&out, 20)
+    pushLe16(&out, 2048)
+    pushLe16(&out, method)
+    pushLe16(&out, 0)
+    pushLe16(&out, 33)
+    pushLe32(&out, checksum)
+    pushLe32(&out, wide(packed))
+    pushLe32(&out, wide(size))
+    pushLe16(&out, Size(name))
+    pushLe16(&out, 0)
+}
+
+fn NewZipWriter() RetouchZipWriter {
+    RetouchZipWriter { body = num.NewOctets(0) directory = num.NewOctets(0) count = 0 }
+}

@@ -1,0 +1,299 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sit.gio as gio
+
+/// One field of a TIFF directory, already checked to lie inside the file.
+struct TiffEntry {
+    Tag i32
+    Kind i32
+    Count i32
+    DataOffset i32
+
+    /// Returns the bytes one value of this kind takes.
+    fn UnitSize(self) i32 {
+        const kind = self.Kind
+        if kind == 3 || kind == 8 return 2
+        if kind == 4 || kind == 9 || kind == 11 || kind == 13 return 4
+        if kind == 5 || kind == 10 || kind == 12 return 8
+        1
+    }
+}
+
+/// A directory of a TIFF file, found by its place in the file.
+struct TiffIfd implements col.Cloner<TiffIfd> {
+    Offset i64
+    Count i32
+    NextOffset i64
+
+    fn Clone(self) TiffIfd {
+        TiffIfd { Offset = self.Offset Count = self.Count NextOffset = self.NextOffset }
+    }
+}
+
+/// Reads the directories and fields of a TIFF stream held in memory.
+struct TiffReader {
+    Data num.Octets
+    Little bool
+    BaseOffset i32
+    FirstIfd i64
+
+    fn InRange(self, pos i64, length i64) bool {
+        pos >= 0 && length >= 0 && pos + length <= wide(self.Data.Len())
+    }
+
+    /// Reads a 16 bit value, or 0 outside the file.
+    fn U16(self, pos i64) i32 {
+        if !self.InRange(pos, 2) return 0
+        const at = num.IntOf(pos)
+        if self.Little return le16(self.Data, at)
+        be16(self.Data, at)
+    }
+
+    /// Reads a 32 bit value, or 0 outside the file.
+    fn U32(self, pos i64) i64 {
+        if !self.InRange(pos, 4) return 0
+        const at = num.IntOf(pos)
+        if self.Little return le32(self.Data, at)
+        be32(self.Data, at)
+    }
+
+    fn F32(self, pos i64) f64 {
+        floatFromBits(self.U32(pos))
+    }
+
+    fn F64(self, pos i64) f64 {
+        const first = num.WideOf(self.U32(pos))
+        const second = num.WideOf(self.U32(pos + 4))
+        if self.Little return doubleFromBits((second << 32) | first)
+        doubleFromBits((first << 32) | second)
+    }
+
+    /// Reads the directory at an offset from the start of the stream.
+    fn ReadIfd(self, offset i64) Option<TiffIfd> {
+        const pos = wide(self.BaseOffset) + offset
+        if offset == 0 || !self.InRange(pos, 2) return .None
+        const n = self.U16(pos)
+        if !self.InRange(pos + 2, wide(n) * 12) return .None
+        .Some(TiffIfd {
+            Offset = offset
+            Count = n
+            NextOffset = self.U32(pos + 2 + wide(n) * 12)
+        })
+    }
+
+    fn entryAt(self, ifd TiffIfd, index i32) Option<TiffEntry> {
+        const e = wide(self.BaseOffset) + ifd.Offset + 2 + wide(index) * 12
+        const count = self.U32(e + 4)
+        const kind = self.U16(e + 2)
+        const probe = TiffEntry { Tag = self.U16(e) Kind = kind Count = 0 DataOffset = 0 }
+        const total = count * wide(probe.UnitSize())
+        const at = self.entryData(e, total)
+        if !self.InRange(at, total) return .None
+        .Some(TiffEntry { Tag = probe.Tag Kind = kind Count = num.IntOf(count) DataOffset = num.IntOf(at) })
+    }
+
+    fn entryData(self, e i64, total i64) i64 {
+        if total <= 4 return e + 8
+        wide(self.BaseOffset) + self.U32(e + 8)
+    }
+
+    /// Finds a field by its tag; the last one wins when a tag repeats.
+    fn Entry(self, ifd TiffIfd, tag i32) Option<TiffEntry> {
+        var i = ifd.Count - 1
+        const base = wide(self.BaseOffset) + ifd.Offset + 2
+        while i >= 0 {
+            if self.U16(base + wide(i) * 12) == tag {
+                match self.entryAt(ifd, i) {
+                    Some(found): { return .Some(found) }
+                    None: {}
+                }
+            }
+            i -= 1
+        }
+        .None
+    }
+
+    fn Has(self, ifd TiffIfd, tag i32) bool {
+        const found = self.Entry(ifd, tag) else { return false }
+        found.Tag == tag
+    }
+
+    /// Lists the linked main directories.
+    fn Chain(self) col.Vec<TiffIfd> {
+        var list = col.NewVec<TiffIfd>()
+        var offset = self.FirstIfd
+        var guard = 0
+        while offset != 0 && guard < 64 {
+            guard += 1
+            const ifd = self.ReadIfd(offset) else { break }
+            offset = ifd.NextOffset
+            list.Push($ifd)
+        }
+        list
+    }
+
+    /// Lists every directory, the nested ones included.
+    fn AllIfds(self) col.Vec<TiffIfd> {
+        var list = col.NewVec<TiffIfd>()
+        const chain = self.Chain()
+        var i = 0
+        while i < chain.Len() {
+            self.collect(col.At(chain, i), &list, 0)
+            i += 1
+        }
+        list
+    }
+
+    fn collect(self, ifd TiffIfd, &list col.Vec<TiffIfd>, depth i32) void {
+        if depth > 4 || hasIfd(list, ifd.Offset) return
+        list.Push(ifd.Clone())
+        const e = self.Entry(ifd, 330) else { return }
+        var i = 0
+        while i < e.Count {
+            match self.ReadIfd(self.UintAt(e, i)) {
+                Some(sub): { self.collect(sub, &list, depth + 1) }
+                None: {}
+            }
+            i += 1
+        }
+    }
+
+    /// Reads one value of a field as a whole number.
+    fn UintAt(self, e TiffEntry, index i32) i64 {
+        if index < 0 || index >= e.Count return 0
+        const at = e.DataOffset + index * e.UnitSize()
+        const p = wide(at)
+        if e.Kind == 1 || e.Kind == 7 return wide(self.Data.At(at))
+        if e.Kind == 6 return signExtend(wide(self.Data.At(at)), 128, 4294967040)
+        if e.Kind == 3 return wide(self.U16(p))
+        if e.Kind == 8 return signExtend(wide(self.U16(p)), 32768, 4294901760)
+        self.U32(p)
+    }
+
+    /// Reads one value of a field as a real number.
+    fn DoubleAt(self, e TiffEntry, index i32) f64 {
+        if index < 0 || index >= e.Count return 0.0
+        const at = e.DataOffset + index * e.UnitSize()
+        const p = wide(at)
+        if e.Kind == 5 return ratio(self.U32(p), self.U32(p + 4))
+        if e.Kind == 10 return ratio(signed32(self.U32(p)), signed32(self.U32(p + 4)))
+        if e.Kind == 11 return self.F32(p)
+        if e.Kind == 12 return self.F64(p)
+        if e.Kind == 8 return num.Real(signed16(self.U16(p)))
+        if e.Kind == 9 return realOf(signed32(self.U32(p)))
+        if e.Kind == 6 return num.Real(signed8(self.Data.At(at)))
+        realOf(self.UintAt(e, index))
+    }
+
+    fn GetUint(self, ifd TiffIfd, tag i32, fallback i64, index i32) i64 {
+        const e = self.Entry(ifd, tag) else { return fallback }
+        if index >= e.Count return fallback
+        self.UintAt(e, index)
+    }
+
+    fn GetDouble(self, ifd TiffIfd, tag i32, fallback f64, index i32) f64 {
+        const e = self.Entry(ifd, tag) else { return fallback }
+        if index >= e.Count return fallback
+        self.DoubleAt(e, index)
+    }
+
+    fn GetDoubles(self, ifd TiffIfd, tag i32) num.Numbers {
+        var list = num.NewNumbers()
+        const e = self.Entry(ifd, tag) else { return list }
+        var i = 0
+        while i < e.Count {
+            list.Push(self.DoubleAt(e, i))
+            i += 1
+        }
+        list
+    }
+
+    /// Reads the whole numbers of a field; every 32 bit value is exact.
+    fn GetUints(self, ifd TiffIfd, tag i32) num.Numbers {
+        var list = num.NewNumbers()
+        const e = self.Entry(ifd, tag) else { return list }
+        var i = 0
+        while i < e.Count {
+            list.Push(realOf(self.UintAt(e, i)))
+            i += 1
+        }
+        list
+    }
+
+    fn GetString(self, ifd TiffIfd, tag i32) String {
+        const e = self.Entry(ifd, tag) else { return "" }
+        gio.StrStrip(OctetsText(self.Data, e.DataOffset, e.DataOffset + e.Count))
+    }
+
+    fn GetBytes(self, ifd TiffIfd, tag i32) num.Octets {
+        const e = self.Entry(ifd, tag) else { return num.NewOctets(0) }
+        self.Data.Slice(e.DataOffset, e.Count * e.UnitSize())
+    }
+}
+
+fn hasIfd(list col.Vec<TiffIfd>, offset i64) bool {
+    var found = false
+    list.Each(fn(index i32, ifd TiffIfd) void capture(&found, offset) {
+        discard index
+        if ifd.Offset == offset { found = true }
+    })
+    found
+}
+
+fn signExtend(value i64, limit i64, high i64) i64 {
+    if value >= limit return value + high
+    value
+}
+
+fn signed32(value i64) i64 {
+    if value >= 2147483648 return value - 4294967296
+    value
+}
+
+fn signed16(value i32) i32 {
+    if value >= 32768 return value - 65536
+    value
+}
+
+fn signed8(value i32) i32 {
+    if value >= 128 return value - 256
+    value
+}
+
+fn realOf(value i64) f64 {
+    const exact = f64.From(value) else { return num.Real(num.IntOf(value >> 22)) * 4194304.0 }
+    exact
+}
+
+fn ratio(top i64, bottom i64) f64 {
+    if bottom == 0 return 0.0
+    realOf(top) / realOf(bottom)
+}
+
+fn notTiff() PhotoError {
+    .Invalid("Not a TIFF stream")
+}
+
+/// Opens a TIFF stream that starts at an offset of the given bytes.
+fn NewTiffReader($data num.Octets, base i32) Result<TiffReader, PhotoError> {
+    if data.Len() < base + 8 return .Err(notTiff())
+    const a = data.At(base)
+    const b = data.At(base + 1)
+    const little = a == 73 && b == 73
+    if !little && !(a == 77 && b == 77) return .Err(notTiff())
+    var reader = TiffReader { Data = data Little = little BaseOffset = base FirstIfd = 0 }
+    const magic = reader.U16(wide(base + 2))
+    if magic != 42 && magic != 17234 && magic != 20306 && magic != 21330 && magic != 85 return .Err(notTiff())
+    reader.FirstIfd = reader.U32(wide(base + 4))
+    .Ok(reader)
+}
+
+/// Opens a TIFF file.
+fn TiffReaderFromFile(path String) Result<TiffReader, PhotoError> {
+    match ReadFile(path) {
+        Ok(data): NewTiffReader($data, 0)
+        Err(error): .Err(error)
+    }
+}

@@ -1,0 +1,877 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+
+fn featurePatch() i32 { 15 }
+
+/// Points of a photo that can be found again in another, sixteen words of 16 bits each.
+struct PanoFeatures {
+    Points num.Numbers
+    Words num.Ints
+    Count i32
+
+    fn Share(self) PanoFeatures {
+        PanoFeatures { Points = self.Points.Share() Words = self.Words.Share() Count = self.Count }
+    }
+}
+
+fn briefPairs() num.Ints {
+    const patch = featurePatch()
+    var pairs = num.NewInts(1024)
+    var rng i64 = 19088743
+    var i = 0
+    while i < 1024 {
+        var v = patch
+        while v > patch - 2 || v < 2 - patch {
+            rng = spin(rng, 2654435769)
+            const u1 = num.Real(num.IntOf(rng % 65536)) / 65536.0 + 0.000001
+            const u2 = num.Real(num.IntOf(rng / 65536)) / 65536.0
+            v = num.RoundInt(num.Sqrt(-2.0 * num.Log(u1)) * num.Cos(2.0 * num.Pi() * u2) * num.Real(patch) / 2.5)
+        }
+        pairs.Set(i, v)
+        i += 1
+    }
+    pairs
+}
+
+fn cornerStrength(plane num.Floats, w i32, h i32) num.Floats {
+    const slopes = SobelSlopes(plane, w, h)
+    const n = w * h
+    var xx = num.NewFloats(n)
+    var yy = num.NewFloats(n)
+    var xy = num.NewFloats(n)
+    var i = 0
+    while i < n {
+        const x = slopes.X.At(i)
+        const y = slopes.Y.At(i)
+        xx.Set(i, x * x)
+        yy.Set(i, y * y)
+        xy.Set(i, x * y)
+        i += 1
+    }
+    const a = imaging.GaussianPlane(xx, w, h, 1.5)
+    const b = imaging.GaussianPlane(yy, w, h, 1.5)
+    const c = imaging.GaussianPlane(xy, w, h, 1.5)
+    var out = num.NewFloats(n)
+    i = 0
+    while i < n {
+        const trace = a.At(i) + b.At(i)
+        out.Set(i, a.At(i) * b.At(i) - c.At(i) * c.At(i) - 0.04 * trace * trace)
+        i += 1
+    }
+    out
+}
+
+/// Lists the strongest corners of one cell of a photo, strongest first.
+fn cellPeaks(strength num.Floats, w i32, area PixelRect, limit f64) num.Ints {
+    var peaks = num.NewNumbers()
+    var y = area.Y
+    while y < area.Y + area.H {
+        var x = area.X
+        while x < area.X + area.W {
+            const p = y * w + x
+            const here = strength.At(p)
+            var k = 0
+            while here > limit && k < 49 && strength.At(p + (k / 7 - 3) * w + k % 7 - 3) <= here {
+                k += 1
+            }
+            if k == 49 { peaks.Push(num.Real(p)) }
+            x += 1
+        }
+        y += 1
+    }
+    var list = num.NewInts(peaks.Len())
+    var i = 0
+    while i < peaks.Len() {
+        const p = num.Int(peaks.At(i))
+        var j = i
+        while j > 0 && strength.At(list.At(j - 1)) < strength.At(p) {
+            list.Set(j, list.At(j - 1))
+            j -= 1
+        }
+        list.Set(j, p)
+        i += 1
+    }
+    list
+}
+
+fn cornerAngle(plane num.Floats, w i32, p i32) f64 {
+    const patch = featurePatch()
+    var mx = 0.0
+    var my = 0.0
+    var j = 0 - patch
+    while j <= patch {
+        var i = 0 - patch
+        while i <= patch {
+            if i * i + j * j <= patch * patch {
+                const v = plane.At(p + j * w + i)
+                mx += num.Real(i) * v
+                my += num.Real(j) * v
+            }
+            i += 1
+        }
+        j += 1
+    }
+    num.Atan2(my, mx)
+}
+
+fn pushWords(&words num.Numbers, plane num.Floats, w i32, p i32, pairs num.Ints) void {
+    const angle = cornerAngle(plane, w, p)
+    const c = num.Cos(angle)
+    const s = num.Sin(angle)
+    var word = 0
+    var bit = 0
+    while bit < 256 {
+        const ax = num.Real(pairs.At(bit * 4))
+        const ay = num.Real(pairs.At(bit * 4 + 1))
+        const bx = num.Real(pairs.At(bit * 4 + 2))
+        const by = num.Real(pairs.At(bit * 4 + 3))
+        const a = plane.At(p + num.RoundInt(ax * s + ay * c) * w + num.RoundInt(ax * c - ay * s))
+        const b = plane.At(p + num.RoundInt(bx * s + by * c) * w + num.RoundInt(bx * c - by * s))
+        word = word * 2 + if a < b { 1 } else { 0 }
+        if bit % 16 == 15 {
+            words.Push(num.Real(word))
+            word = 0
+        }
+        bit += 1
+    }
+}
+
+/// Finds points of a photo that can be found again in another.
+fn FindFeatures(image imaging.FloatImage, most i32) PanoFeatures {
+    const small = image.ScaledToFit(1000)
+    const w = small.Width
+    const h = small.Height
+    const scale = num.Real(image.Width) / num.Real(w)
+    const plane = PerceptualLuma(small)
+    const strength = cornerStrength(plane, w, h)
+    const smooth = imaging.GaussianPlane(plane, w, h, 1.6)
+    const pairs = briefPairs()
+    const border = featurePatch() + 6
+    const each = num.MaxInt(4, most / 100)
+    var limit = 0.0
+    var i = 0
+    while i < strength.Len() {
+        limit = num.Max(limit, strength.At(i))
+        i += 1
+    }
+    limit = limit * 0.0001
+    var points = num.NewNumbers()
+    var words = num.NewNumbers()
+    var cell = 0
+    while cell < 100 {
+        const cx = cell % 10
+        const cy = cell / 10
+        const x0 = num.MaxInt(border, cx * w / 10)
+        const y0 = num.MaxInt(border, cy * h / 10)
+        const x1 = num.MinInt(w - border, (cx + 1) * w / 10)
+        const y1 = num.MinInt(h - border, (cy + 1) * h / 10)
+        const peaks = cellPeaks(strength, w, PixelRect { X = x0 Y = y0 W = x1 - x0 H = y1 - y0 }, limit)
+        var k = 0
+        while k < num.MinInt(each, peaks.Len()) {
+            const p = peaks.At(k)
+            pushWords(&words, smooth, w, p, pairs)
+            points.Push2((num.Real(p % w) + 0.5) * scale, (num.Real(p / w) + 0.5) * scale)
+            k += 1
+        }
+        cell += 1
+    }
+    var packed = num.NewInts(words.Len())
+    i = 0
+    while i < words.Len() {
+        packed.Set(i, num.Int(words.At(i)))
+        i += 1
+    }
+    const count = points.Len() / 2
+    PanoFeatures { Points = points Words = packed Count = count }
+}
+
+struct matchJob {
+    A num.IntsView
+    B num.IntsView
+    CountB i32
+    Bits num.IntsView
+    Out num.IntsView
+    Ratio bool
+}
+
+fn wordGap(job matchJob, i i32, j i32, limit i32) i32 {
+    var gap = 0
+    var k = 0
+    while k < 16 {
+        gap += job.Bits.At(job.A.At(i * 16 + k) ^ job.B.At(j * 16 + k))
+        if gap >= limit return gap
+        k += 1
+    }
+    gap
+}
+
+fn matchRuns(job matchJob, start i32, end i32) void {
+    var i = start
+    while i < end {
+        var first = 999
+        var second = 999
+        var found = -1
+        var j = 0
+        while j < job.CountB {
+            const gap = wordGap(job, i, j, second)
+            if gap < first {
+                second = first
+                first = gap
+                found = j
+            } else {
+                second = num.MinInt(second, gap)
+            }
+            j += 1
+        }
+        const good = found >= 0 && first < 80 && (!job.Ratio || num.Real(first) < 0.8 * num.Real(second))
+        job.Out.Set(i, if good { found } else { -1 })
+        i += 1
+    }
+}
+
+fn bitCounts() num.Ints {
+    var out = num.NewInts(65536)
+    var i = 1
+    while i < 65536 {
+        out.Set(i, out.At(i / 2) + i % 2)
+        i += 1
+    }
+    out
+}
+
+fn bestMatches(a PanoFeatures, b PanoFeatures, ratio bool) num.Ints {
+    var out = num.NewInts(a.Count)
+    const bits = bitCounts()
+    const job = matchJob { A = a.Words.View() B = b.Words.View() CountB = b.Count Bits = bits.View() Out = out.View() Ratio = ratio }
+    imaging.Range(a.Count, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { matchRuns(job, start, end) }
+    }, 8)
+    out
+}
+
+/// How one photo lies over another, and the points that say so.
+struct PairMatch {
+    Matrix num.Numbers
+    Source num.Numbers
+    Target num.Numbers
+
+    /// Counts the points that agree.
+    fn Inliers(self) i32 { self.Source.Len() / 2 }
+}
+
+fn agreeing(m Mat3, source num.Numbers, target num.Numbers, limit f64) col.Vec<i32> {
+    var list = col.NewVec<i32>()
+    var k = 0
+    while k < source.Len() / 2 {
+        const p = m.Apply(source.At(k * 2), source.At(k * 2 + 1))
+        const ex = p.X - target.At(k * 2)
+        const ey = p.Y - target.At(k * 2 + 1)
+        if ex * ex + ey * ey < limit { list.Push(k) }
+        k += 1
+    }
+    list
+}
+
+fn fourOf(&rng i64, n i32) col.Vec<i32> {
+    var list = col.NewVec<i32>()
+    while list.Len() < 4 {
+        rng = spin(rng, 2654435769)
+        list.Push(below(rng, n))
+    }
+    list
+}
+
+fn allDifferent(list col.Vec<i32>) bool {
+    var i = 0
+    while i < list.Len() {
+        var j = i + 1
+        while j < list.Len() {
+            if col.IntAt(list, i) == col.IntAt(list, j) return false
+            j += 1
+        }
+        i += 1
+    }
+    true
+}
+
+/// Finds how one photo lies over another, or none when they do not overlap.
+fn MatchPair(a PanoFeatures, b PanoFeatures, tolerance f64) Option<PairMatch> {
+    const forward = bestMatches(a, b, true)
+    const back = bestMatches(b, a, false)
+    var source = num.NewNumbers()
+    var target = num.NewNumbers()
+    var i = 0
+    while i < a.Count {
+        const j = forward.At(i)
+        if j >= 0 && back.At(j) == i {
+            source.Push2(a.Points.At(i * 2), a.Points.At(i * 2 + 1))
+            target.Push2(b.Points.At(j * 2), b.Points.At(j * 2 + 1))
+        }
+        i += 1
+    }
+    const n = source.Len() / 2
+    if n < 8 return .None
+    const limit = tolerance * tolerance
+    var rng i64 = 11259375 + wide(n)
+    var most = 0
+    var kept = col.NewVec<i32>()
+    var round = 0
+    while round < 2000 {
+        const chosen = fourOf(&rng, n)
+        round += 1
+        if !allDifferent(chosen) { continue }
+        const guess = HomographyDlt(source, target, chosen)
+        if num.Abs(imaging.Matrix3Determinant(guess)) < 0.000001 { continue }
+        const agree = agreeing(mat3(guess), source, target, limit)
+        if agree.Len() > most {
+            most = agree.Len()
+            kept = agree
+        }
+    }
+    if most < 12 || num.Real(most) < num.Real(n) * 0.15 return .None
+    const matrix = HomographyDlt(source, target, kept)
+    var from = num.NewNumbers()
+    var to = num.NewNumbers()
+    i = 0
+    while i < kept.Len() {
+        const k = col.IntAt(kept, i)
+        from.Push2(source.At(k * 2), source.At(k * 2 + 1))
+        to.Push2(target.At(k * 2), target.At(k * 2 + 1))
+        i += 1
+    }
+    .Some(PairMatch { Matrix = matrix Source = from Target = to })
+}
+
+fn largerRoot(first f64, second f64, preferFirst bool) f64 {
+    const high = num.Max(first, second)
+    const low = num.Min(first, second)
+    if high > 0.0 && low > 0.0 return num.Sqrt(if preferFirst { high } else { low })
+    if high > 0.0 return num.Sqrt(high)
+    -1.0
+}
+
+/// Works the focal length out of how two photos overlap, or -1.
+fn focalFrom(matrix num.Numbers, w0 i32, h0 i32, w1 i32, h1 i32) f64 {
+    const t0 = num.NumbersOf([1.0, 0.0, num.Real(w0) / 2.0, 0.0, 1.0, num.Real(h0) / 2.0, 0.0, 0.0, 1.0])
+    const t1 = num.NumbersOf([1.0, 0.0, 0.0 - num.Real(w1) / 2.0, 0.0, 1.0, 0.0 - num.Real(h1) / 2.0, 0.0, 0.0, 1.0])
+    const h = mat3(unitScale(imaging.Matrix3Multiply(t1, imaging.Matrix3Multiply(matrix, t0)))).M
+    const a1 = h[6] * h[7]
+    const a2 = (h[7] - h[6]) * (h[7] + h[6])
+    const u1 = if num.Abs(a1) > 0.000000000000001 { (0.0 - (h[0] * h[1] + h[3] * h[4])) / a1 } else { -1.0 }
+    const u2 = if num.Abs(a2) > 0.000000000000001 { (h[0] * h[0] + h[3] * h[3] - h[1] * h[1] - h[4] * h[4]) / a2 } else { -1.0 }
+    const f1 = largerRoot(u1, u2, num.Abs(a1) > num.Abs(a2))
+    const b1 = h[0] * h[3] + h[1] * h[4]
+    const b2 = h[0] * h[0] + h[1] * h[1] - h[3] * h[3] - h[4] * h[4]
+    const v1 = if num.Abs(b1) > 0.000000000000001 { (0.0 - h[2] * h[5]) / b1 } else { -1.0 }
+    const v2 = if num.Abs(b2) > 0.000000000000001 { (h[5] * h[5] - h[2] * h[2]) / b2 } else { -1.0 }
+    const f0 = largerRoot(v1, v2, num.Abs(b1) > num.Abs(b2))
+    if f0 > 0.0 && f1 > 0.0 return num.Sqrt(f0 * f1)
+    -1.0
+}
+
+/// How a panorama is laid flat: 0 as a plane, 1 as a cylinder, 2 as a
+/// sphere.
+fn projectionKind(name String) i32 {
+    if name == "cylindrical" return 1
+    if name == "spherical" return 2
+    0
+}
+
+fn toOutput(kind i32, f f64, x f64, y f64) Place {
+    if kind == 1 return Place { X = f * num.Atan2(x, f) Y = f * y / num.Sqrt(x * x + f * f) }
+    if kind == 2 return Place { X = f * num.Atan2(x, f) Y = f * num.Atan2(y, num.Sqrt(x * x + f * f)) }
+    Place { X = x Y = y }
+}
+
+/// Where the output pixels are looked up.
+struct panoFrame {
+    Kind i32
+    Focal f64
+    Left f64
+    Top f64
+    Scale f64
+    CentreX f64
+    CentreY f64
+    W i32
+    H i32
+
+    fn reachable(self, x i32, y i32) bool {
+        const u = self.Left + (num.Real(x) + 0.5) / self.Scale
+        const v = self.Top + (num.Real(y) + 0.5) / self.Scale
+        const edge = num.Pi() / 2.0 * 0.98
+        if self.Kind != 0 && num.Abs(u / self.Focal) >= edge return false
+        self.Kind != 2 || num.Abs(v / self.Focal) < edge
+    }
+
+    fn place(self, x i32, y i32) Place {
+        const u = self.Left + (num.Real(x) + 0.5) / self.Scale
+        const v = self.Top + (num.Real(y) + 0.5) / self.Scale
+        const f = self.Focal
+        if self.Kind == 0 return Place { X = u + self.CentreX Y = v + self.CentreY }
+        const px = f * num.Tan(u / f)
+        const reach = num.Sqrt(px * px + f * f)
+        const py = if self.Kind == 1 { v / f * reach } else { num.Tan(v / f) * reach }
+        Place { X = px + self.CentreX Y = py + self.CentreY }
+    }
+}
+
+struct coverJob {
+    Frame panoFrame
+    Into Mat3
+    W i32
+    H i32
+    Index i32
+    Edge num.FloatsView
+    Label num.IntsView
+}
+
+fn coverRows(job coverJob, start i32, end i32) void {
+    const f = job.Frame
+    const w = num.Real(job.W)
+    const h = num.Real(job.H)
+    var p = start * f.W
+    while p < end * f.W {
+        const x = p % f.W
+        const y = p / f.W
+        if f.reachable(x, y) {
+            const out = f.place(x, y)
+            const s = job.Into.Apply(out.X, out.Y)
+            if s.X >= 0.0 && s.Y >= 0.0 && s.X < w && s.Y < h {
+                const edge = num.RoundF32(1.0 + num.Min(num.Min(s.X, w - s.X) / w, num.Min(s.Y, h - s.Y) / h))
+                if edge > job.Edge.At(p) {
+                    job.Edge.Set(p, edge)
+                    job.Label.Set(p, job.Index)
+                }
+            }
+        }
+        p += 1
+    }
+}
+
+struct layJob {
+    Frame panoFrame
+    Into Mat3
+    Source imaging.ImageView
+    Target imaging.ImageView
+    Gain f64
+}
+
+fn layRows(job layJob, start i32, end i32) void {
+    const f = job.Frame
+    var p = start * f.W
+    while p < end * f.W {
+        const x = p % f.W
+        const y = p / f.W
+        if f.reachable(x, y) {
+            const out = f.place(x, y)
+            const s = job.Into.Apply(out.X, out.Y)
+            if s.X >= 0.0 && s.Y >= 0.0 && s.X < num.Real(job.Source.Width) && s.Y < num.Real(job.Source.Height) {
+                const c = job.Source.Sample(s.X, s.Y)
+                job.Target.PutAt(p * 4, imaging.Rgba { R = c.R * job.Gain G = c.G * job.Gain B = c.B * job.Gain A = 1.0 })
+            }
+        }
+        p += 1
+    }
+}
+
+/// The matches found between the photos of a panorama.
+struct panoLinks {
+    Count i32
+    Pairs col.Map<PairMatch>
+    Weights num.Ints
+    Focal f64
+
+    fn matrix(self, i i32, j i32) Option<num.Numbers> {
+        var found Option<num.Numbers> = .None
+        self.Pairs.Visit(pairKey(i, j), fn(pair PairMatch) void capture(&found) { found = .Some(pair.Matrix.Copy()) })
+        found
+    }
+}
+
+fn pairKey(i i32, j i32) String {
+    IntText(i) + ":" + IntText(j)
+}
+
+fn flipped(pair PairMatch) PairMatch {
+    PairMatch { Matrix = imaging.Matrix3Invert(pair.Matrix) Source = pair.Target.Copy() Target = pair.Source.Copy() }
+}
+
+fn linkPhotos(images ImageList, features col.Vec<PanoFeatures>, progress fn(f64, String) void) panoLinks {
+    const n = images.Len()
+    var pairs = col.NewMap<PairMatch>()
+    var weights = num.NewInts(n * n)
+    var logs = 0.0
+    var focals = 0
+    var i = 0
+    while i < n {
+        const a = images.At(i)
+        var j = i + 1
+        while j < n {
+            const b = images.At(j)
+            const tolerance = 3.0 * num.Max(1.0, num.Real(num.MaxInt(a.Width, a.Height)) / 1000.0)
+            match MatchPair(featuresAt(features, i), featuresAt(features, j), tolerance) {
+                Some(pair): {
+                    weights.Set(i * n + j, pair.Inliers())
+                    weights.Set(j * n + i, pair.Inliers())
+                    const focal = focalFrom(pair.Matrix, a.Width, a.Height, b.Width, b.Height)
+                    if focal > 0.0 {
+                        logs += num.Log(focal)
+                        focals += 1
+                    }
+                    pairs.Set(pairKey(j, i), flipped(pair))
+                    pairs.Set(pairKey(i, j), $pair)
+                }
+                None: {}
+            }
+            j += 1
+        }
+        progress(0.2 + 0.3 * num.Real(i + 1) / num.Real(n), gio.Gettext("Matching"))
+        i += 1
+    }
+    panoLinks { Count = n Pairs = pairs Weights = weights Focal = if focals > 0 { num.Exp(logs / num.Real(focals)) } else { -1.0 } }
+}
+
+fn featuresAt(list col.Vec<PanoFeatures>, index i32) PanoFeatures {
+    var found = PanoFeatures { Points = num.NewNumbers() Words = num.NewInts(0) Count = 0 }
+    list.Visit(index, fn(item PanoFeatures) void capture(&found) { found = item.Share() })
+    found
+}
+
+/// Where each photo lies in the plane of the reference photo.
+struct panoPlaces {
+    Matrices col.Vec<num.Numbers>
+    Order col.Vec<i32>
+    Parents num.Ints
+    Reference i32
+
+    fn at(self, index i32) num.Numbers {
+        var found = imaging.Matrix3Identity()
+        self.Matrices.Visit(index, fn(m num.Numbers) void capture(&found) { found = m.Copy() })
+        found
+    }
+}
+
+fn placePhotos(links panoLinks) Result<panoPlaces, PhotoError> {
+    const n = links.Count
+    var reference = 0
+    var most = -1
+    var matrices = col.NewVec<num.Numbers>()
+    var i = 0
+    while i < n {
+        var total = 0
+        var j = 0
+        while j < n {
+            total += links.Weights.At(i * n + j)
+            j += 1
+        }
+        if total > most {
+            most = total
+            reference = i
+        }
+        matrices.Push(imaging.Matrix3Identity())
+        i += 1
+    }
+    var placed = num.NewInts(n)
+    placed.Set(reference, 1)
+    var parents = num.NewInts(n)
+    parents.Set(reference, -1)
+    var order = col.NewVec<i32>()
+    order.Push(reference)
+    var places = panoPlaces { Matrices = matrices Order = order Parents = parents Reference = reference }
+    while places.Order.Len() < n {
+        var next = -1
+        var near = -1
+        var weight = 0
+        i = 0
+        while i < n * n {
+            const from = i / n
+            const to = i % n
+            if placed.At(from) == 0 && placed.At(to) != 0 && links.Weights.At(i) > weight {
+                weight = links.Weights.At(i)
+                next = from
+                near = to
+            }
+            i += 1
+        }
+        const step = links.matrix(next, near) else { return .Err(.Failed(gio.Gettext("Some photos do not overlap enough to be stitched"))) }
+        const whole = imaging.Matrix3Multiply(places.at(near), step)
+        places.Matrices.Put(next, scaled(whole, 1.0 / whole.At(8)))
+        placed.Set(next, 1)
+        places.Parents.Set(next, near)
+        places.Order.Push(next)
+    }
+    settlePhotos(&places, links)
+    .Ok(places)
+}
+
+fn settlePhotos(&places panoPlaces, links panoLinks) void {
+    var step = 1
+    while step < places.Order.Len() {
+        const i = col.IntAt(places.Order, step)
+        var source = num.NewNumbers()
+        var target = num.NewNumbers()
+        var j = 0
+        while j < links.Count {
+            const m = mat3(places.at(j))
+            links.Pairs.Visit(pairKey(i, j), fn(pair PairMatch) void capture(&source, &target, m) {
+                var k = 0
+                while k < pair.Inliers() {
+                    const p = m.Apply(pair.Target.At(k * 2), pair.Target.At(k * 2 + 1))
+                    source.Push2(pair.Source.At(k * 2), pair.Source.At(k * 2 + 1))
+                    target.Push2(p.X, p.Y)
+                    k += 1
+                }
+            })
+            j += 1
+        }
+        const amount = source.Len() / 2
+        if amount >= 12 {
+            var all = col.NewVec<i32>()
+            var k = 0
+            while k < amount {
+                all.Push(k)
+                k += 1
+            }
+            places.Matrices.Put(i, HomographyDlt(source, target, all))
+        }
+        step += 1
+    }
+}
+
+fn frameFor(images ImageList, places panoPlaces, kind i32, focal f64) panoFrame {
+    const base = images.At(places.Reference)
+    const cx = num.Real(base.Width) / 2.0
+    const cy = num.Real(base.Height) / 2.0
+    var left = num.MaxReal()
+    var right = 0.0 - num.MaxReal()
+    var top = num.MaxReal()
+    var bottom = 0.0 - num.MaxReal()
+    var i = 0
+    while i < images.Len() {
+        const image = images.At(i)
+        const m = mat3(places.at(i))
+        const w = num.Real(image.Width)
+        const h = num.Real(image.Height)
+        var k = 0
+        while k < 164 {
+            const t = num.Real(k / 4) / 40.0
+            const xs = [t * w, w, (1.0 - t) * w, 0.0]
+            const ys = [0.0, t * h, h, (1.0 - t) * h]
+            const p = m.Apply(xs[slot(k % 4)], ys[slot(k % 4)])
+            const out = toOutput(kind, focal, p.X - cx, p.Y - cy)
+            left = num.Min(left, out.X)
+            right = num.Max(right, out.X)
+            top = num.Min(top, out.Y)
+            bottom = num.Max(bottom, out.Y)
+            k += 1
+        }
+        i += 1
+    }
+    const across = right - left
+    const down = bottom - top
+    var scale = 1.0
+    if across * down > 80000000.0 || across > 20000.0 || down > 20000.0 {
+        scale = num.Min(num.Sqrt(80000000.0 / (across * down)), 20000.0 / num.Max(across, down))
+    }
+    panoFrame {
+        Kind = kind
+        Focal = focal
+        Left = left
+        Top = top
+        Scale = scale
+        CentreX = cx
+        CentreY = cy
+        W = num.MaxInt(1, num.CeilInt(across * scale))
+        H = num.MaxInt(1, num.CeilInt(down * scale))
+    }
+}
+
+fn exposureGains(images ImageList, places panoPlaces, frame panoFrame) num.Numbers {
+    const n = images.Len()
+    var sums = zeros(n * n)
+    var counts = num.NewInts(n * n)
+    var y = 2
+    while y < frame.H {
+        var x = 2
+        while x < frame.W {
+            if frame.reachable(x, y) { compareExposures(images, places, frame.place(x, y), &sums, &counts) }
+            x += 4
+        }
+        y += 4
+    }
+    var gains = num.NewNumbers()
+    var i = 0
+    while i < n {
+        gains.Push(1.0)
+        i += 1
+    }
+    var step = 1
+    while step < places.Order.Len() {
+        i = col.IntAt(places.Order, step)
+        const p = places.Parents.At(i)
+        const here = sums.At(i * n + p)
+        if counts.At(i * n + p) < 20 { gains.Set(i, gains.At(p)) }
+        if counts.At(i * n + p) >= 20 && here > 0.000000001 {
+            gains.Set(i, num.Clamp(gains.At(p) * (sums.At(p * n + i) / here), 0.5, 2.0))
+        }
+        step += 1
+    }
+    gains
+}
+
+fn compareExposures(images ImageList, places panoPlaces, at Place, &sums num.Numbers, &counts num.Ints) void {
+    const n = images.Len()
+    var light = num.NewNumbers()
+    var i = 0
+    while i < n {
+        const image = images.At(i)
+        const s = mat3(imaging.Matrix3Invert(places.at(i))).Apply(at.X, at.Y)
+        const inside = s.X >= 0.0 && s.Y >= 0.0 && s.X < num.Real(image.Width) && s.Y < num.Real(image.Height)
+        if inside {
+            const c = image.Sample(s.X, s.Y)
+            light.Push(lumaOf(c.R, c.G, c.B))
+        } else {
+            light.Push(num.Infinity())
+        }
+        i += 1
+    }
+    var k = 0
+    while k < n * n {
+        const a = light.At(k / n)
+        if k / n != k % n && num.IsFinite(a) && num.IsFinite(light.At(k % n)) {
+            sums.Set(k, sums.At(k) + a)
+            counts.Set(k, counts.At(k) + 1)
+        }
+        k += 1
+    }
+}
+
+/// Joins overlapping photos into one; the projection is perspective,
+/// cylindrical or spherical, followed by "+crop" to cut the empty edges.
+fn StitchPanorama(images ImageList, projection String, progress fn(f64, String) void) Result<imaging.FloatImage, PhotoError> {
+    const n = images.Len()
+    if n < 2 return .Err(.Invalid(gio.Gettext("Select at least two overlapping photos")))
+    const crop = IndexOf(projection, "+crop") >= 0
+    const kind = projectionKind(if crop { Sub(projection, 0, IndexOf(projection, "+crop")) } else { text.Copy(projection) })
+    var features = col.NewVec<PanoFeatures>()
+    var i = 0
+    while i < n {
+        features.Push(FindFeatures(images.At(i), 1500))
+        progress(0.2 * num.Real(i + 1) / num.Real(n), gio.Gettext("Finding features"))
+        i += 1
+    }
+    const links = linkPhotos(images, features, progress)
+    const places = placePhotos(links) else error { return .Err(error) }
+    const base = images.At(places.Reference)
+    const side = num.Real(num.MaxInt(base.Width, base.Height))
+    const known = links.Focal >= 0.3 * side && links.Focal <= 20.0 * side
+    const frame = frameFor(images, places, kind, if known { links.Focal } else { 1.2 * side })
+    const labels = coverage(images, places, frame)
+    const gains = exposureGains(images, places, frame)
+    progress(0.65, gio.Gettext("Blending"))
+    var result = blendPhotos(images, places, frame, labels, gains, progress)
+    var covered = num.NewInts(labels.Len())
+    i = 0
+    while i < labels.Len() {
+        if labels.At(i) >= 0 {
+            covered.Set(i, 1)
+            result.Data.Set(i * 4 + 3, 1.0)
+        } else {
+            result.SetPixel(i % frame.W, i / frame.W, imaging.Rgba { R = 0.0 G = 0.0 B = 0.0 A = 0.0 })
+        }
+        i += 1
+    }
+    const inner = LargestRectangle(covered, frame.W, frame.H)
+    if crop && inner.W > 8 && inner.H > 8 { result = result.Cropped(inner.X, inner.Y, inner.W, inner.H) }
+    progress(1.0, gio.Gettext("Done"))
+    .Ok(result)
+}
+
+/// Says which photo each output pixel comes from, or -1.
+fn coverage(images ImageList, places panoPlaces, frame panoFrame) num.Ints {
+    var edge = num.NewFloats(frame.W * frame.H)
+    var labels = num.NewInts(frame.W * frame.H)
+    labels.Fill(-1)
+    var i = 0
+    while i < images.Len() {
+        const image = images.At(i)
+        const job = coverJob {
+            Frame = frame
+            Into = mat3(imaging.Matrix3Invert(places.at(i)))
+            W = image.Width
+            H = image.Height
+            Index = i
+            Edge = edge.View()
+            Label = labels.View()
+        }
+        imaging.Range(frame.H, fn() transferable fn(i32, i32) void capture(job) {
+            fn(start i32, end i32) void capture(job) { coverRows(job, start, end) }
+        }, 8)
+        i += 1
+    }
+    labels
+}
+
+fn layPhoto(image imaging.FloatImage, into num.Numbers, frame panoFrame, gain f64) imaging.FloatImage {
+    var out = imaging.NewFloatImage(frame.W, frame.H)
+    const job = layJob { Frame = frame Into = mat3(into) Source = image.View() Target = out.View() Gain = gain }
+    imaging.Range(frame.H, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { layRows(job, start, end) }
+    }, 8)
+    PushPullFill(&out)
+    out
+}
+
+fn blendPhotos(images ImageList, places panoPlaces, frame panoFrame, labels num.Ints, gains num.Numbers, progress fn(f64, String) void) imaging.FloatImage {
+    const levels = PyramidLevels(frame.W, frame.H, 6)
+    var layers = NewImageList()
+    var totals = newPlaneList()
+    var i = 0
+    while i < images.Len() {
+        var mask = num.NewFloats(labels.Len())
+        var p = 0
+        while p < labels.Len() {
+            if labels.At(p) == i { mask.Set(p, 1.0) }
+            p += 1
+        }
+        const detail = Laplacian(layPhoto(images.At(i), imaging.Matrix3Invert(places.at(i)), frame, gains.At(i)), levels)
+        const weights = GaussianPlanes(mask, frame.W, frame.H, levels)
+        var level = 0
+        while level < levels {
+            const source = detail.At(level)
+            if i == 0 {
+                layers.Add(imaging.NewFloatImage(source.Width, source.Height))
+                totals.Add(num.NewFloats(source.PixelCount()))
+            }
+            var layer = layers.At(level)
+            var total = totals.At(level)
+            const plane = planeAt(weights, level)
+            addLayer(&layer, &total, source, plane.Data)
+            level += 1
+        }
+        progress(0.65 + 0.3 * num.Real(i + 1) / num.Real(images.Len()), gio.Gettext("Blending"))
+        i += 1
+    }
+    var level = 0
+    while level < levels {
+        var layer = layers.At(level)
+        const total = totals.At(level)
+        var p = 0
+        while p < layer.PixelCount() {
+            const weight = total.At(p)
+            var c = 0
+            while weight > 0.000001 && c < 3 {
+                layer.Data.Set(p * 4 + c, layer.Data.At(p * 4 + c) / weight)
+                c += 1
+            }
+            p += 1
+        }
+        level += 1
+    }
+    Collapse(layers)
+}

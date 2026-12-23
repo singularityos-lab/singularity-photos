@@ -1,0 +1,257 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+
+fn cutTerminal() i32 { -1 }
+
+fn cutOrphan() i32 { -2 }
+
+fn cutNone() i32 { -3 }
+
+/// Splits a grid of pixels in two parts along the cheapest line.
+struct GridCut {
+    Width i32
+    Height i32
+    cap num.Floats
+    terminal num.Floats
+    tree num.Octets
+    parent num.Floats
+    active num.Octets
+    queue num.Floats
+    head i32
+    tail i32
+    orphans col.Vec<i32>
+
+    fn neighbor(self, i i32, d i32) i32 {
+        if d == 0 return if i % self.Width + 1 < self.Width { i + 1 } else { -1 }
+        if d == 1 return if i % self.Width > 0 { i - 1 } else { -1 }
+        if d == 2 return if i + self.Width < self.Width * self.Height { i + self.Width } else { -1 }
+        if i - self.Width >= 0 return i - self.Width
+        -1
+    }
+
+    /// Sets how strongly a pixel belongs to the source and to the sink.
+    fn SetTerminal(&self, i i32, source f64, sink f64) void {
+        self.terminal.Set(i, source - sink)
+    }
+
+    /// Sets the cost of cutting between a pixel and its neighbour: 0 right,
+    /// 1 left, 2 below, 3 above.
+    fn SetEdge(&self, i i32, d i32, cost f64) void {
+        self.cap.Set(i * 4 + d, cost)
+    }
+
+    fn parentAt(self, i i32) i32 { num.Int(self.parent.At(i)) }
+
+    fn setParent(&self, i i32, d i32) void { self.parent.Set(i, num.Real(d)) }
+
+    fn pushActive(&self, i i32) void {
+        if self.active.At(i) != 0 return
+        self.active.Set(i, 1)
+        self.queue.Set(self.tail * 2, num.Real(i / 65536))
+        self.queue.Set(self.tail * 2 + 1, num.Real(i % 65536))
+        self.tail = (self.tail + 1) % (self.queue.Len() / 2)
+    }
+
+    fn popActive(&self) i32 {
+        while self.head != self.tail {
+            const i = num.Int(self.queue.At(self.head * 2)) * 65536 + num.Int(self.queue.At(self.head * 2 + 1))
+            self.head = (self.head + 1) % (self.queue.Len() / 2)
+            self.active.Set(i, 0)
+            if self.tree.At(i) != 0 return i
+        }
+        -1
+    }
+
+    fn capFromParent(self, child i32) f64 {
+        const d = self.parentAt(child)
+        if self.tree.At(child) != 1 return self.cap.At(child * 4 + d)
+        self.cap.At(self.neighbor(child, d) * 4 + (d ^ 1))
+    }
+
+    fn rooted(self, start i32) bool {
+        var i = start
+        var steps = 0
+        while steps <= self.Width * self.Height {
+            const d = self.parentAt(i)
+            if d == cutTerminal() return true
+            if d < 0 return false
+            i = self.neighbor(i, d)
+            steps += 1
+        }
+        false
+    }
+
+    fn prepare(&self) void {
+        self.head = 0
+        self.tail = 0
+        var i = 0
+        while i < self.Width * self.Height {
+            const t = self.terminal.At(i)
+            self.active.Set(i, 0)
+            if t == 0.0 {
+                self.tree.Set(i, 0)
+                self.setParent(i, cutNone())
+            } else {
+                self.tree.Set(i, if t > 0.0 { 1 } else { 2 })
+                self.setParent(i, cutTerminal())
+                self.pushActive(i)
+            }
+            i += 1
+        }
+    }
+
+    /// Grows the tree of a pixel and returns where it meets the other one.
+    fn grow(&self, current i32) Shift {
+        const mine = self.tree.At(current)
+        var d = 0
+        while d < 4 {
+            const j = self.neighbor(current, d)
+            const back = d ^ 1
+            d += 1
+            if j < 0 continue
+            const c = if mine == 1 { self.cap.At(current * 4 + (back ^ 1)) } else { self.cap.At(j * 4 + back) }
+            if c <= 0.0 continue
+            const other = self.tree.At(j)
+            if other == 0 {
+                self.tree.Set(j, mine)
+                self.setParent(j, back)
+                self.pushActive(j)
+                continue
+            }
+            if other != mine {
+                if mine == 1 return Shift { X = current Y = j }
+                return Shift { X = j Y = current }
+            }
+        }
+        Shift { X = -1 Y = -1 }
+    }
+
+    fn narrowest(self, start i32, limit f64) f64 {
+        var least = limit
+        var i = start
+        while self.parentAt(i) != cutTerminal() {
+            least = num.Min(least, self.capFromParent(i))
+            i = self.neighbor(i, self.parentAt(i))
+        }
+        num.Min(least, num.Abs(self.terminal.At(i)))
+    }
+
+    fn cutOff(&self, i i32) void {
+        self.setParent(i, cutOrphan())
+        self.orphans.Push(i)
+    }
+
+    /// Sends flow from a pixel to its terminal.
+    fn drain(&self, start i32, flow f64, source bool) void {
+        var i = start
+        while true {
+            const d = self.parentAt(i)
+            if d == cutTerminal() {
+                const t = self.terminal.At(i)
+                self.terminal.Set(i, if source { t - flow } else { t + flow })
+                const rest = self.terminal.At(i)
+                if (source && rest <= 0.0) || (!source && rest >= 0.0) { self.cutOff(i) }
+                return
+            }
+            const p = self.neighbor(i, d)
+            const up = p * 4 + (d ^ 1)
+            const down = i * 4 + d
+            const used = if source { up } else { down }
+            const freed = if source { down } else { up }
+            self.cap.Set(used, self.cap.At(used) - flow)
+            self.cap.Set(freed, self.cap.At(freed) + flow)
+            if self.cap.At(used) <= 0.0 { self.cutOff(i) }
+            i = p
+        }
+    }
+
+    fn capTowards(self, o i32, j i32, d i32) f64 {
+        if self.tree.At(o) == 1 return self.cap.At(j * 4 + (d ^ 1))
+        self.cap.At(o * 4 + d)
+    }
+
+    fn adopt(&self, o i32) void {
+        const mine = self.tree.At(o)
+        var d = 0
+        while d < 4 {
+            const j = self.neighbor(o, d)
+            if j >= 0 && self.tree.At(num.MaxInt(j, 0)) == mine {
+                if self.capTowards(o, j, d) > 0.0 && self.rooted(j) {
+                    self.setParent(o, d)
+                    return
+                }
+            }
+            d += 1
+        }
+        d = 0
+        while d < 4 {
+            const j = self.neighbor(o, d)
+            if j >= 0 && self.tree.At(num.MaxInt(j, 0)) == mine {
+                if self.capTowards(o, j, d) > 0.0 { self.pushActive(j) }
+                const back = self.parentAt(j)
+                if back >= 0 && self.neighbor(j, num.MaxInt(back, 0)) == o { self.cutOff(j) }
+            }
+            d += 1
+        }
+        self.tree.Set(o, 0)
+        self.setParent(o, cutNone())
+    }
+
+    /// Finds the cheapest cut.
+    fn Solve(&self) void {
+        self.prepare()
+        var current = -1
+        while true {
+            if current >= 0 && self.tree.At(num.MaxInt(current, 0)) == 0 { current = -1 }
+            if current < 0 { current = self.popActive() }
+            if current < 0 return
+            const meet = self.grow(current)
+            if meet.X < 0 {
+                current = -1
+                continue
+            }
+            var dir = 0
+            var d = 0
+            while d < 4 {
+                if self.neighbor(meet.X, d) == meet.Y { dir = d }
+                d += 1
+            }
+            const there = meet.X * 4 + dir
+            const back = meet.Y * 4 + (dir ^ 1)
+            const flow = self.narrowest(meet.Y, self.narrowest(meet.X, self.cap.At(there)))
+            self.cap.Set(there, self.cap.At(there) - flow)
+            self.cap.Set(back, self.cap.At(back) + flow)
+            self.orphans.Clear()
+            self.drain(meet.X, flow, true)
+            self.drain(meet.Y, flow, false)
+            while true {
+                const orphan = self.orphans.Pop() else { break }
+                self.adopt(orphan)
+            }
+        }
+    }
+
+    /// Tells whether a pixel ended on the side of the source.
+    fn IsSource(self, i i32) bool {
+        self.tree.At(i) == 1
+    }
+}
+
+fn NewGridCut(width i32, height i32) GridCut {
+    const n = width * height
+    GridCut {
+        Width = width
+        Height = height
+        cap = num.NewFloats(n * 4)
+        terminal = num.NewFloats(n)
+        tree = num.NewOctets(n)
+        parent = num.NewFloats(n)
+        active = num.NewOctets(n)
+        queue = num.NewFloats((n + 1) * 2)
+        head = 0
+        tail = 0
+        orphans = col.NewVec<i32>()
+    }
+}

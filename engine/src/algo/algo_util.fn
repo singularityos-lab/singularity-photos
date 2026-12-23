@@ -1,0 +1,483 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+/// Luminance weights of the working space.
+fn lumaOf(r f64, g f64, b f64) f64 {
+    r * 0.2627 + g * 0.678 + b * 0.0593
+}
+
+/// A place in an image, in pixels.
+struct Place {
+    X f64
+    Y f64
+}
+
+/// A whole number of pixels to the right and down.
+struct Shift {
+    X i32
+    Y i32
+}
+
+/// A 3 by 3 matrix that can be handed to other threads.
+struct Mat3 {
+    M [9]f64
+
+    /// Moves a point through the matrix as a projection.
+    fn Apply(self, x f64, y f64) Place {
+        const m = self.M
+        var z = m[6] * x + m[7] * y + m[8]
+        if num.Abs(z) < 0.000000000001 { z = 0.000000000001 }
+        Place { X = (m[0] * x + m[1] * y + m[2]) / z Y = (m[3] * x + m[4] * y + m[5]) / z }
+    }
+}
+
+fn mat3(list num.Numbers) Mat3 {
+    var m [9]f64 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    var i = 0
+    while i < 9 {
+        m[slot(i)] = list.At(i)
+        i += 1
+    }
+    Mat3 { M = m }
+}
+
+/// Divides a matrix by its last number.
+fn unitScale(m num.Numbers) num.Numbers {
+    if num.Abs(m.At(8)) <= 0.000000000001 return m.Copy()
+    scaled(m, 1.0 / m.At(8))
+}
+
+/// Images that share their pixels with whoever made them.
+struct ImageList {
+    items col.Vec<imaging.FloatImage>
+
+    fn Len(self) i32 { self.items.Len() }
+
+    fn Add(&self, image imaging.FloatImage) void { self.items.Push(image.Share()) }
+
+    fn At(self, index i32) imaging.FloatImage {
+        var found = imaging.NewFloatImage(1, 1)
+        self.items.Visit(index, fn(image imaging.FloatImage) void capture(&found) { found = image.Share() })
+        found
+    }
+
+    fn Set(&self, index i32, image imaging.FloatImage) void { self.items.Put(index, image.Share()) }
+}
+
+fn NewImageList() ImageList {
+    ImageList { items = col.NewVec<imaging.FloatImage>() }
+}
+
+/// Lists of planes that share their numbers.
+struct planeList {
+    items col.Vec<num.Floats>
+
+    fn Len(self) i32 { self.items.Len() }
+
+    fn Add(&self, plane num.Floats) void { self.items.Push(plane.Share()) }
+
+    fn At(self, index i32) num.Floats {
+        var found = num.NewFloats(0)
+        self.items.Visit(index, fn(plane num.Floats) void capture(&found) { found = plane.Share() })
+        found
+    }
+
+    fn Set(&self, index i32, plane num.Floats) void { self.items.Put(index, plane.Share()) }
+}
+
+fn newPlaneList() planeList {
+    planeList { items = col.NewVec<num.Floats>() }
+}
+
+fn silent(fraction f64, stage String) void {
+    discard fraction
+    discard stage
+}
+
+struct planeJob {
+    Source num.FloatsView
+    Target num.FloatsView
+    X num.FloatsView
+    Y num.FloatsView
+    W i32
+    H i32
+}
+
+fn planeJobOf(source num.Floats, &target num.Floats, w i32, h i32) planeJob {
+    const out = target.View()
+    planeJob { Source = source.View() Target = out X = out Y = out W = w H = h }
+}
+
+/// Returns the brightness of each pixel.
+fn Luma(image imaging.FloatImage) num.Floats {
+    image.Luminance(0.2627, 0.678, 0.0593)
+}
+
+/// Returns the brightness of each pixel as the eye sees it.
+fn PerceptualLuma(image imaging.FloatImage) num.Floats {
+    var plane = Luma(image)
+    EncodePlane(&plane)
+    plane
+}
+
+fn encodeRun(plane num.FloatsView, start i32, end i32) void {
+    var i = start
+    while i < end {
+        plane.Set(i, imaging.LinearToSrgb(num.Max(plane.At(i), 0.0)))
+        i += 1
+    }
+}
+
+/// Encodes a linear plane with the sRGB curve.
+fn EncodePlane(&plane num.Floats) void {
+    const job = plane.View()
+    imaging.Range(plane.Len(), fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { encodeRun(job, start, end) }
+    }, 4096)
+}
+
+struct curveJob {
+    Target imaging.ImageView
+    Encode bool
+}
+
+fn curveRows(job curveJob, start i32, end i32) void {
+    var i = start * job.Target.Width
+    while i < end * job.Target.Width {
+        const p = job.Target.PixelAt(i * 4)
+        if job.Encode {
+            job.Target.PutAt(i * 4, imaging.Rgba { R = imaging.LinearToSrgb(p.R) G = imaging.LinearToSrgb(p.G) B = imaging.LinearToSrgb(p.B) A = p.A })
+        } else {
+            job.Target.PutAt(i * 4, imaging.Rgba { R = imaging.SrgbToLinear(p.R) G = imaging.SrgbToLinear(p.G) B = imaging.SrgbToLinear(p.B) A = p.A })
+        }
+        i += 1
+    }
+}
+
+fn runCurve(&image imaging.FloatImage, encode bool) void {
+    const job = curveJob { Target = image.View() Encode = encode }
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { curveRows(job, start, end) }
+    }, 8)
+}
+
+/// Returns a copy with the sRGB curve applied.
+fn EncodedCopy(image imaging.FloatImage) imaging.FloatImage {
+    var copy = image.Copy()
+    runCurve(&copy, true)
+    copy
+}
+
+/// Removes the sRGB curve from an image.
+fn DecodeInPlace(&image imaging.FloatImage) void {
+    runCurve(&image, false)
+}
+
+/// How steep a plane is: the size and the direction of its slope.
+struct Slopes {
+    Size num.Floats
+    X num.Floats
+    Y num.Floats
+}
+
+fn sobelRows(job planeJob, start i32, end i32) void {
+    const p = job.Source
+    const w = job.W
+    var y = start
+    while y < end {
+        const up = num.MaxInt(y - 1, 0) * w
+        const here = y * w
+        const low = num.MinInt(y + 1, job.H - 1) * w
+        var x = 0
+        while x < w {
+            const l = num.MaxInt(x - 1, 0)
+            const r = num.MinInt(x + 1, w - 1)
+            const a = p.At(up + l)
+            const c = p.At(up + r)
+            const g = p.At(low + l)
+            const k = p.At(low + r)
+            const sx = c + 2.0 * p.At(here + r) + k - (a + 2.0 * p.At(here + l) + g)
+            const sy = g + 2.0 * p.At(low + x) + k - (a + 2.0 * p.At(up + x) + c)
+            job.X.Set(here + x, sx)
+            job.Y.Set(here + x, sy)
+            job.Target.Set(here + x, num.Sqrt(sx * sx + sy * sy))
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Returns the slopes of a plane with the Sobel filter.
+fn SobelSlopes(plane num.Floats, w i32, h i32) Slopes {
+    var size = num.NewFloats(plane.Len())
+    var gx = num.NewFloats(plane.Len())
+    var gy = num.NewFloats(plane.Len())
+    const job = planeJob { Source = plane.View() Target = size.View() X = gx.View() Y = gy.View() W = w H = h }
+    imaging.Range(h, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { sobelRows(job, start, end) }
+    }, 8)
+    Slopes { Size = size X = gx Y = gy }
+}
+
+/// A plane and its size.
+struct MergePlane {
+    Data num.Floats
+    W i32
+    H i32
+
+    fn Share(self) MergePlane {
+        MergePlane { Data = self.Data.Share() W = self.W H = self.H }
+    }
+}
+
+/// Returns a plane at half its size.
+fn HalfPlane(plane num.Floats, w i32, h i32) MergePlane {
+    const nw = num.MaxInt(1, (w + 1) / 2)
+    const nh = num.MaxInt(1, (h + 1) / 2)
+    const blurred = imaging.GaussianPlane(plane, w, h, 1.0)
+    var out = num.NewFloats(nw * nh)
+    var y = 0
+    while y < nh {
+        const row = num.MinInt(y * 2, h - 1) * w
+        var x = 0
+        while x < nw {
+            out.Set(y * nw + x, blurred.At(row + num.MinInt(x * 2, w - 1)))
+            x += 1
+        }
+        y += 1
+    }
+    MergePlane { Data = out W = nw H = nh }
+}
+
+/// Solves a system of linear equations; a free unknown is 0.
+fn SolveLinear(a num.Numbers, b num.Numbers, n i32) num.Numbers {
+    var m = a.Copy()
+    var v = b.Copy()
+    var c = 0
+    while c < n {
+        var pivot = c
+        var best = num.Abs(m.At(c * n + c))
+        var r = c + 1
+        while r < n {
+            const size = num.Abs(m.At(r * n + c))
+            if size > best {
+                best = size
+                pivot = r
+            }
+            r += 1
+        }
+        if best >= 0.00000000000001 { eliminate(&m, &v, n, c, pivot) }
+        c += 1
+    }
+    var x = num.NewNumbers()
+    var i = 0
+    while i < n {
+        const d = m.At(i * n + i)
+        x.Push(if num.Abs(d) > 0.00000000000001 { v.At(i) / d } else { 0.0 })
+        i += 1
+    }
+    x
+}
+
+fn eliminate(&m num.Numbers, &v num.Numbers, n i32, c i32, pivot i32) void {
+    var k = 0
+    while pivot != c && k < n {
+        const t = m.At(c * n + k)
+        m.Set(c * n + k, m.At(pivot * n + k))
+        m.Set(pivot * n + k, t)
+        k += 1
+    }
+    if pivot != c {
+        const t = v.At(c)
+        v.Set(c, v.At(pivot))
+        v.Set(pivot, t)
+    }
+    var r = 0
+    while r < n {
+        const f = m.At(r * n + c) / m.At(c * n + c)
+        if r != c && f != 0.0 {
+            k = c
+            while k < n {
+                m.Set(r * n + k, m.At(r * n + k) - f * m.At(c * n + k))
+                k += 1
+            }
+            v.Set(r, v.At(r) - f * v.At(c))
+        }
+        r += 1
+    }
+}
+
+/// Finds the projection that takes chosen points to where they are in
+/// another image; points are pairs of x and y.
+fn HomographyDlt(src num.Numbers, dst num.Numbers, chosen col.Vec<i32>) num.Numbers {
+    const n = chosen.Len()
+    const from = centroid(src, chosen)
+    const to = centroid(dst, chosen)
+    const ss = spreadScale(src, chosen, from)
+    const sd = spreadScale(dst, chosen, to)
+    var ata = zeros(64)
+    var atb = zeros(8)
+    var k = 0
+    while k < n {
+        const i = col.IntAt(chosen, k)
+        const x = (src.At(i * 2) - from.X) * ss
+        const y = (src.At(i * 2 + 1) - from.Y) * ss
+        const u = (dst.At(i * 2) - to.X) * sd
+        const v = (dst.At(i * 2 + 1) - to.Y) * sd
+        const r1 = [x, y, 1.0, 0.0, 0.0, 0.0, 0.0 - u * x, 0.0 - u * y]
+        const r2 = [0.0, 0.0, 0.0, x, y, 1.0, 0.0 - v * x, 0.0 - v * y]
+        var a = 0
+        while a < 8 {
+            const p = r1[slot(a)]
+            const q = r2[slot(a)]
+            atb.Set(a, atb.At(a) + p * u + q * v)
+            var b = 0
+            while b < 8 {
+                ata.Set(a * 8 + b, ata.At(a * 8 + b) + p * r1[slot(b)] + q * r2[slot(b)])
+                b += 1
+            }
+            a += 1
+        }
+        k += 1
+    }
+    var hn = SolveLinear(ata, atb, 8)
+    hn.Push(1.0)
+    const ts = num.NumbersOf([ss, 0.0, 0.0 - ss * from.X, 0.0, ss, 0.0 - ss * from.Y, 0.0, 0.0, 1.0])
+    const back = num.NumbersOf([1.0 / sd, 0.0, to.X, 0.0, 1.0 / sd, to.Y, 0.0, 0.0, 1.0])
+    unitScale(imaging.Matrix3Multiply(back, imaging.Matrix3Multiply(hn, ts)))
+}
+
+fn zeros(n i32) num.Numbers {
+    var list = num.NewNumbers()
+    var i = 0
+    while i < n {
+        list.Push(0.0)
+        i += 1
+    }
+    list
+}
+
+fn centroid(points num.Numbers, chosen col.Vec<i32>) Place {
+    var x = 0.0
+    var y = 0.0
+    var k = 0
+    while k < chosen.Len() {
+        const i = col.IntAt(chosen, k)
+        x += points.At(i * 2)
+        y += points.At(i * 2 + 1)
+        k += 1
+    }
+    Place { X = x / num.Real(chosen.Len()) Y = y / num.Real(chosen.Len()) }
+}
+
+fn spreadScale(points num.Numbers, chosen col.Vec<i32>, centre Place) f64 {
+    var total = 0.0
+    var k = 0
+    while k < chosen.Len() {
+        const i = col.IntAt(chosen, k)
+        total += num.Hypot(points.At(i * 2) - centre.X, points.At(i * 2 + 1) - centre.Y)
+        k += 1
+    }
+    if total <= 0.000000001 return 1.0
+    1.4142135623730951 * num.Real(chosen.Len()) / total
+}
+
+struct warpJob {
+    Source imaging.ImageView
+    Target imaging.ImageView
+    Matrix Mat3
+    X f64
+    Y f64
+}
+
+fn projectRows(job warpJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Target.Width {
+            const s = job.Matrix.Apply(num.Real(x) + 0.5 + job.X, num.Real(y) + 0.5 + job.Y)
+            const outside = s.X < 0.0 || s.Y < 0.0 || s.X > num.Real(job.Source.Width) || s.Y > num.Real(job.Source.Height)
+            if !outside { job.Target.PutAt(job.Target.Offset(x, y), job.Source.Sample(s.X, s.Y)) }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Draws an image through a projection; pixels from outside are clear.
+fn WarpImage(source imaging.FloatImage, outToIn num.Numbers, w i32, h i32, ox f64, oy f64) imaging.FloatImage {
+    var out = imaging.NewFloatImage(w, h)
+    const job = warpJob { Source = source.View() Target = out.View() Matrix = mat3(outToIn) X = ox Y = oy }
+    imaging.Range(h, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { projectRows(job, start, end) }
+    }, 8)
+    out
+}
+
+struct shiftJob {
+    Source imaging.ImageView
+    Target imaging.ImageView
+    By Shift
+}
+
+fn shiftRows(job shiftJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        const sy = num.ClampInt(y - job.By.Y, 0, job.Source.Height - 1)
+        var x = 0
+        while x < job.Target.Width {
+            const sx = num.ClampInt(x - job.By.X, 0, job.Source.Width - 1)
+            job.Target.PutAt(job.Target.Offset(x, y), job.Source.PixelAt(job.Source.Offset(sx, sy)))
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Moves an image by whole pixels, stretching its edges.
+fn TranslateImage(source imaging.FloatImage, by Shift) imaging.FloatImage {
+    var out = imaging.NewFloatImage(source.Width, source.Height)
+    const job = shiftJob { Source = source.View() Target = out.View() By = by }
+    imaging.Range(source.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { shiftRows(job, start, end) }
+    }, 8)
+    out
+}
+
+/// Scrambles a 32 bit number.
+fn HashNumber(value i64) i64 {
+    const mask u64 = 4294967295
+    const sixteen u64 = 16
+    const fifteen u64 = 15
+    var v = num.WideOf(value) & mask
+    v = v ^ (v >> sixteen)
+    v = v * 2146121005 & mask
+    v = v ^ (v >> fifteen)
+    v = v * 2221713035 & mask
+    v = v ^ (v >> sixteen)
+    num.LongOf(v)
+}
+
+/// Compares two images; larger is closer, 200 is the same.
+fn Psnr(a imaging.FloatImage, b imaging.FloatImage, border i32) f64 {
+    var total = 0.0
+    var n = 0.0
+    var y = border
+    while y < a.Height - border {
+        var x = border
+        while x < a.Width - border {
+            const p = a.Pixel(x, y)
+            const q = b.Pixel(x, y)
+            total += (p.R - q.R) * (p.R - q.R) + (p.G - q.G) * (p.G - q.G) + (p.B - q.B) * (p.B - q.B)
+            n += 3.0
+            x += 1
+        }
+        y += 1
+    }
+    const mse = total / num.Max(1.0, n)
+    if mse < 0.00000000000000000001 return 200.0
+    10.0 * num.Log(1.0 / mse) / num.Log(10.0)
+}

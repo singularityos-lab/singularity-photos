@@ -1,0 +1,390 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+
+fn sharpRows(job planeJob, start i32, end i32) void {
+    const w = job.W
+    var y = start
+    while y < end {
+        const up = num.MaxInt(y - 1, 0) * w
+        const here = y * w
+        const low = num.MinInt(y + 1, job.H - 1) * w
+        var x = 0
+        while x < w {
+            const l = num.MaxInt(x - 1, 0)
+            const r = num.MinInt(x + 1, w - 1)
+            const v = 4.0 * job.Source.At(here + x) - job.Source.At(here + l) - job.Source.At(here + r) - job.Source.At(up + x) - job.Source.At(low + x)
+            job.Target.Set(here + x, v * v)
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Measures how sharp an image is around each pixel.
+fn Sharpness(image imaging.FloatImage) num.Floats {
+    const plane = PerceptualLuma(image)
+    var out = num.NewFloats(plane.Len())
+    const job = planeJobOf(plane, &out, image.Width, image.Height)
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { sharpRows(job, start, end) }
+    }, 8)
+    imaging.GaussianPlane(out, image.Width, image.Height, 2.5)
+}
+
+struct layerJob {
+    Target imaging.ImageView
+    Source imaging.ImageView
+    Weights num.FloatsView
+    Total num.FloatsView
+}
+
+fn layerRun(job layerJob, start i32, end i32) void {
+    var p = start
+    while p < end {
+        const weight = job.Weights.At(p)
+        if weight > 0.0 {
+            const s = job.Source.PixelAt(p * 4)
+            const t = job.Target.PixelAt(p * 4)
+            job.Target.PutAt(p * 4, imaging.Rgba { R = t.R + s.R * weight G = t.G + s.G * weight B = t.B + s.B * weight A = 1.0 })
+            job.Total.Set(p, job.Total.At(p) + weight)
+        }
+        p += 1
+    }
+}
+
+fn addLayer(&target imaging.FloatImage, &total num.Floats, source imaging.FloatImage, weights num.Floats) void {
+    const job = layerJob { Target = target.View() Source = source.View() Weights = weights.View() Total = total.View() }
+    imaging.Range(target.PixelCount(), fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { layerRun(job, start, end) }
+    }, 16384)
+}
+
+fn focusWeights(aligned ImageList, w i32, h i32) planeList {
+    const n = aligned.Len()
+    var energies = newPlaneList()
+    var most = num.NewFloats(w * h)
+    var i = 0
+    while i < n {
+        const plane = Sharpness(aligned.At(i))
+        var p = 0
+        while p < plane.Len() {
+            if plane.At(p) > most.At(p) { most.Set(p, plane.At(p)) }
+            p += 1
+        }
+        energies.Add(plane)
+        i += 1
+    }
+    var total = num.NewFloats(w * h)
+    i = 0
+    while i < n {
+        var plane = energies.At(i)
+        var p = 0
+        while p < plane.Len() {
+            const top = most.At(p)
+            const r = if top > 0.000000001 { plane.At(p) / top } else { 1.0 }
+            const weight = r * r * r * r * r * r + 0.0001
+            plane.Set(p, weight)
+            total.Set(p, total.At(p) + weight)
+            p += 1
+        }
+        i += 1
+    }
+    var weights = newPlaneList()
+    i = 0
+    while i < n {
+        var plane = energies.At(i)
+        var p = 0
+        while p < plane.Len() {
+            plane.Set(p, plane.At(p) / total.At(p))
+            p += 1
+        }
+        weights.Add(imaging.GaussianPlane(plane, w, h, 1.0))
+        i += 1
+    }
+    weights
+}
+
+/// Merges photos focused at different distances into one that is sharp all
+/// over.
+fn MergeFocus(images ImageList, progress fn(f64, String) void) Result<imaging.FloatImage, PhotoError> {
+    const n = images.Len()
+    if n < 2 return .Err(.Invalid(gio.Gettext("Select at least two photos focused at different distances")))
+    const first = images.At(0)
+    const w = first.Width
+    const h = first.Height
+    var aligned = NewImageList()
+    aligned.Add(first)
+    const target = PerceptualLuma(first)
+    var i = 1
+    while i < n {
+        const image = images.At(i).Resized(w, h)
+        const by = MtbOffset(target, PerceptualLuma(image), w, h)
+        if by.X == 0 && by.Y == 0 { aligned.Add(image) } else { aligned.Add(TranslateImage(image, by)) }
+        progress(0.3 * num.Real(i) / num.Real(n), gio.Gettext("Aligning"))
+        i += 1
+    }
+    const weights = focusWeights(aligned, w, h)
+    progress(0.5, gio.Gettext("Blending"))
+    const levels = PyramidLevels(w, h, 6)
+    var layers = NewImageList()
+    i = 0
+    while i < n {
+        const detail = Laplacian(aligned.At(i), levels)
+        const planes = GaussianPlanes(weights.At(i), w, h, levels)
+        var level = 0
+        while level < levels {
+            const source = detail.At(level)
+            if i == 0 { layers.Add(imaging.NewFloatImage(source.Width, source.Height)) }
+            var target2 = layers.At(level)
+            var total = num.NewFloats(target2.PixelCount())
+            const plane = planeAt(planes, level)
+            addLayer(&target2, &total, source, plane.Data)
+            level += 1
+        }
+        progress(0.5 + 0.5 * num.Real(i + 1) / num.Real(n), gio.Gettext("Blending"))
+        i += 1
+    }
+    var result = Collapse(layers)
+    makeOpaque(&result)
+    .Ok(result)
+}
+
+fn makeOpaque(&image imaging.FloatImage) void {
+    var p = 0
+    while p < image.PixelCount() {
+        image.Data.Set(p * 4 + 3, 1.0)
+        p += 1
+    }
+}
+
+fn lanczos(value f64) f64 {
+    const x = num.Abs(value)
+    if x < 0.000000001 return 1.0
+    if x >= 3.0 return 0.0
+    const px = num.Pi() * x
+    3.0 * num.Sin(px) * num.Sin(px / 3.0) / (px * px)
+}
+
+struct lanczosJob {
+    Source imaging.ImageView
+    Target imaging.ImageView
+    Step f64
+    Down bool
+}
+
+fn lanczosPixel(job lanczosJob, x i32, y i32) imaging.Rgba {
+    const along = if job.Down { y } else { x }
+    const centre = (num.Real(along) + 0.5) * job.Step - 0.5
+    const first = num.FloorInt(centre) - 2
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var a = 0.0
+    var total = 0.0
+    var k = first
+    while k < first + 6 {
+        const weight = lanczos(centre - num.Real(k))
+        const at = if job.Down { job.Source.Offset(x, num.ClampInt(k, 0, job.Source.Height - 1)) } else { job.Source.Offset(num.ClampInt(k, 0, job.Source.Width - 1), y) }
+        const p = job.Source.PixelAt(at)
+        r += p.R * weight
+        g += p.G * weight
+        b += p.B * weight
+        a += p.A * weight
+        total += weight
+        k += 1
+    }
+    imaging.Rgba { R = r / total G = g / total B = b / total A = a / total }
+}
+
+fn lanczosRows(job lanczosJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Target.Width {
+            job.Target.PutAt(job.Target.Offset(x, y), lanczosPixel(job, x, y))
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn runLanczos(source imaging.FloatImage, &target imaging.FloatImage, step f64, down bool) void {
+    const job = lanczosJob { Source = source.View() Target = target.View() Step = step Down = down }
+    imaging.Range(target.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { lanczosRows(job, start, end) }
+    }, 8)
+}
+
+/// Returns an image at another size with the Lanczos filter.
+fn LanczosResize(source imaging.FloatImage, w i32, h i32) imaging.FloatImage {
+    var across = imaging.NewFloatImage(w, source.Height)
+    runLanczos(source, &across, num.Real(source.Width) / num.Real(w), false)
+    var out = imaging.NewFloatImage(w, h)
+    runLanczos(across, &out, num.Real(source.Height) / num.Real(h), true)
+    out
+}
+
+struct cubicJob {
+    Image imaging.ImageView
+    Out imaging.ImageView
+    Pass i32
+}
+
+fn clampedAt(image imaging.ImageView, x i32, y i32) i32 {
+    image.Offset(num.ClampInt(x, 0, image.Width - 1), num.ClampInt(y, 0, image.Height - 1))
+}
+
+fn lumaAt(image imaging.ImageView, x i32, y i32) f64 {
+    const p = image.PixelAt(clampedAt(image, x, y))
+    lumaOf(p.R, p.G, p.B)
+}
+
+fn cubicAlong(image imaging.ImageView, x i32, y i32, by Shift, c i32) f64 {
+    const a = image.Data.At(clampedAt(image, x - 3 * by.X, y - 3 * by.Y) + c)
+    const b = image.Data.At(clampedAt(image, x - by.X, y - by.Y) + c)
+    const d = image.Data.At(clampedAt(image, x + by.X, y + by.Y) + c)
+    const e = image.Data.At(clampedAt(image, x + 3 * by.X, y + 3 * by.Y) + c)
+    (9.0 * b + 9.0 * d - a - e) / 16.0
+}
+
+fn roughness(job cubicJob, x i32, y i32, by Shift) f64 {
+    const image = job.Image
+    var total = 0.0
+    var k = -2
+    while k <= 2 {
+        var m = -2
+        while m <= 2 {
+            const px = x + k
+            const py = y + m
+            const qx = px + 2 * by.X
+            const qy = py + 2 * by.Y
+            const inside = qx >= 0 && qy >= 0 && qx < image.Width && qy < image.Height
+            if inside && !unset(job.Pass, px, py) { total += num.Abs(lumaAt(image, px, py) - lumaAt(image, qx, qy)) }
+            m += 1
+        }
+        k += 1
+    }
+    total
+}
+
+fn unset(pass i32, x i32, y i32) bool {
+    if pass == 1 return ((x + y) & 1) != 0
+    (x & 1) != 0 || (y & 1) != 0
+}
+
+fn cubicRows(job cubicJob, start i32, end i32) void {
+    const a = if job.Pass == 0 { Shift { X = 1 Y = 1 } } else { Shift { X = 1 Y = 0 } }
+    const b = if job.Pass == 0 { Shift { X = 1 Y = -1 } } else { Shift { X = 0 Y = 1 } }
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Image.Width {
+            const due = if job.Pass == 0 { x % 2 == 1 && y % 2 == 1 } else { (x + y) % 2 == 1 }
+            if due {
+                const g1 = roughness(job, x, y, a)
+                const g2 = roughness(job, x, y, b)
+                const w1 = 1.0 / (1.0 + num.Pow(g1, 5.0))
+                const w2 = 1.0 / (1.0 + num.Pow(g2, 5.0))
+                var c = 0
+                while c < 4 {
+                    const first = cubicAlong(job.Image, x, y, a, c)
+                    const second = cubicAlong(job.Image, x, y, b, c)
+                    var v = (w1 * first + w2 * second) / (w1 + w2)
+                    if (1.0 + g2) / (1.0 + g1) > 1.15 { v = first }
+                    if (1.0 + g1) / (1.0 + g2) > 1.15 { v = second }
+                    job.Out.Data.Set(job.Out.Offset(x, y) + c, v)
+                    c += 1
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn settleGrid(job cubicJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Out.Width {
+            job.Out.PutAt(job.Out.Offset(x, y), job.Image.Sample(num.Real(x), num.Real(y)))
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Doubles an encoded image, following its edges.
+fn DirectionalCubic(source imaging.FloatImage) imaging.FloatImage {
+    var grid = imaging.NewFloatImage(source.Width * 2, source.Height * 2)
+    var y = 0
+    while y < source.Height {
+        var x = 0
+        while x < source.Width {
+            grid.SetPixel(x * 2, y * 2, source.Pixel(x, y))
+            x += 1
+        }
+        y += 1
+    }
+    var pass = 0
+    while pass < 2 {
+        const step = grid.View()
+        const job = cubicJob { Image = step Out = step Pass = pass }
+        imaging.Range(grid.Height, fn() transferable fn(i32, i32) void capture(job) {
+            fn(start i32, end i32) void capture(job) { cubicRows(job, start, end) }
+        }, 8)
+        pass += 1
+    }
+    var out = imaging.NewFloatImage(grid.Width, grid.Height)
+    const job = cubicJob { Image = grid.View() Out = out.View() Pass = 0 }
+    imaging.Range(out.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { settleGrid(job, start, end) }
+    }, 8)
+    out
+}
+
+fn upscaleTwice(image imaging.FloatImage) imaging.FloatImage {
+    const encoded = EncodedCopy(image)
+    var guess = DirectionalCubic(encoded)
+    var round = 0
+    while round < 3 {
+        const down = guess.Resized(image.Width, image.Height)
+        var gap = encoded.Copy()
+        AddPlane(&gap.Data, down.Data, -1.0)
+        const up = LanczosResize(gap, image.Width * 2, image.Height * 2)
+        AddPlane(&guess.Data, up.Data, 1.0)
+        round += 1
+    }
+    const blur = imaging.Gaussian(guess, 0.7, false)
+    const slopes = SobelSlopes(Luma(guess), guess.Width, guess.Height)
+    var p = 0
+    while p < guess.PixelCount() {
+        const k = 0.2 * (1.0 - num.Clamp(slopes.Size.At(p) * 4.0, 0.0, 1.0) * 0.6)
+        var c = 0
+        while c < 3 {
+            const v = guess.Data.At(p * 4 + c)
+            guess.Data.Set(p * 4 + c, num.Clamp(v + (v - blur.Data.At(p * 4 + c)) * k, 0.0, 1.5))
+            c += 1
+        }
+        guess.Data.Set(p * 4 + 3, num.Clamp(guess.Data.At(p * 4 + 3), 0.0, 1.0))
+        p += 1
+    }
+    DecodeInPlace(&guess)
+    guess
+}
+
+/// Returns an image some times larger with its edges kept sharp.
+fn Upscale(image imaging.FloatImage, factor i32) imaging.FloatImage {
+    if factor <= 1 return image.Copy()
+    var current = image.Share()
+    var reached = 1
+    while reached < factor {
+        current = upscaleTwice(current)
+        reached = reached * 2
+    }
+    if reached == factor return current
+    current.Resized(image.Width * factor, image.Height * factor)
+}

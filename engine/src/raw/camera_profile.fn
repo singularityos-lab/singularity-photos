@@ -1,0 +1,519 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+import texts
+
+/// A table of hue, saturation and value changes from a camera profile.
+struct HsvMap {
+    HueDivisions i32
+    SatDivisions i32
+    ValDivisions i32
+    Data num.Floats
+    SrgbGamma bool
+
+    fn Valid(self) bool {
+        self.HueDivisions > 0 && self.SatDivisions > 0 &&
+            wide(self.Data.Len()) >= wide(self.HueDivisions) * wide(self.SatDivisions) * wide(self.ValDivisions) * 3
+    }
+
+    fn Copy(self) HsvMap {
+        HsvMap {
+            HueDivisions = self.HueDivisions
+            SatDivisions = self.SatDivisions
+            ValDivisions = self.ValDivisions
+            Data = self.Data.Share()
+            SrgbGamma = self.SrgbGamma
+        }
+    }
+
+    fn look(self) hsvView {
+        hsvView {
+            Hues = self.HueDivisions
+            Sats = self.SatDivisions
+            Vals = self.ValDivisions
+            Data = self.Data.View()
+            Gamma = self.SrgbGamma
+        }
+    }
+}
+
+fn newHsvMap(hues i32, sats i32, vals i32, $data num.Floats) HsvMap {
+    HsvMap {
+        HueDivisions = hues
+        SatDivisions = sats
+        ValDivisions = num.MaxInt(1, vals)
+        Data = data
+        SrgbGamma = false
+    }
+}
+
+struct hsv {
+    H f64
+    S f64
+    V f64
+}
+
+struct hsvView {
+    Hues i32
+    Sats i32
+    Vals i32
+    Data num.FloatsView
+    Gamma bool
+
+    fn entryAt(self, hue i32, sat i32, val i32) i32 {
+        const h = ((hue % self.Hues) + self.Hues) % self.Hues
+        const s = num.ClampInt(sat, 0, self.Sats - 1)
+        const v = num.ClampInt(val, 0, self.Vals - 1)
+        ((v * self.Hues + h) * self.Sats + s) * 3
+    }
+
+    fn lookup(self, color hsv) hsv {
+        const hf = color.H / 360.0 * num.Real(self.Hues)
+        const sf = color.S * num.Real(self.Sats - 1)
+        const deep = self.Vals > 1
+        const vf = if deep { num.Clamp(color.V, 0.0, 1.0) * num.Real(self.Vals - 1) } else { 0.0 }
+        const h0 = num.FloorInt(hf)
+        const s0 = num.ClampInt(num.FloorInt(sf), 0, self.Sats - 1)
+        const v0 = num.FloorInt(vf)
+        const th = hf - num.Real(h0)
+        const ts = num.Clamp(sf - num.Real(s0), 0.0, 1.0)
+        const tv = vf - num.Real(v0)
+        var out = hsv { H = 0.0 S = 0.0 V = 0.0 }
+        var corner = 0
+        while corner < (if deep { 8 } else { 4 }) {
+            const a = corner & 1
+            const b = (corner >> 1) & 1
+            const c = corner >> 2
+            const wh = if a == 0 { 1.0 - th } else { th }
+            const ws = if b == 0 { 1.0 - ts } else { ts }
+            const wv = if c == 0 { 1.0 - tv } else { tv }
+            const weight = wh * ws * (if deep { wv } else { 1.0 })
+            const at = self.entryAt(h0 + a, s0 + b, v0 + c)
+            out.H += self.Data.At(at) * weight
+            out.S += self.Data.At(at + 1) * weight
+            out.V += self.Data.At(at + 2) * weight
+            corner += 1
+        }
+        out
+    }
+
+    fn change(self, color imaging.Rgba) imaging.Rgba {
+        var c = rgbToHsv(color.R, color.G, color.B)
+        const lv = if self.Gamma { imaging.LinearToSrgb(c.V) } else { c.V }
+        const d = self.lookup(hsv { H = c.H S = c.S V = lv })
+        c.H += d.H
+        c.S = num.Clamp(c.S * d.S, 0.0, 1.0)
+        if self.Gamma {
+            c.V = imaging.SrgbToLinear(num.Clamp(lv * d.V, 0.0, 1.0)) * num.Max(c.V, 1.0)
+        } else {
+            c.V *= d.V
+        }
+        hsvToRgb(c, color.A)
+    }
+}
+
+fn rgbToHsv(r f64, g f64, b f64) hsv {
+    const high = max3(r, g, b)
+    const d = high - min3(r, g, b)
+    const s = if high > 0.000000001 { d / high } else { 0.0 }
+    if d <= 0.000000001 return hsv { H = 0.0 S = s V = high }
+    var h = 60.0 * ((r - g) / d + 4.0)
+    if high == g { h = 60.0 * ((b - r) / d + 2.0) }
+    if high == r { h = 60.0 * ((g - b) / d) }
+    if h < 0.0 { h += 360.0 }
+    hsv { H = h S = s V = high }
+}
+
+fn hsvToRgb(color hsv, alpha f64) imaging.Rgba {
+    var h = num.Mod(color.H, 360.0)
+    if h < 0.0 { h += 360.0 }
+    const c = color.V * color.S
+    const x = c * (1.0 - num.Abs(num.Mod(h / 60.0, 2.0) - 1.0))
+    const m = color.V - c
+    const zero = m
+    const high = c + m
+    const mid = x + m
+    if h < 60.0 return imaging.Rgba { R = high G = mid B = zero A = alpha }
+    if h < 120.0 return imaging.Rgba { R = mid G = high B = zero A = alpha }
+    if h < 180.0 return imaging.Rgba { R = zero G = high B = mid A = alpha }
+    if h < 240.0 return imaging.Rgba { R = zero G = mid B = high A = alpha }
+    if h < 300.0 return imaging.Rgba { R = mid G = zero B = high A = alpha }
+    imaging.Rgba { R = high G = zero B = mid A = alpha }
+}
+
+/// A camera profile in the DCP format.
+struct DcpProfile {
+    Name String
+    CameraModel String
+    Path String
+    ColorMatrix1 num.Numbers
+    ColorMatrix2 num.Numbers
+    ForwardMatrix1 num.Numbers
+    ForwardMatrix2 num.Numbers
+    Temperature1 f64
+    Temperature2 f64
+    HueSatMap1 Option<HsvMap>
+    HueSatMap2 Option<HsvMap>
+    LookTable Option<HsvMap>
+    ToneCurve num.Numbers
+
+    fn Copy(self) DcpProfile {
+        DcpProfile {
+            Name = text.Copy(self.Name)
+            CameraModel = text.Copy(self.CameraModel)
+            Path = text.Copy(self.Path)
+            ColorMatrix1 = self.ColorMatrix1.Copy()
+            ColorMatrix2 = self.ColorMatrix2.Copy()
+            ForwardMatrix1 = self.ForwardMatrix1.Copy()
+            ForwardMatrix2 = self.ForwardMatrix2.Copy()
+            Temperature1 = self.Temperature1
+            Temperature2 = self.Temperature2
+            HueSatMap1 = copyMap(self.HueSatMap1)
+            HueSatMap2 = copyMap(self.HueSatMap2)
+            LookTable = copyMap(self.LookTable)
+            ToneCurve = self.ToneCurve.Copy()
+        }
+    }
+
+    /// Fills the profile from the fields of a TIFF directory.
+    fn ReadTags(&self, r TiffReader, ifd TiffIfd) void {
+        self.Name = r.GetString(ifd, 50936)
+        if self.CameraModel == "" { self.CameraModel = r.GetString(ifd, 50708) }
+        self.ColorMatrix1 = matrixOr(r.GetDoubles(ifd, 50721), self.ColorMatrix1)
+        self.ColorMatrix2 = matrixOr(r.GetDoubles(ifd, 50722), self.ColorMatrix2)
+        self.ForwardMatrix1 = matrixOr(r.GetDoubles(ifd, 50964), self.ForwardMatrix1)
+        self.ForwardMatrix2 = matrixOr(r.GetDoubles(ifd, 50965), self.ForwardMatrix2)
+        self.Temperature1 = IlluminantTemperature(uintOf(r, ifd, 50778))
+        self.Temperature2 = IlluminantTemperature(uintOf(r, ifd, 50779))
+        const srgb = r.GetUint(ifd, 51107, 0, 0) == 1
+        const dims = r.GetUints(ifd, 50937)
+        if dims.Len() >= 3 {
+            self.HueSatMap1 = readHsvMap(r, ifd, 50938, dims, srgb)
+            self.HueSatMap2 = readHsvMap(r, ifd, 50939, dims, srgb)
+        }
+        const lookDims = r.GetUints(ifd, 50981)
+        if lookDims.Len() >= 3 {
+            self.LookTable = readHsvMap(r, ifd, 50982, lookDims, r.GetUint(ifd, 51108, 0, 0) == 1)
+        }
+        self.ToneCurve = r.GetDoubles(ifd, 50940)
+    }
+
+    /// Changes the colours of a working image as the tables of the profile say.
+    fn ApplyLooks(self, &working imaging.FloatImage) void {
+        const none = isNoMap(self.HueSatMap1) && isNoMap(self.LookTable)
+        if none return
+        const toWide = imaging.PrimariesConversion(WorkingPrimaries(), imaging.ProPhoto())
+        imaging.Matrix3ApplyImage(toWide, &working)
+        applyHsvMap(self.HueSatMap1, &working)
+        applyHsvMap(self.LookTable, &working)
+        imaging.Matrix3ApplyImage(imaging.Matrix3Invert(toWide), &working)
+    }
+}
+
+fn copyMap(map Option<HsvMap>) Option<HsvMap> {
+    match map {
+        Some(found): .Some(found.Copy())
+        None: .None
+    }
+}
+
+fn copyProfile(profile Option<DcpProfile>) Option<DcpProfile> {
+    match profile {
+        Some(found): .Some(found.Copy())
+        None: .None
+    }
+}
+
+fn isNoMap(map Option<HsvMap>) bool {
+    match map {
+        Some(found): found.HueDivisions == 0
+        None: true
+    }
+}
+
+struct hsvJob {
+    Target imaging.ImageView
+    Map hsvView
+}
+
+fn hsvRows(job hsvJob, start i32, end i32) void {
+    var i = start * job.Target.Width
+    while i < end * job.Target.Width {
+        const p = job.Target.PixelAt(i * 4)
+        const positive = imaging.Rgba { R = num.Max(0.0, p.R) G = num.Max(0.0, p.G) B = num.Max(0.0, p.B) A = p.A }
+        job.Target.PutAt(i * 4, job.Map.change(positive))
+        i += 1
+    }
+}
+
+fn applyHsvMap(map Option<HsvMap>, &working imaging.FloatImage) void {
+    match map {
+        Some(found): {
+            const job = hsvJob { Target = working.View() Map = found.look() }
+            imaging.Range(working.Height, fn() transferable fn(i32, i32) void capture(job) {
+                fn(start i32, end i32) void capture(job) { hsvRows(job, start, end) }
+            }, 8)
+        }
+        None: {}
+    }
+}
+
+fn matrixOr(found num.Numbers, fallback num.Numbers) num.Numbers {
+    if found.Len() >= 9 return firstNumbers(found, 9)
+    fallback.Copy()
+}
+
+fn readHsvMap(r TiffReader, ifd TiffIfd, tag i32, dims num.Numbers, srgb bool) Option<HsvMap> {
+    const values = r.GetDoubles(ifd, tag)
+    if values.Len() == 0 return .None
+    var data = num.NewFloats(values.Len())
+    var i = 0
+    while i < values.Len() {
+        data.Set(i, values.At(i))
+        i += 1
+    }
+    if dims.At(0) > 65535.0 || dims.At(1) > 65535.0 || dims.At(2) > 65535.0 return .None
+    var map = newHsvMap(num.Int(dims.At(0)), num.Int(dims.At(1)), num.Int(dims.At(2)), $data)
+    map.SrgbGamma = srgb
+    if !map.Valid() return .None
+    .Some(map)
+}
+
+fn newDcpProfile() DcpProfile {
+    DcpProfile {
+        Name = ""
+        CameraModel = ""
+        Path = ""
+        ColorMatrix1 = num.NewNumbers()
+        ColorMatrix2 = num.NewNumbers()
+        ForwardMatrix1 = num.NewNumbers()
+        ForwardMatrix2 = num.NewNumbers()
+        Temperature1 = 0.0
+        Temperature2 = 0.0
+        HueSatMap1 = .None
+        HueSatMap2 = .None
+        LookTable = .None
+        ToneCurve = num.NewNumbers()
+    }
+}
+
+/// Reads a camera profile held in memory.
+fn ParseDcpProfile($data num.Octets) Result<DcpProfile, PhotoError> {
+    const reader = NewTiffReader($data, 0) else error { return .Err(error) }
+    const ifds = reader.Chain()
+    if ifds.Len() == 0 return .Err(.Invalid("Empty camera profile"))
+    var profile = newDcpProfile()
+    profile.ReadTags(reader, col.At(ifds, 0))
+    if profile.ColorMatrix1.Len() != 9 return .Err(.Invalid("Camera profile without colour matrix"))
+    .Ok(profile)
+}
+
+/// Reads a camera profile file.
+fn LoadDcpProfile(path String) Result<DcpProfile, PhotoError> {
+    const data = ReadFile(path) else error { return .Err(error) }
+    const parsed = ParseDcpProfile($data) else error { return .Err(error) }
+    var profile = parsed
+    profile.Path = text.Copy(path)
+    if profile.Name == "" {
+        profile.Name = texts.Replace(texts.Replace(gio.PathBasename(path), ".dcp", ""), ".DCP", "")
+    }
+    .Ok(profile)
+}
+
+/// The name of the profile made from the matrices alone.
+fn MatrixProfile() String { "matrix" }
+
+/// The name of the profile stored in the photo.
+fn EmbeddedProfile() String { "embedded" }
+
+/// Where an installed camera profile is and what it is for.
+struct profileEntry implements col.Cloner<profileEntry> {
+    Path String
+    Name String
+    Camera String
+
+    fn Clone(self) profileEntry {
+        profileEntry { Path = text.Copy(self.Path) Name = text.Copy(self.Name) Camera = text.Copy(self.Camera) }
+    }
+}
+
+fn environmentDirs(variable String) texts.List {
+    var dirs = texts.NewList()
+    match gio.GetenvValue(variable) {
+        Some(value): {
+            const parts = SplitText(value, ":")
+            var i = 0
+            while i < parts.Len() {
+                if parts.At(i) != "" { dirs.Append(parts.At(i)) }
+                i += 1
+            }
+        }
+        None: {}
+    }
+    dirs
+}
+
+/// Lists the directories searched for camera profiles.
+fn CameraProfileDirs() texts.List {
+    var dirs = environmentDirs("SINGULARITY_PHOTOS_PROFILE_DIRS")
+    dirs.Append(gio.BuildFilename3(gio.XdgUserDataDir(), "singularity-photos", "profiles"))
+    const system = gio.XdgSystemDataDirs()
+    var i = 0
+    while i < system.Len() {
+        dirs.Append(gio.BuildFilename3(col.TextAt(system, i), "singularity-photos", "profiles"))
+        i += 1
+    }
+    dirs
+}
+
+fn plainName(value String) String {
+    texts.Replace(texts.Replace(texts.Replace(Down(value), " ", ""), "-", ""), "_", "")
+}
+
+fn scanCameraProfiles() String {
+    var out = ""
+    const dirs = CameraProfileDirs()
+    var d = 0
+    while d < dirs.Len() {
+        const names = DirectoryNames(dirs.At(d))
+        var i = 0
+        while i < names.Len() {
+            const path = gio.BuildFilename(dirs.At(d), names.At(i))
+            if text.EndsWith(Down(path), ".dcp") {
+                match LoadDcpProfile(path) {
+                    Ok(profile): { out = out + path + "\n" + profile.Name + "\n" + profile.CameraModel + "\n" }
+                    Err(error): { discard error }
+                }
+            }
+            i += 1
+        }
+        d += 1
+    }
+    out
+}
+
+fn cameraProfileEntries() col.Vec<profileEntry> {
+    const known = match SharedText("profiles") {
+        Some(found): found
+        None: {
+            const scanned = scanCameraProfiles()
+            ShareText("profiles", scanned)
+            scanned
+        }
+    }
+    var list = col.NewVec<profileEntry>()
+    const lines = SplitText(known, "\n")
+    var i = 0
+    while i + 2 < lines.Len() {
+        list.Push(profileEntry { Path = lines.At(i) Name = lines.At(i + 1) Camera = lines.At(i + 2) })
+        i += 3
+    }
+    list
+}
+
+/// Looks for the installed camera profiles again.
+fn RescanCameraProfiles() void {
+    ForgetShared("profiles")
+    ShareText("profiles", scanCameraProfiles())
+}
+
+fn cameraOf(raw RawData) String {
+    if raw.Dng return text.Copy(raw.CameraModel)
+    ""
+}
+
+fn profilesForCamera(camera String) col.Vec<profileEntry> {
+    var list = col.NewVec<profileEntry>()
+    const key = plainName(camera)
+    if key == "" return list
+    const all = cameraProfileEntries()
+    var i = 0
+    while i < all.Len() {
+        const entry = col.At(all, i)
+        const other = plainName(entry.Camera)
+        if other == key || text.EndsWith(other, key) || text.EndsWith(key, other) { list.Push($entry) }
+        i += 1
+    }
+    list.Sort(fn(a profileEntry, b profileEntry) i32 { compareTexts(a.Name, b.Name) })
+    list
+}
+
+/// Compares two texts byte by byte.
+fn compareTexts(a String, b String) i32 {
+    var i = 0
+    while i < Size(a) && i < Size(b) {
+        const gap = ByteAt(a, i) - ByteAt(b, i)
+        if gap != 0 return gap
+        i += 1
+    }
+    Size(a) - Size(b)
+}
+
+/// Lists the profiles a raw photo can use.
+fn ListCameraProfiles(raw RawData) texts.List {
+    var names = listOf([MatrixProfile()])
+    if raw.EmbeddedProfile.IsSome() { names.Append(EmbeddedProfile()) }
+    const found = profilesForCamera(cameraOf(raw))
+    found.Each(fn(index i32, entry profileEntry) void capture(&names) {
+        discard index
+        names.Append(text.Copy(entry.Name))
+    })
+    names
+}
+
+/// Returns the name of a profile as the menus show it.
+fn CameraProfileLabel(name String) String {
+    if name == MatrixProfile() return gio.Gettext("Camera Matrix")
+    if name == EmbeddedProfile() return gio.Gettext("Embedded Profile")
+    text.Copy(name)
+}
+
+@threadlocal
+var lastCameraProfile Option<DcpProfile> = .None
+
+fn loadCached(path String) Option<DcpProfile> {
+    const kept = lastCameraProfile.With(fn(current Option<DcpProfile>) Option<DcpProfile> capture(path) {
+        match current {
+            Some(profile): {
+                if !text.Equal(profile.Path, path) return .None
+                .Some(profile.Copy())
+            }
+            None: .None
+        }
+    })
+    match kept {
+        Some(profile): { return .Some(profile) }
+        None: {}
+    }
+    const loaded = LoadDcpProfile(path) else error {
+        discard error
+        return .None
+    }
+    var pending Option<DcpProfile> = .Some(loaded.Copy())
+    lastCameraProfile.Edit(fn(&current Option<DcpProfile>) void capture(&pending) { current = replace pending with .None })
+    .Some(loaded)
+}
+
+/// Finds a camera profile by its name or path.
+fn FindCameraProfile(raw RawData, name String) Option<DcpProfile> {
+    if name == "" || name == MatrixProfile() return .None
+    if name == EmbeddedProfile() return copyProfile(raw.EmbeddedProfile)
+    const near = profilesForCamera(cameraOf(raw))
+    var i = 0
+    while i < near.Len() {
+        const entry = col.At(near, i)
+        if entry.Name == name return loadCached(entry.Path)
+        i += 1
+    }
+    const all = cameraProfileEntries()
+    i = 0
+    while i < all.Len() {
+        if col.At(all, i).Path == name return loadCached(name)
+        i += 1
+    }
+    .None
+}

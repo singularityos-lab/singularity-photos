@@ -1,0 +1,526 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import std.text
+
+/// How much each camera colour is multiplied by.
+struct Multipliers {
+    R f64
+    G f64
+    B f64
+
+    fn At(self, channel i32) f64 {
+        if channel == 0 return self.R
+        if channel == 1 return self.G
+        self.B
+    }
+
+    /// Returns the multipliers with green at one.
+    fn normalized(self) Multipliers {
+        const g = if self.G <= 0.0 { 0.000001 } else { self.G }
+        Multipliers { R = self.R / g G = 1.0 B = self.B / g }
+    }
+}
+
+fn evenMultipliers() Multipliers {
+    Multipliers { R = 1.0 G = 1.0 B = 1.0 }
+}
+
+/// A white point: its temperature in kelvin and its tint.
+struct WhiteBalance {
+    Temperature f64
+    Tint f64
+}
+
+struct chroma {
+    X f64
+    Y f64
+}
+
+fn planckUv(temperature f64) chroma {
+    const t = num.Clamp(temperature, 1000.0, 100000.0)
+    chroma {
+        X = (0.860117757 + 0.000154118254 * t + 0.000000128641212 * t * t) / (1.0 + 0.000842420235 * t + 0.000000708145163 * t * t)
+        Y = (0.317398726 + 0.0000422806245 * t + 0.0000000420481691 * t * t) / (1.0 - 0.0000289741816 * t + 0.000000161456053 * t * t)
+    }
+}
+
+/// Returns the CIE x and y of a white point.
+fn whiteXy(temperature f64, tint f64) chroma {
+    const p0 = planckUv(temperature)
+    const p1 = planckUv(temperature * 1.01)
+    const du = p1.X - p0.X
+    const dv = p1.Y - p0.Y
+    const length = num.Sqrt(du * du + dv * dv)
+    var nu = 0.0
+    var nv = 1.0
+    if length > 0.0 {
+        nu = 0.0 - dv / length
+        nv = du / length
+    }
+    if nv < 0.0 {
+        nu = 0.0 - nu
+        nv = 0.0 - nv
+    }
+    const u = p0.X + nu * tint / 3000.0
+    const v = p0.Y + nv * tint / 3000.0
+    const d = 2.0 * u - 8.0 * v + 4.0
+    chroma { X = 3.0 * u / d Y = 2.0 * v / d }
+}
+
+/// Returns the XYZ colour of a white point, with Y at one.
+fn WhiteXyz(temperature f64, tint f64) num.Numbers {
+    const xy = whiteXy(temperature, tint)
+    num.NumbersOf([xy.X / xy.Y, 1.0, (1.0 - xy.X - xy.Y) / xy.Y])
+}
+
+/// Multiplies a 3 by 3 matrix with a colour.
+fn matrixMul(m num.Numbers, x f64, y f64, z f64) num.Numbers {
+    num.NumbersOf([
+        m.At(0) * x + m.At(1) * y + m.At(2) * z,
+        m.At(3) * x + m.At(4) * y + m.At(5) * z,
+        m.At(6) * x + m.At(7) * y + m.At(8) * z
+    ])
+}
+
+fn diagonal(a f64, b f64, c f64) num.Numbers {
+    num.NumbersOf([a, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, c])
+}
+
+/// Returns the temperature of an EXIF light source, or 0.
+fn IlluminantTemperature(code i32) f64 {
+    if code == 1 || code == 4 || code == 9 return 5500.0
+    if code == 2 || code == 14 return 4150.0
+    if code == 3 return 2850.0
+    if code == 10 return 6500.0
+    if code == 11 return 7500.0
+    if code == 12 return 6430.0
+    if code == 13 return 5000.0
+    if code == 15 return 3525.0
+    if code == 16 return 2925.0
+    if code == 17 return 2856.0
+    if code == 18 return 4874.0
+    if code == 19 return 6774.0
+    if code == 20 return 5503.0
+    if code == 21 return 6504.0
+    if code == 22 return 7504.0
+    if code == 23 return 5003.0
+    if code == 24 return 3200.0
+    0.0
+}
+
+/// Lists how blown highlights can be treated.
+fn HighlightModes() [3]String {
+    ["reconstruct", "blend", "clip"]
+}
+
+/// Blends the matrices of two light sources for a temperature.
+fn InterpolateMatrices(cm1 num.Numbers, cm2 num.Numbers, t1 f64, t2 f64, temperature f64) num.Numbers {
+    if cm1.Len() != 9 return cm2.Copy()
+    if cm2.Len() != 9 || t1 <= 0.0 || t2 <= 0.0 || num.Abs(t1 - t2) < 1.0 return cm1.Copy()
+    if t1 > t2 return InterpolateMatrices(cm2, cm1, t2, t1, temperature)
+    const g = num.Clamp((1.0 / temperature - 1.0 / t2) / (1.0 / t1 - 1.0 / t2), 0.0, 1.0)
+    var m = num.NewNumbers()
+    var i = 0
+    while i < 9 {
+        m.Push(g * cm1.At(i) + (1.0 - g) * cm2.At(i))
+        i += 1
+    }
+    m
+}
+
+struct matrixPair {
+    Cm1 num.Numbers
+    Cm2 num.Numbers
+    T1 f64
+    T2 f64
+
+    fn at(self, temperature f64) num.Numbers {
+        InterpolateMatrices(self.Cm1, self.Cm2, self.T1, self.T2, temperature)
+    }
+}
+
+fn resolveMatrices(raw RawData) matrixPair {
+    if raw.CameraProfileName != "" {
+        match FindCameraProfile(raw, raw.CameraProfileName) {
+            Some(profile): {
+                if profile.ColorMatrix1.Len() == 9 {
+                    return matrixPair {
+                        Cm1 = profile.ColorMatrix1.Copy()
+                        Cm2 = profile.ColorMatrix2.Copy()
+                        T1 = profile.Temperature1
+                        T2 = profile.Temperature2
+                    }
+                }
+            }
+            None: {}
+        }
+    }
+    if raw.Dng && raw.ColorMatrix1.Len() == 9 {
+        return matrixPair {
+            Cm1 = raw.ColorMatrix1.Copy()
+            Cm2 = raw.ColorMatrix2.Copy()
+            T1 = raw.Temperature1
+            T2 = raw.Temperature2
+        }
+    }
+    matrixPair { Cm1 = raw.XyzToCamera.Copy() Cm2 = num.NewNumbers() T1 = 0.0 T2 = 0.0 }
+}
+
+/// Returns the matrix from XYZ to camera colours at a temperature.
+fn XyzToCameraFor(raw RawData, temperature f64) num.Numbers {
+    resolveMatrices(raw).at(temperature)
+}
+
+/// Returns the multipliers that turn a white point neutral.
+fn MultipliersAt(raw RawData, temperature f64, tint f64) Multipliers {
+    multipliersWith(resolveMatrices(raw), temperature, tint)
+}
+
+fn inverseOr(value f64) f64 {
+    if value > 0.000000001 return 1.0 / value
+    1.0
+}
+
+fn multipliersWith(pair matrixPair, temperature f64, tint f64) Multipliers {
+    const cm = pair.at(temperature)
+    const xy = whiteXy(temperature, tint)
+    const neutral = matrixMul(cm, xy.X / xy.Y, 1.0, (1.0 - xy.X - xy.Y) / xy.Y)
+    const plain = Multipliers {
+        R = inverseOr(neutral.At(0))
+        G = inverseOr(neutral.At(1))
+        B = inverseOr(neutral.At(2))
+    }
+    plain.normalized()
+}
+
+/// Guesses the multipliers from the average colour of the photo.
+fn AutoMultipliers(raw RawData) Multipliers {
+    var sr = 0.0
+    var sg = 0.0
+    var sb = 0.0
+    const image = raw.Camera.ScaledToFit(512)
+    const n = image.PixelCount()
+    var i = 0
+    while i < n {
+        const cr = image.Data.At(i * 4)
+        const cg = image.Data.At(i * 4 + 1)
+        const cb = image.Data.At(i * 4 + 2)
+        const l = cr + cg + cb
+        i += 1
+        if cr >= raw.ClipLevel.R * 0.97 || cg >= raw.ClipLevel.G * 0.97 || cb >= raw.ClipLevel.B * 0.97 || l < 0.01 continue
+        const w = num.Sqrt(l)
+        sr += cr * w
+        sg += cg * w
+        sb += cb * w
+    }
+    if sr <= 0.0 || sg <= 0.0 || sb <= 0.0 return raw.AsShotMultipliers
+    Multipliers { R = sg / sr G = 1.0 B = sg / sb }
+}
+
+/// Returns the multipliers of a white balance mode.
+fn MultipliersFor(raw RawData, mode String, temperature f64, tint f64) Multipliers {
+    if mode == "auto" return AutoMultipliers(raw)
+    if mode == "custom" || mode == "temperature" return MultipliersAt(raw, temperature, tint)
+    const preset = PresetTemperature(mode)
+    if preset > 0.0 return MultipliersAt(raw, preset, PresetTint(mode))
+    raw.AsShotMultipliers.normalized()
+}
+
+/// Returns the temperature of a white balance preset, or 0.
+fn PresetTemperature(mode String) f64 {
+    if mode == "daylight" || mode == "flash" return 5500.0
+    if mode == "cloudy" return 6500.0
+    if mode == "shade" return 7500.0
+    if mode == "tungsten" return 2850.0
+    if mode == "fluorescent" return 3800.0
+    0.0
+}
+
+fn PresetTint(mode String) f64 {
+    if mode == "cloudy" || mode == "shade" return 10.0
+    if mode == "fluorescent" return 21.0
+    0.0
+}
+
+struct logGap {
+    R f64
+    B f64
+
+    fn squared(self) f64 {
+        self.R * self.R + self.B * self.B
+    }
+}
+
+fn gapFor(pair matrixPair, t f64, tint f64, lr f64, lb f64) logGap {
+    const m = multipliersWith(pair, t, tint)
+    logGap { R = num.Log(m.R) - lr B = num.Log(m.B) - lb }
+}
+
+/// Finds the white point that gives some multipliers.
+fn TemperatureFor(raw RawData, multipliers Multipliers) WhiteBalance {
+    const wanted = multipliers.normalized()
+    const lr = num.Log(num.Max(wanted.R, 0.000001))
+    const lb = num.Log(num.Max(wanted.B, 0.000001))
+    const pair = resolveMatrices(raw)
+    var bestT = 5500.0
+    var bestTint = 0.0
+    var best = num.MaxReal()
+    var i = 0
+    while i <= 120 {
+        const t = 2000.0 * num.Pow(25.0, num.Real(i) / 120.0)
+        var j = -15
+        while j <= 15 {
+            const e = gapFor(pair, t, num.Real(j) * 10.0, lr, lb).squared()
+            if e < best {
+                best = e
+                bestT = t
+                bestTint = num.Real(j) * 10.0
+            }
+            j += 1
+        }
+        i += 1
+    }
+    refineTemperature(pair, lr, lb, bestT, bestTint, best)
+}
+
+fn refineTemperature(pair matrixPair, lr f64, lb f64, startT f64, startTint f64, startError f64) WhiteBalance {
+    var lt = num.Log(startT)
+    var tint = startTint
+    var best = startError
+    var round = 0
+    while round < 30 {
+        round += 1
+        const f = gapFor(pair, num.Exp(lt), tint, lr, lb)
+        if num.Abs(f.R) + num.Abs(f.B) < 0.0000000001 break
+        const a = gapFor(pair, num.Exp(lt + 0.0001), tint, lr, lb)
+        const b = gapFor(pair, num.Exp(lt), tint + 0.01, lr, lb)
+        const j00 = (a.R - f.R) / 0.0001
+        const j10 = (a.B - f.B) / 0.0001
+        const j01 = (b.R - f.R) / 0.01
+        const j11 = (b.B - f.B) / 0.01
+        const det = j00 * j11 - j01 * j10
+        if num.Abs(det) < 0.00000000000001 break
+        const stepT = (j11 * f.R - j01 * f.B) / det
+        const stepTint = (j00 * f.B - j10 * f.R) / det
+        var nextT = num.Clamp(lt - stepT, num.Log(1500.0), num.Log(60000.0))
+        var nextTint = num.Clamp(tint - stepTint, -200.0, 200.0)
+        var e = gapFor(pair, num.Exp(nextT), nextTint, lr, lb).squared()
+        if e > best {
+            nextT = lt - stepT * 0.3
+            nextTint = tint - stepTint * 0.3
+            e = gapFor(pair, num.Exp(nextT), nextTint, lr, lb).squared()
+            if e > best break
+        }
+        lt = nextT
+        tint = nextTint
+        best = e
+    }
+    WhiteBalance {
+        Temperature = num.Clamp(num.Exp(lt), 2000.0, 50000.0)
+        Tint = num.Clamp(tint, -150.0, 150.0)
+    }
+}
+
+/// Returns the matrix from balanced camera colours to the working space.
+fn CameraToWorking(raw RawData, multipliers Multipliers) num.Numbers {
+    const white = TemperatureFor(raw, multipliers)
+    const cm = resolveMatrices(raw).at(white.Temperature)
+    const undo = diagonal(1.0 / multipliers.R, 1.0 / multipliers.G, 1.0 / multipliers.B)
+    const toXyz = imaging.Matrix3Multiply(imaging.Matrix3Invert(cm), undo)
+    const xyz = matrixMul(toXyz, 1.0, 1.0, 1.0)
+    const sum = xyz.At(0) + xyz.At(1) + xyz.At(2)
+    const p = WorkingPrimaries()
+    const fromXyz = imaging.Matrix3Invert(p.ToXyz())
+    if xyz.At(1) <= 0.000000001 || sum <= 0.000000001 return imaging.Matrix3Multiply(fromXyz, raw.CameraToXyz)
+    const adapt = imaging.Matrix3Bradford(xyz.At(0) / sum, xyz.At(1) / sum, p.Wx, p.Wy)
+    const m = imaging.Matrix3Multiply(fromXyz, imaging.Matrix3Multiply(adapt, toXyz))
+    scaled(m, 1.0 / xyz.At(1))
+}
+
+/// Repairs the colour of highlights that at least one channel lost.
+fn ReconstructHighlights(&image imaging.FloatImage, clip Multipliers, mode String) void {
+    if mode == "none" return
+    if mode == "clip" {
+        clipHighlights(&image, clip)
+        return
+    }
+    const n = image.PixelCount()
+    var clipped = num.NewOctets(n)
+    var any = false
+    var i = 0
+    while i < n {
+        if clippedCount(image, i, clip) > 0 {
+            clipped.Set(i, 1)
+            any = true
+        }
+        i += 1
+    }
+    if !any return
+    if mode == "blend" {
+        blendHighlights(&image, clip, clipped)
+        return
+    }
+    rebuildHighlights(&image, clip, clipped)
+}
+
+fn clipHighlights(&image imaging.FloatImage, clip Multipliers) void {
+    const least = min3(clip.R, clip.G, clip.B)
+    var i = 0
+    while i < image.PixelCount() {
+        var c = 0
+        while c < 3 {
+            image.Data.Set(i * 4 + c, num.Min(image.Data.At(i * 4 + c), least))
+            c += 1
+        }
+        i += 1
+    }
+}
+
+fn clippedCount(image imaging.FloatImage, pixel i32, clip Multipliers) i32 {
+    var count = 0
+    var c = 0
+    while c < 3 {
+        if image.Data.At(pixel * 4 + c) >= clip.At(c) * 0.995 { count += 1 }
+        c += 1
+    }
+    count
+}
+
+fn blendHighlights(&image imaging.FloatImage, clip Multipliers, clipped num.Octets) void {
+    var i = 0
+    while i < image.PixelCount() {
+        if clipped.At(i) != 0 {
+            const t = num.Real(clippedCount(image, i, clip)) / 3.0
+            const r = num.Min(image.Data.At(i * 4), clip.R)
+            const g = num.Min(image.Data.At(i * 4 + 1), clip.G)
+            const b = num.Min(image.Data.At(i * 4 + 2), clip.B)
+            const top = num.Max(0.0, max3(r, g, b))
+            image.Data.Set(i * 4, r + (top - r) * t)
+            image.Data.Set(i * 4 + 1, g + (top - g) * t)
+            image.Data.Set(i * 4 + 2, b + (top - b) * t)
+        }
+        i += 1
+    }
+}
+
+fn addTo(&plane num.Floats, at i32, value f64) void {
+    plane.Set(at, plane.At(at) + value)
+}
+
+fn rebuildHighlights(&image imaging.FloatImage, clip Multipliers, clipped num.Octets) void {
+    const w = image.Width
+    const h = image.Height
+    const sw = num.MaxInt(1, w / 8)
+    const sh = num.MaxInt(1, h / 8)
+    const least = min3(clip.R, clip.G, clip.B)
+    var rg = num.NewFloats(sw * sh)
+    var bg = num.NewFloats(sw * sh)
+    var weight = num.NewFloats(sw * sh)
+    var i = 0
+    while i < w * h {
+        const g = image.Data.At(i * 4 + 1)
+        if clipped.At(i) == 0 && g >= least * 0.2 {
+            const sx = num.MinInt(sw - 1, num.IntOf(wide(i % w) * wide(sw) / wide(w)))
+            const sy = num.MinInt(sh - 1, num.IntOf(wide(i / w) * wide(sh) / wide(h)))
+            const s = sy * sw + sx
+            addTo(&rg, s, image.Data.At(i * 4) / g)
+            addTo(&bg, s, image.Data.At(i * 4 + 2) / g)
+            addTo(&weight, s, 1.0)
+        }
+        i += 1
+    }
+    const sigma = num.Max(2.0, num.Real(num.MaxInt(sw, sh)) / 16.0)
+    const softR = imaging.GaussianPlane(rg, sw, sh, sigma)
+    const softB = imaging.GaussianPlane(bg, sw, sh, sigma)
+    const softW = imaging.GaussianPlane(weight, sw, sh, sigma)
+    i = 0
+    while i < w * h {
+        if clipped.At(i) != 0 {
+            const sx = (num.Real(i % w) + 0.5) * num.Real(sw) / num.Real(w)
+            const sy = (num.Real(i / w) + 0.5) * num.Real(sh) / num.Real(h)
+            const ww = samplePlane(softW.View(), sw, sh, sx, sy)
+            var kr = 1.0
+            var kb = 1.0
+            if ww > 0.0001 {
+                kr = samplePlane(softR.View(), sw, sh, sx, sy) / ww
+                kb = samplePlane(softB.View(), sw, sh, sx, sy) / ww
+            }
+            rebuildPixel(&image, i, clip, kr, kb)
+        }
+        i += 1
+    }
+}
+
+fn rebuildPixel(&image imaging.FloatImage, i i32, clip Multipliers, kr f64, kb f64) void {
+    var r = image.Data.At(i * 4)
+    const g = image.Data.At(i * 4 + 1)
+    var b = image.Data.At(i * 4 + 2)
+    const lostR = r >= clip.R * 0.995
+    const lostG = g >= clip.G * 0.995
+    const lostB = b >= clip.B * 0.995
+    var green = g
+    if lostG {
+        const fromR = if lostR { 0.0 } else { r / num.Max(kr, 0.001) }
+        const fromB = if lostB { 0.0 } else { b / num.Max(kb, 0.001) }
+        green = max3(clip.G, fromR, fromB)
+    }
+    if lostR { r = num.Max(clip.R, green * kr) }
+    if lostB { b = num.Max(clip.B, green * kb) }
+    if lostR && lostG && lostB {
+        const top = max3(r, green, b)
+        r = top
+        green = top
+        b = top
+    }
+    image.Data.Set(i * 4, r)
+    image.Data.Set(i * 4 + 1, green)
+    image.Data.Set(i * 4 + 2, b)
+}
+
+struct gainJob {
+    Target imaging.ImageView
+    Gain Multipliers
+}
+
+fn gainRows(job gainJob, start i32, end i32) void {
+    var i = start * job.Target.Width
+    while i < end * job.Target.Width {
+        const p = job.Target.PixelAt(i * 4)
+        job.Target.PutAt(i * 4, imaging.Rgba { R = p.R * job.Gain.R G = p.G * job.Gain.G B = p.B * job.Gain.B A = p.A })
+        i += 1
+    }
+}
+
+/// Multiplies the three colours of an image.
+fn applyGains(&image imaging.FloatImage, gain Multipliers) void {
+    const job = gainJob { Target = image.View() Gain = gain }
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { gainRows(job, start, end) }
+    }, 8)
+}
+
+/// Turns camera pixels into the working space.
+fn DevelopRaw(raw RawData, multipliers Multipliers, highlightMode String) imaging.FloatImage {
+    var image = raw.Camera.Copy()
+    applyGains(&image, multipliers)
+    const clip = Multipliers {
+        R = raw.ClipLevel.R * multipliers.R
+        G = raw.ClipLevel.G * multipliers.G
+        B = raw.ClipLevel.B * multipliers.B
+    }
+    const known = oneOf(highlightMode, ["clip", "blend", "none"])
+    const mode = if known { text.Copy(highlightMode) } else { "reconstruct" }
+    ReconstructHighlights(&image, clip, mode)
+    const m = CameraToWorking(raw, multipliers)
+    const exposure = if num.Abs(raw.BaselineExposure) > 0.000001 { num.Pow(2.0, raw.BaselineExposure) } else { 1.0 }
+    imaging.Matrix3ApplyImage(scaled(m, exposure), &image)
+    if raw.CameraProfileName != "" {
+        match FindCameraProfile(raw, raw.CameraProfileName) {
+            Some(profile): { profile.ApplyLooks(&image) }
+            None: {}
+        }
+    }
+    image
+}

@@ -1,0 +1,129 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit
+
+/// Returns the primaries of the space photos are edited in.
+fn WorkingPrimaries() imaging.Primaries {
+    imaging.Rec2020()
+}
+
+fn fromSrgbMatrix() num.Numbers {
+    imaging.PrimariesConversion(imaging.Rec709(), WorkingPrimaries())
+}
+
+fn toSrgbMatrix() num.Numbers {
+    imaging.PrimariesConversion(WorkingPrimaries(), imaging.Rec709())
+}
+
+fn WorkingProfile() imaging.IccProfile {
+    imaging.LinearRec2020Profile()
+}
+
+/// Moves linear sRGB pixels into the working space.
+fn FromLinearSrgb(&image imaging.FloatImage) void {
+    imaging.Matrix3ApplyImage(fromSrgbMatrix(), &image)
+}
+
+/// Moves working space pixels into linear sRGB.
+fn ToLinearSrgb(&image imaging.FloatImage) void {
+    imaging.Matrix3ApplyImage(toSrgbMatrix(), &image)
+}
+
+/// Turns pixels encoded in a colour profile into the working space.
+fn FromProfile(encoded imaging.FloatImage, source imaging.IccProfile) imaging.FloatImage {
+    var image = encoded.Copy()
+    const transform = imaging.NewColorTransform(source, WorkingProfile(), .Perceptual, false)
+    if !transform.Valid() {
+        Linearize(&image)
+        FromLinearSrgb(&image)
+        return image
+    }
+    transform.Apply(&image)
+    image
+}
+
+fn linearizeRows(image imaging.ImageView, start i32, end i32) void {
+    var i = start * image.Width
+    while i < end * image.Width {
+        var c = 0
+        while c < 3 {
+            image.Data.Set(i * 4 + c, imaging.SrgbToLinear(image.Data.At(i * 4 + c)))
+            c += 1
+        }
+        i += 1
+    }
+}
+
+fn encodeRows(image imaging.ImageView, start i32, end i32) void {
+    var i = start * image.Width
+    while i < end * image.Width {
+        var c = 0
+        while c < 3 {
+            image.Data.Set(i * 4 + c, imaging.LinearToSrgb(image.Data.At(i * 4 + c)))
+            c += 1
+        }
+        i += 1
+    }
+}
+
+/// Turns sRGB encoded pixels into linear light.
+fn Linearize(&image imaging.FloatImage) void {
+    const pixels = image.View()
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(pixels) {
+        fn(start i32, end i32) void capture(pixels) { linearizeRows(pixels, start, end) }
+    }, 8)
+}
+
+/// Turns linear pixels into sRGB encoding.
+fn EncodeSrgb(&image imaging.FloatImage) void {
+    const pixels = image.View()
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(pixels) {
+        fn(start i32, end i32) void capture(pixels) { encodeRows(pixels, start, end) }
+    }, 8)
+}
+
+/// Returns a copy of a working image encoded as sRGB.
+fn ToSrgbEncoded(working imaging.FloatImage) imaging.FloatImage {
+    var image = working.Copy()
+    ToLinearSrgb(&image)
+    EncodeSrgb(&image)
+    image
+}
+
+/// Returns a copy of a working image encoded in a colour profile.
+fn ToProfile(working imaging.FloatImage, target imaging.IccProfile, intent imaging.RenderingIntent) imaging.FloatImage {
+    if target.Id == "srgb" return ToSrgbEncoded(working)
+    var image = working.Copy()
+    const transform = imaging.NewColorTransform(WorkingProfile(), target, intent, true)
+    if transform.Valid() {
+        transform.Apply(&image)
+    }
+    image
+}
+
+/// Returns a working image as bytes ready to show, through the profile of
+/// the display when there is one; false as the encode flag means the pixels
+/// are already encoded.
+fn ToDisplayTexture(working imaging.FloatImage, display Option<imaging.ColorTransform>) Option<sit.Texture> {
+    var image = working.Copy()
+    match display {
+        Some(transform): {
+            if transform.Valid() {
+                transform.Apply(&image)
+                const shown = imaging.ToTexture(image, false) else { return .None }
+                return .Some(shown)
+            }
+        }
+        None: {}
+    }
+    ToLinearSrgb(&image)
+    const texture = imaging.ToTexture(image, true) else { return .None }
+    .Some(texture)
+}
+
+/// Returns the brightness of a working space colour.
+fn WorkingLuminance(r f64, g f64, b f64) f64 {
+    0.2627 * r + 0.6780 * g + 0.0593 * b
+}

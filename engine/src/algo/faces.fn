@@ -1,0 +1,523 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+/// Running sums of a plane, its square and its skin.
+struct integralView {
+    W i32
+    H i32
+    Sum num.FloatsView
+    Square num.FloatsView
+    Skin num.FloatsView
+
+    fn box(self, table num.FloatsView, x0 f64, y0 f64, x1 f64, y1 f64) f64 {
+        const ax = num.ClampInt(num.Int(x0), 0, self.W)
+        const ay = num.ClampInt(num.Int(y0), 0, self.H)
+        const bx = num.MinInt(num.MaxInt(num.Int(x1), ax + 1), self.W)
+        const by = num.MinInt(num.MaxInt(num.Int(y1), ay + 1), self.H)
+        if bx <= ax || by <= ay return 0.0
+        const line = self.W + 1
+        const total = whole(table, by * line + bx) - whole(table, ay * line + bx) - whole(table, by * line + ax) + whole(table, ay * line + ax)
+        total / num.Real((bx - ax) * (by - ay))
+    }
+
+    fn part(self, table num.FloatsView, x f64, y f64, s f64, area [4]f64) f64 {
+        self.box(table, x + area[0] * s, y + area[1] * s, x + area[2] * s, y + area[3] * s)
+    }
+}
+
+/// Reads a sum kept as a large and a small part.
+fn whole(table num.FloatsView, i i32) f64 {
+    table.At(i * 2) + table.At(i * 2 + 1)
+}
+
+fn putWhole(&table num.Floats, i i32, value f64) void {
+    table.Set(i * 2, value)
+    table.Set(i * 2 + 1, value - table.At(i * 2))
+}
+
+fn sumsOf(plane num.Floats, w i32, h i32, squared bool) num.Floats {
+    var table = num.NewFloats((w + 1) * (h + 1) * 2)
+    var above = zeros(w + 1)
+    var y = 0
+    while y < h {
+        var row = 0.0
+        var x = 0
+        while x < w {
+            const v = plane.At(y * w + x)
+            row += if squared { v * v } else { v }
+            above.Set(x + 1, above.At(x + 1) + row)
+            putWhole(&table, (y + 1) * (w + 1) + x + 1, above.At(x + 1))
+            x += 1
+        }
+        y += 1
+    }
+    table
+}
+
+fn skinLikelihood(p imaging.Rgba) f64 {
+    const y = 0.299 * p.R + 0.587 * p.G + 0.114 * p.B
+    const cb = (p.B - y) * 0.564
+    const cr = (p.R - y) * 0.713
+    if y < 0.3 || y > 0.98 || cr <= 0.005 || cb > 0.02 return 0.0
+    const hue = num.Atan2(cr, 0.0 - cb) * 180.0 / num.Pi()
+    if hue < 25.0 || hue > 75.0 return 0.0
+    const chroma = num.Hypot(cr, cb)
+    if chroma < 0.03 || chroma > 0.19 return 0.0
+    1.0
+}
+
+struct scanJob {
+    Table integralView
+    UseSkin bool
+    Sizes num.FloatsView
+    Counts num.IntsView
+    Found num.FloatsView
+    Room i32
+}
+
+/// Says how much of a window looks like skin, or -1 when it is no face.
+fn skinPart(job scanJob, x f64, y f64, s f64) f64 {
+    if !job.UseSkin return 1.0
+    const t = job.Table
+    const inside = t.part(t.Skin, x, y, s, [0.2, 0.45, 0.8, 0.9])
+    if inside < 0.5 return -1.0
+    const left = t.part(t.Skin, x, y, s, [-0.35, 0.2, -0.05, 0.8])
+    const right = t.part(t.Skin, x, y, s, [1.05, 0.2, 1.35, 0.8])
+    const above = t.part(t.Skin, x, y, s, [0.1, -0.3, 0.9, -0.02])
+    if inside - (left + right + above) / 3.0 < 0.25 return -1.0
+    inside
+}
+
+fn symmetry(t integralView, x f64, y f64, s f64) f64 {
+    var sa = 0.0
+    var sb = 0.0
+    var saa = 0.0
+    var sbb = 0.0
+    var sab = 0.0
+    var k = 0
+    while k < 72 {
+        const i = num.Real(k % 6)
+        const j = num.Real(k / 6)
+        const a = t.box(t.Sum, x + s * i / 12.0, y + s * j / 12.0, x + s * (i + 1.0) / 12.0, y + s * (j + 1.0) / 12.0)
+        const b = t.box(t.Sum, x + s * (11.0 - i) / 12.0, y + s * j / 12.0, x + s * (12.0 - i) / 12.0, y + s * (j + 1.0) / 12.0)
+        sa += a
+        sb += b
+        saa += a * a
+        sbb += b * b
+        sab += a * b
+        k += 1
+    }
+    const ma = sa / 72.0
+    const mb = sb / 72.0
+    (sab / 72.0 - ma * mb) / num.Sqrt(num.Max(0.000000000001, (saa / 72.0 - ma * ma) * (sbb / 72.0 - mb * mb)))
+}
+
+fn windowScore(job scanJob, x f64, y f64, s f64) f64 {
+    const t = job.Table
+    const mean = t.box(t.Sum, x, y, x + s, y + s)
+    const spread = t.box(t.Square, x, y, x + s, y + s) - mean * mean
+    if spread < 0.0025 return 0.0
+    const sd = num.Sqrt(spread)
+    const left = t.part(t.Sum, x, y, s, [0.14, 0.24, 0.42, 0.44])
+    const right = t.part(t.Sum, x, y, s, [0.58, 0.24, 0.86, 0.44])
+    const bridge = t.part(t.Sum, x, y, s, [0.43, 0.24, 0.57, 0.46])
+    const e1 = (bridge - left) / sd
+    const e2 = (bridge - right) / sd
+    if e1 < 0.25 || e2 < 0.25 || num.Abs(left - right) / sd > 0.9 return 0.0
+    const eyes = (left + right) / 2.0
+    const cheeks = t.part(t.Sum, x, y, s, [0.15, 0.5, 0.85, 0.64])
+    const e3 = (cheeks - eyes) / sd
+    if e3 < 0.35 return 0.0
+    const forehead = t.part(t.Sum, x, y, s, [0.22, 0.04, 0.78, 0.2])
+    const mouth = t.part(t.Sum, x, y, s, [0.32, 0.72, 0.68, 0.82])
+    const skin = skinPart(job, x, y, s)
+    if skin < 0.0 return 0.0
+    const even = symmetry(t, x, y, s)
+    if even < 0.3 return 0.0
+    0.2 * sigmoid((e1 + e2 - 1.0) * 2.0) + 0.2 * sigmoid((e3 - 0.8) * 2.0) + 0.1 * sigmoid((forehead - eyes) / sd * 2.0) + 0.15 * sigmoid((cheeks - mouth) / sd * 2.0) + 0.2 * num.Clamp(even, 0.0, 1.0) + 0.15 * skin
+}
+
+fn scanRuns(job scanJob, start i32, end i32) void {
+    var k = start
+    while k < end {
+        const s = job.Sizes.At(k)
+        const stride = num.Max(1.0, s / 10.0)
+        var used = 0
+        var y = 0.0
+        while y + s <= num.Real(job.Table.H) {
+            var x = 0.0
+            while x + s <= num.Real(job.Table.W) {
+                const score = windowScore(job, x, y, s)
+                if score >= 0.68 && used < job.Room {
+                    const at = (k * job.Room + used) * 3
+                    job.Found.Set(at, x)
+                    job.Found.Set(at + 1, y)
+                    job.Found.Set(at + 2, score)
+                    used += 1
+                }
+                x += stride
+            }
+            y += stride
+        }
+        job.Counts.Set(k, used)
+        k += 1
+    }
+}
+
+/// Faces in the order they were found.
+struct FaceList {
+    items col.Vec<FaceBox>
+
+    fn Len(self) i32 { self.items.Len() }
+
+    fn Add(&self, face FaceBox) void { self.items.Push(face) }
+
+    fn At(self, index i32) FaceBox {
+        var found = FaceBox { X = 0.0 Y = 0.0 Width = 0.0 Height = 0.0 Score = 0.0 }
+        self.items.Visit(index, fn(face FaceBox) void capture(&found) { found = face })
+        found
+    }
+}
+
+fn NewFaceList() FaceList {
+    FaceList { items = col.NewVec<FaceBox>() }
+}
+
+fn scanFaces(small imaging.FloatImage) FaceList {
+    const w = small.Width
+    const h = small.Height
+    const n = w * h
+    var light = num.NewFloats(n)
+    var skin = num.NewFloats(n)
+    var color = 0.0
+    var i = 0
+    while i < n {
+        const p = small.Pixel(i % w, i / w)
+        light.Set(i, 0.299 * p.R + 0.587 * p.G + 0.114 * p.B)
+        skin.Set(i, skinLikelihood(p))
+        color += max3(p.R, p.G, p.B) - min3(p.R, p.G, p.B)
+        i += 1
+    }
+    var sizes = num.NewNumbers()
+    var s = 24.0
+    while s <= num.Real(num.MinInt(w, h)) * 0.9 {
+        sizes.Push(s)
+        s = s * 1.2
+    }
+    var list = NewFaceList()
+    if sizes.Len() == 0 return list
+    var steps = num.NewFloats(sizes.Len())
+    i = 0
+    while i < sizes.Len() {
+        steps.Set(i, sizes.At(i))
+        i += 1
+    }
+    const sum = sumsOf(light, w, h, false)
+    const square = sumsOf(light, w, h, true)
+    const skins = sumsOf(skin, w, h, false)
+    var counts = num.NewInts(sizes.Len())
+    const room = 20000
+    var found = num.NewFloats(sizes.Len() * room * 3)
+    const job = scanJob {
+        Table = integralView { W = w H = h Sum = sum.View() Square = square.View() Skin = skins.View() }
+        UseSkin = color / num.Real(n) > 0.04
+        Sizes = steps.View()
+        Counts = counts.View()
+        Found = found.View()
+        Room = room
+    }
+    imaging.Range(sizes.Len(), fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { scanRuns(job, start, end) }
+    }, 1)
+    i = 0
+    while i < sizes.Len() {
+        var k = 0
+        while k < counts.At(i) {
+            const at = (i * room + k) * 3
+            list.Add(FaceBox { X = found.At(at) Y = found.At(at + 1) Width = steps.At(i) Height = steps.At(i) Score = found.At(at + 2) })
+            k += 1
+        }
+        i += 1
+    }
+    list.items.Sort(fn(a FaceBox, b FaceBox) i32 {
+        if a.Score > b.Score return -1
+        if a.Score < b.Score return 1
+        0
+    })
+    list
+}
+
+/// Finds the faces of a photo.
+fn DetectFaces(image imaging.FloatImage) FaceList {
+    const side = num.MinInt(image.Width, image.Height)
+    var work = image.Share()
+    if side < 360 {
+        const up = 360.0 / num.Real(side)
+        work = LanczosResize(image, num.Int(num.Real(image.Width) * up), num.Int(num.Real(image.Height) * up))
+    } else {
+        if num.MaxInt(image.Width, image.Height) > 640 { work = image.ScaledToFit(640) }
+    }
+    const small = EncodedCopy(work)
+    const found = groupFaces(scanFaces(small), num.Real(small.Width), num.Real(small.Height))
+    var kept = NewFaceList()
+    var i = 0
+    while i < found.Len() {
+        const face = found.At(i)
+        const cx = face.X + face.Width / 2.0
+        const cy = face.Y + face.Height / 2.0
+        var inside = false
+        var j = 0
+        while j < found.Len() {
+            const other = found.At(j)
+            if j != i && other.Width > face.Width && cx > other.X && cx < other.X + other.Width && cy > other.Y && cy < other.Y + other.Height { inside = true }
+            j += 1
+        }
+        if !inside { kept.Add(face) }
+        i += 1
+    }
+    kept
+}
+
+fn groupFaces(windows FaceList, w f64, h f64) FaceList {
+    var result = NewFaceList()
+    var used = num.NewInts(windows.Len())
+    var i = 0
+    while i < windows.Len() {
+        const best = windows.At(i)
+        var support = 0
+        var ax = 0.0
+        var ay = 0.0
+        var aw = 0.0
+        var total = 0.0
+        var j = i
+        while used.At(i) == 0 && j < windows.Len() {
+            const other = windows.At(j)
+            if j == i || (used.At(j) == 0 && overlap(best, other) >= 0.2) {
+                if j != i { used.Set(j, 1) }
+                support += 1
+                ax += other.X * other.Score
+                ay += other.Y * other.Score
+                aw += other.Width * other.Score
+                total += other.Score
+            }
+            j += 1
+        }
+        if support >= 4 {
+            const wide = aw / total
+            result.Add(FaceBox {
+                X = ax / total / w
+                Y = ay / total / h
+                Width = wide / w
+                Height = wide * 1.15 / h
+                Score = num.Clamp(best.Score * (1.0 - num.Exp(0.0 - num.Real(support) / 4.0)), 0.0, 1.0)
+            })
+        }
+        i += 1
+    }
+    result
+}
+
+fn overlap(a FaceBox, b FaceBox) f64 {
+    const x = num.Max(0.0, num.Min(a.X + a.Width, b.X + b.Width) - num.Max(a.X, b.X))
+    const y = num.Max(0.0, num.Min(a.Y + a.Height, b.Y + b.Height) - num.Max(a.Y, b.Y))
+    const shared = x * y
+    const first = a.Width * a.Height
+    const second = b.Width * b.Height
+    num.Max(shared / (first + second - shared), if shared / num.Min(first, second) > 0.45 { 0.5 } else { 0.0 })
+}
+
+fn bitChanges(code i32) i32 {
+    var changes = 0
+    var i = 0
+    while i < 8 {
+        const next = (i + 1) % 8
+        if ((code / powerOfTwo(i)) & 1) != ((code / powerOfTwo(next)) & 1) { changes += 1 }
+        i += 1
+    }
+    changes
+}
+
+fn uniformTable() num.Ints {
+    var table = num.NewInts(256)
+    var used = 0
+    var code = 0
+    while code < 256 {
+        if bitChanges(code) <= 2 {
+            table.Set(code, used)
+            used += 1
+        } else {
+            table.Set(code, 58)
+        }
+        code += 1
+    }
+    table
+}
+
+/// Describes a face with numbers that are close for the same person.
+fn FaceDescriptor(image imaging.FloatImage, face FaceBox) num.Floats {
+    const fx = face.X * num.Real(image.Width)
+    const fy = face.Y * num.Real(image.Height)
+    const fw = face.Width * num.Real(image.Width)
+    const fh = face.Height * num.Real(image.Height)
+    var crop = num.NewFloats(4096)
+    var mean = 0.0
+    var i = 0
+    while i < 4096 {
+        const p = image.Sample(fx + (num.Real(i % 64) + 0.5) * fw / 64.0, fy + (num.Real(i / 64) + 0.5) * fh / 64.0)
+        crop.Set(i, imaging.LinearToSrgb(lumaOf(p.R, p.G, p.B)))
+        mean += crop.At(i)
+        i += 1
+    }
+    mean = mean / 4096.0
+    var spread = 0.0
+    i = 0
+    while i < 4096 {
+        spread += (crop.At(i) - mean) * (crop.At(i) - mean)
+        i += 1
+    }
+    spread = num.Sqrt(spread / 4096.0) + 0.0001
+    i = 0
+    while i < 4096 {
+        crop.Set(i, (crop.At(i) - mean) / spread)
+        i += 1
+    }
+    normalizedHistogram(crop)
+}
+
+fn normalizedHistogram(crop num.Floats) num.Floats {
+    const table = uniformTable()
+    const ox = [-1, 0, 1, 1, 1, 0, -1, -1]
+    const oy = [-1, -1, -1, 0, 1, 1, 1, 0]
+    var out = num.NewFloats(16 * 59)
+    var i = 0
+    while i < 4096 {
+        const x = i % 64
+        const y = i / 64
+        if x > 0 && y > 0 && x < 63 && y < 63 {
+            var code = 0
+            var k = 0
+            while k < 8 {
+                if crop.At(i + oy[slot(k)] * 64 + ox[slot(k)]) >= crop.At(i) { code += powerOfTwo(k) }
+                k += 1
+            }
+            const bin = (y / 16 * 4 + x / 16) * 59 + table.At(code)
+            out.Set(bin, out.At(bin) + 1.0)
+        }
+        i += 1
+    }
+    var norm = 0.0
+    i = 0
+    while i < out.Len() {
+        out.Set(i, num.Sqrt(out.At(i)))
+        norm += out.At(i) * out.At(i)
+        i += 1
+    }
+    norm = num.Sqrt(norm) + 0.000000001
+    i = 0
+    while i < out.Len() {
+        out.Set(i, out.At(i) / norm)
+        i += 1
+    }
+    out
+}
+
+/// Returns how far two descriptions of faces are.
+fn FaceDistance(a num.Floats, b num.Floats) f64 {
+    if a.Len() != b.Len() || a.Len() == 0 return 2.0
+    var total = 0.0
+    var i = 0
+    while i < a.Len() {
+        const d = a.At(i) - b.At(i)
+        total += d * d
+        i += 1
+    }
+    num.Sqrt(total)
+}
+
+/// Descriptions of faces.
+struct FaceSignatures {
+    planes planeList
+
+    fn Len(self) i32 { self.planes.Len() }
+
+    fn Add(&self, values num.Floats) void { self.planes.Add(values) }
+
+    fn At(self, index i32) num.Floats { self.planes.At(index) }
+}
+
+fn NewFaceSignatures() FaceSignatures {
+    FaceSignatures { planes = newPlaneList() }
+}
+
+/// Says which faces are of the same person; each face gets the number of
+/// its group.
+fn ClusterFaces(faces FaceSignatures, threshold f64) num.Ints {
+    const n = faces.Len()
+    var label = num.NewInts(n)
+    var size = num.NewInts(n)
+    var gaps = zeros(n * n)
+    var i = 0
+    while i < n {
+        label.Set(i, i)
+        size.Set(i, 1)
+        const here = faces.At(i)
+        var j = i + 1
+        while j < n {
+            const d = FaceDistance(here, faces.At(j))
+            gaps.Set(i * n + j, d)
+            gaps.Set(j * n + i, d)
+            j += 1
+        }
+        i += 1
+    }
+    while true {
+        var best = num.MaxReal()
+        var a = -1
+        var b = -1
+        i = 0
+        while i < n {
+            var j = i + 1
+            while size.At(i) > 0 && j < n {
+                if size.At(j) > 0 && gaps.At(i * n + j) < best {
+                    best = gaps.At(i * n + j)
+                    a = i
+                    b = j
+                }
+                j += 1
+            }
+            i += 1
+        }
+        if a < 0 || best > threshold { break }
+        const sa = num.Real(size.At(a))
+        const sb = num.Real(size.At(b))
+        i = 0
+        while i < n {
+            if size.At(i) > 0 && i != a && i != b {
+                const d = (sa * gaps.At(a * n + i) + sb * gaps.At(b * n + i)) / (sa + sb)
+                gaps.Set(a * n + i, d)
+                gaps.Set(i * n + a, d)
+            }
+            if label.At(i) == b { label.Set(i, a) }
+            i += 1
+        }
+        size.Set(a, size.At(a) + size.At(b))
+        size.Set(b, 0)
+    }
+    var numbers = num.NewInts(n)
+    var used = 0
+    var result = num.NewInts(n)
+    i = 0
+    while i < n {
+        const group = label.At(i)
+        if numbers.At(group) == 0 {
+            used += 1
+            numbers.Set(group, used)
+        }
+        result.Set(i, numbers.At(group) - 1)
+        i += 1
+    }
+    result
+}

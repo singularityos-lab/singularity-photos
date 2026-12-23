@@ -1,0 +1,968 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.json as jsons
+import sinty.numeric as num
+import sit.gio as gio
+import std.json as tree
+import std.text
+import texts
+
+/// A numeric setting: its name, where it starts and how far it goes.
+struct DevelopKey {
+    Name String
+    Default f64
+    Min f64
+    Max f64
+}
+
+/// The colour bands of the mixer.
+fn HslBands() [8]String {
+    ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
+}
+
+/// The hue in the middle of each band.
+fn HslBandHues() [8]f64 {
+    [0.0, 30.0, 60.0, 120.0, 180.0, 225.0, 270.0, 315.0]
+}
+
+/// The points of a tone curve, sorted from left to right.
+struct CurvePoints implements col.Cloner<CurvePoints> {
+    Xs num.Numbers
+    Ys num.Numbers
+
+    fn IsIdentity(self) bool {
+        var i = 0
+        while i < self.Xs.Len() {
+            if num.Abs(self.Xs.At(i) - self.Ys.At(i)) > 0.000001 return false
+            i += 1
+        }
+        true
+    }
+
+    fn SetPoints(&self, x num.Numbers, y num.Numbers) void {
+        self.Xs = x.Copy()
+        self.Ys = y.Copy()
+        self.sort()
+    }
+
+    fn Add(&self, x f64, y f64) void {
+        self.Xs.Push(num.Clamp(x, 0.0, 1.0))
+        self.Ys.Push(num.Clamp(y, 0.0, 1.0))
+        self.sort()
+    }
+
+    fn RemoveAt(&self, index i32) void {
+        if index < 0 || index >= self.Xs.Len() return
+        self.Xs.Remove(index, 1)
+        self.Ys.Remove(index, 1)
+    }
+
+    fn sort(&self) void {
+        var i = 1
+        while i < self.Xs.Len() {
+            const kx = self.Xs.At(i)
+            const ky = self.Ys.At(i)
+            var j = i - 1
+            while j >= 0 {
+                if self.Xs.At(j) <= kx break
+                self.Xs.Set(j + 1, self.Xs.At(j))
+                self.Ys.Set(j + 1, self.Ys.At(j))
+                j -= 1
+            }
+            self.Xs.Set(j + 1, kx)
+            self.Ys.Set(j + 1, ky)
+            i += 1
+        }
+    }
+
+    fn Clone(self) CurvePoints {
+        CurvePoints { Xs = self.Xs.Copy() Ys = self.Ys.Copy() }
+    }
+
+    fn Equals(self, other CurvePoints) bool {
+        if self.Xs.Len() != other.Xs.Len() return false
+        var i = 0
+        while i < self.Xs.Len() {
+            if num.Abs(self.Xs.At(i) - other.Xs.At(i)) > 0.000000001 return false
+            if num.Abs(self.Ys.At(i) - other.Ys.At(i)) > 0.000000001 return false
+            i += 1
+        }
+        true
+    }
+
+    /// Returns the curve as a table of evenly spaced values.
+    fn Lut(self, size i32) num.Floats {
+        var table = num.NewFloats(size)
+        var i = 0
+        if self.IsIdentity() {
+            while i < size {
+                table.Set(i, num.Real(i) / num.Real(size - 1))
+                i += 1
+            }
+            return table
+        }
+        var x = num.NewNumbers()
+        var y = num.NewNumbers()
+        if self.Xs.At(0) > 0.0 {
+            x.Push(0.0)
+            y.Push(0.0)
+        }
+        x.Append(self.Xs)
+        y.Append(self.Ys)
+        if self.Xs.Last() < 1.0 {
+            x.Push(1.0)
+            y.Push(1.0)
+        }
+        if x.Len() < 2 {
+            x.Push(x.At(0))
+            y.Push(y.At(0))
+        }
+        const m = curveSlopes(x, y)
+        const n = x.Len()
+        var seg = 0
+        while i < size {
+            const t = num.Real(i) / num.Real(size - 1)
+            while seg < n - 2 && t > x.At(seg + 1) { seg += 1 }
+            const h = x.At(seg + 1) - x.At(seg)
+            var v = y.At(seg)
+            if h >= 0.000000001 {
+                const u = num.Clamp((t - x.At(seg)) / h, 0.0, 1.0)
+                const h00 = 2.0 * u * u * u - 3.0 * u * u + 1.0
+                const h10 = u * u * u - 2.0 * u * u + u
+                const h01 = -2.0 * u * u * u + 3.0 * u * u
+                const h11 = u * u * u - u * u
+                v = h00 * y.At(seg) + h10 * h * m.At(seg) + h01 * y.At(seg + 1) + h11 * h * m.At(seg + 1)
+            }
+            table.Set(i, num.Clamp(v, 0.0, 1.0))
+            i += 1
+        }
+        table
+    }
+
+    fn Write(self, &out jsons.Writer) void {
+        out.BeginArray()
+        var i = 0
+        while i < self.Xs.Len() {
+            out.BeginArray()
+            out.AddDoubleValue(self.Xs.At(i))
+            out.AddDoubleValue(self.Ys.At(i))
+            out.EndArray()
+            i += 1
+        }
+        out.EndArray()
+    }
+}
+
+/// Returns the slope of a monotone cubic through each point.
+fn curveSlopes(x num.Numbers, y num.Numbers) num.Numbers {
+    const n = x.Len()
+    var d = num.NewNumbers()
+    var i = 0
+    while i < n - 1 {
+        const h = x.At(i + 1) - x.At(i)
+        d.Push(if h > 0.000000001 { (y.At(i + 1) - y.At(i)) / h } else { 0.0 })
+        i += 1
+    }
+    var m = num.NewNumbers()
+    m.Push(d.At(0))
+    i = 1
+    while i < n - 1 {
+        m.Push(if d.At(i - 1) * d.At(i) <= 0.0 { 0.0 } else { (d.At(i - 1) + d.At(i)) / 2.0 })
+        i += 1
+    }
+    m.Push(d.At(n - 2))
+    i = 0
+    while i < n - 1 {
+        const slope = d.At(i)
+        if num.Abs(slope) < 0.000000000001 {
+            m.Set(i, 0.0)
+            m.Set(i + 1, 0.0)
+        } else {
+            const a = m.At(i) / slope
+            const b = m.At(i + 1) / slope
+            const s = a * a + b * b
+            if s > 9.0 {
+                const t = 3.0 / num.Sqrt(s)
+                m.Set(i, t * a * slope)
+                m.Set(i + 1, t * b * slope)
+            }
+        }
+        i += 1
+    }
+    m
+}
+
+/// Makes a curve without points, which changes nothing.
+fn NewCurvePoints() CurvePoints {
+    CurvePoints { Xs = num.NewNumbers() Ys = num.NewNumbers() }
+}
+
+/// Makes a curve from the places of its points.
+fn CurveOf(x [f64], y [f64]) CurvePoints {
+    var curve = NewCurvePoints()
+    curve.SetPoints(num.NumbersOf(x), num.NumbersOf(y))
+    curve
+}
+
+fn readCurve($array own tree.Array) CurvePoints {
+    var x = num.NewNumbers()
+    var y = num.NewNumbers()
+    var rest = array
+    while true {
+        const next = rest.PopFront() else { break }
+        match next {
+            Array(found): {
+                const pair = readReals($found)
+                if pair.Len() >= 2 {
+                    x.Push(num.Clamp(pair.At(0), 0.0, 1.0))
+                    y.Push(num.Clamp(pair.At(1), 0.0, 1.0))
+                }
+            }
+            _: {}
+        }
+    }
+    var curve = NewCurvePoints()
+    curve.SetPoints(x, y)
+    curve
+}
+
+/// Reads any JSON value as a number, also when it is written as a text.
+fn JsonDouble(value tree.Value) f64 {
+    match value {
+        Text(content): ParseDouble(content)
+        _: jsons.DoubleOf(value)
+    }
+}
+
+/// Reads an array of numbers.
+fn readReals($array own tree.Array) num.Numbers {
+    var list = num.NewNumbers()
+    var rest = array
+    while true {
+        const next = rest.PopFront() else { break }
+        list.Push(JsonDouble(next))
+    }
+    list
+}
+
+/// Takes a member as a number, or gives the fallback when it is missing.
+fn takeReal(&object tree.Object, key String, fallback f64) f64 {
+    match object.Take(key) {
+        Some(value): JsonDouble(value)
+        None: fallback
+    }
+}
+
+/// Takes an object of numbers.
+fn takeRealMap(&object tree.Object, key String) col.Map<f64> {
+    var map = col.NewMap<f64>()
+    const found = jsons.TakeObject(&object, key) else { return map }
+    var rest = found
+    while true {
+        const entry = rest.PopFront() else { break }
+        map.Set(entry.Key, JsonDouble(entry.Value))
+    }
+    map
+}
+
+fn writeRealMap(&out jsons.Writer, map col.Map<f64>) void {
+    map.Each(fn(key String, value f64) void capture(&out) {
+        out.SetMemberName(key)
+        out.AddDoubleValue(value)
+    })
+}
+
+fn realIn(map col.Map<f64>, key String, fallback f64) f64 {
+    var found = fallback
+    discard map.Visit(key, fn(value f64) void capture(&found) { found = value })
+    found
+}
+
+fn copyTextMap(map col.Map<String>) col.Map<String> {
+    var copy = col.NewMap<String>()
+    map.Each(fn(key String, value String) void capture(&copy) { copy.Set(key, text.Copy(value)) })
+    copy
+}
+
+fn copyRealMap(map col.Map<f64>) col.Map<f64> {
+    var copy = col.NewMap<f64>()
+    map.Each(fn(key String, value f64) void capture(&copy) { copy.Set(key, value) })
+    copy
+}
+
+fn key(name String, start f64, low f64, high f64) DevelopKey {
+    DevelopKey { Name = text.Copy(name) Default = start Min = low Max = high }
+}
+
+fn plainKey(index i32) Option<DevelopKey> {
+    if index < 24 return toneKey(index)
+    if index < 47 return detailKey(index)
+    effectKey(index)
+}
+
+fn toneKey(index i32) Option<DevelopKey> {
+    if index == 0 return .Some(key("wb.temperature", 5500.0, 2000.0, 50000.0))
+    if index == 1 return .Some(key("wb.tint", 0.0, -150.0, 150.0))
+    if index == 2 return .Some(key("tone.shadows", 0.0, -1.0, 1.0))
+    if index == 3 return .Some(key("tone.darks", 0.0, -1.0, 1.0))
+    if index == 4 return .Some(key("tone.lights", 0.0, -1.0, 1.0))
+    if index == 5 return .Some(key("tone.highlights", 0.0, -1.0, 1.0))
+    if index == 6 return .Some(key("tone.split1", 0.25, 0.05, 0.45))
+    if index == 7 return .Some(key("tone.split2", 0.5, 0.3, 0.7))
+    if index == 8 return .Some(key("tone.split3", 0.75, 0.55, 0.95))
+    if index == 9 return .Some(key("grading.shadows.hue", 0.0, 0.0, 360.0))
+    if index == 10 return .Some(key("grading.shadows.sat", 0.0, 0.0, 1.0))
+    if index == 11 return .Some(key("grading.shadows.lum", 0.0, -1.0, 1.0))
+    if index == 12 return .Some(key("grading.midtones.hue", 0.0, 0.0, 360.0))
+    if index == 13 return .Some(key("grading.midtones.sat", 0.0, 0.0, 1.0))
+    if index == 14 return .Some(key("grading.midtones.lum", 0.0, -1.0, 1.0))
+    if index == 15 return .Some(key("grading.highlights.hue", 0.0, 0.0, 360.0))
+    if index == 16 return .Some(key("grading.highlights.sat", 0.0, 0.0, 1.0))
+    if index == 17 return .Some(key("grading.highlights.lum", 0.0, -1.0, 1.0))
+    if index == 18 return .Some(key("grading.global.hue", 0.0, 0.0, 360.0))
+    if index == 19 return .Some(key("grading.global.sat", 0.0, 0.0, 1.0))
+    if index == 20 return .Some(key("grading.global.lum", 0.0, -1.0, 1.0))
+    if index == 21 return .Some(key("grading.blending", 0.5, 0.0, 1.0))
+    if index == 22 return .Some(key("grading.balance", 0.0, -1.0, 1.0))
+    .Some(key("detail.sharpen.radius", 1.0, 0.5, 3.0))
+}
+
+fn detailKey(index i32) Option<DevelopKey> {
+    if index == 24 return .Some(key("detail.sharpen.detail", 0.25, 0.0, 1.0))
+    if index == 25 return .Some(key("detail.sharpen.masking", 0.0, 0.0, 1.0))
+    if index == 26 return .Some(key("detail.noise.amount", 0.0, 0.0, 1.0))
+    if index == 27 return .Some(key("detail.noise.detail", 0.5, 0.0, 1.0))
+    if index == 28 return .Some(key("detail.noise.contrast", 0.0, 0.0, 1.0))
+    if index == 29 return .Some(key("detail.color.amount", 0.0, 0.0, 1.0))
+    if index == 30 return .Some(key("detail.color.detail", 0.5, 0.0, 1.0))
+    if index == 31 return .Some(key("detail.color.smoothness", 0.5, 0.0, 1.0))
+    if index == 32 return .Some(key("lens.profile", 0.0, 0.0, 1.0))
+    if index == 33 return .Some(key("lens.profile.distortion", 1.0, 0.0, 2.0))
+    if index == 34 return .Some(key("lens.profile.vignette", 1.0, 0.0, 2.0))
+    if index == 35 return .Some(key("lens.ca", 0.0, 0.0, 1.0))
+    if index == 36 return .Some(key("lens.distortion", 0.0, -1.0, 1.0))
+    if index == 37 return .Some(key("lens.vignette", 0.0, -1.0, 1.0))
+    if index == 38 return .Some(key("lens.vignette.midpoint", 0.5, 0.0, 1.0))
+    if index == 39 return .Some(key("lens.ca.red", 0.0, -1.0, 1.0))
+    if index == 40 return .Some(key("lens.ca.blue", 0.0, -1.0, 1.0))
+    if index == 41 return .Some(key("lens.defringe", 0.0, 0.0, 1.0))
+    if index == 42 return .Some(key("transform.vertical", 0.0, -1.0, 1.0))
+    if index == 43 return .Some(key("transform.horizontal", 0.0, -1.0, 1.0))
+    if index == 44 return .Some(key("transform.rotate", 0.0, -10.0, 10.0))
+    if index == 45 return .Some(key("transform.aspect", 0.0, -1.0, 1.0))
+    .Some(key("transform.scale", 1.0, 0.5, 1.5))
+}
+
+fn effectKey(index i32) Option<DevelopKey> {
+    if index == 47 return .Some(key("transform.x", 0.0, -1.0, 1.0))
+    if index == 48 return .Some(key("transform.y", 0.0, -1.0, 1.0))
+    if index == 49 return .Some(key("effects.vignette.midpoint", 0.5, 0.0, 1.0))
+    if index == 50 return .Some(key("effects.vignette.roundness", 0.0, -1.0, 1.0))
+    if index == 51 return .Some(key("effects.vignette.feather", 0.5, 0.0, 1.0))
+    if index == 52 return .Some(key("effects.vignette.highlights", 0.0, 0.0, 1.0))
+    if index == 53 return .Some(key("effects.grain.amount", 0.0, 0.0, 1.0))
+    if index == 54 return .Some(key("effects.grain.size", 0.25, 0.0, 1.0))
+    if index == 55 return .Some(key("effects.grain.roughness", 0.5, 0.0, 1.0))
+    if index == 56 return .Some(key("calibration.shadows.tint", 0.0, -1.0, 1.0))
+    if index == 57 return .Some(key("calibration.red.hue", 0.0, -1.0, 1.0))
+    if index == 58 return .Some(key("calibration.red.sat", 0.0, -1.0, 1.0))
+    if index == 59 return .Some(key("calibration.green.hue", 0.0, -1.0, 1.0))
+    if index == 60 return .Some(key("calibration.green.sat", 0.0, -1.0, 1.0))
+    if index == 61 return .Some(key("calibration.blue.hue", 0.0, -1.0, 1.0))
+    if index == 62 return .Some(key("calibration.blue.sat", 0.0, -1.0, 1.0))
+    if index == 63 return .Some(key("profile.amount", 1.0, 0.0, 2.0))
+    if index == 64 return .Some(key("lut.amount", 1.0, 0.0, 1.0))
+    if index == 65 return .Some(key("superres", 0.0, 0.0, 1.0))
+    .None
+}
+
+fn bandPrefixes() [4]String {
+    ["hsl.hue.", "hsl.sat.", "hsl.lum.", "bw."]
+}
+
+/// Counts the numeric settings.
+fn DevelopKeyCount() i32 {
+    66 + 32
+}
+
+/// Returns a numeric setting by its place in the registry.
+fn DevelopKeyAt(index i32) DevelopKey {
+    match plainKey(index) {
+        Some(found): found
+        None: {
+            const band = (index - 66) / 4
+            const bands = HslBands()
+            const prefixes = bandPrefixes()
+            key(prefixes[slot((index - 66) % 4)] + bands[slot(band)], 0.0, -1.0, 1.0)
+        }
+    }
+}
+
+struct keyRange implements col.Cloner<keyRange> {
+    Default f64
+    Min f64
+    Max f64
+
+    fn Clone(self) keyRange { keyRange { Default = self.Default Min = self.Min Max = self.Max } }
+}
+
+@threadlocal
+var keyRanges col.Map<keyRange> = col.NewMap<keyRange>()
+
+fn rangeOf(name String) Option<keyRange> {
+    keyRanges.Edit(fn(&ranges col.Map<keyRange>) void {
+        if ranges.Len() > 0 return
+        var i = 0
+        while i < DevelopKeyCount() {
+            const k = DevelopKeyAt(i)
+            ranges.Set(k.Name, keyRange { Default = k.Default Min = k.Min Max = k.Max })
+            i += 1
+        }
+    })
+    keyRanges.With(fn(ranges col.Map<keyRange>) Option<keyRange> capture(name) { col.Get(ranges, name) })
+}
+
+/// Finds a numeric setting by its name.
+fn FindDevelopKey(name String) Option<DevelopKey> {
+    match rangeOf(name) {
+        Some(found): .Some(key(name, found.Default, found.Min, found.Max))
+        None: .None
+    }
+}
+
+/// Lists the channels that have a curve.
+fn CurveChannels() [4]String {
+    ["master", "red", "green", "blue"]
+}
+
+/// Every develop setting that is not at its default.
+struct DevelopSettings {
+    Values col.Map<f64>
+    Strings col.Map<String>
+    Curves col.Map<CurvePoints>
+
+    fn Get(self, name String) f64 {
+        var found = 0.0
+        if self.Values.Visit(name, fn(value f64) void capture(&found) { found = value }) return found
+        match rangeOf(name) {
+            Some(range): range.Default
+            None: 0.0
+        }
+    }
+
+    fn Set(&self, name String, value f64) void {
+        var v = value
+        match rangeOf(name) {
+            Some(range): {
+                v = num.Clamp(value, range.Min, range.Max)
+                if num.Abs(v - range.Default) < 0.000000001 {
+                    discard self.Values.Remove(name)
+                    return
+                }
+            }
+            None: {}
+        }
+        self.Values.Set(name, v)
+    }
+
+    fn GetText(self, name String, fallback String) String {
+        match textIn(self.Strings, name) {
+            Some(found): found
+            None: text.Copy(fallback)
+        }
+    }
+
+    /// Sets a text; an empty one drops the setting.
+    fn SetText(&self, name String, value String) void {
+        if value == "" {
+            discard self.Strings.Remove(name)
+            return
+        }
+        self.Strings.Set(name, text.Copy(value))
+    }
+
+    fn Curve(self, channel String) CurvePoints {
+        match col.Get(self.Curves, channel) {
+            Some(found): found
+            None: NewCurvePoints()
+        }
+    }
+
+    fn SetCurve(&self, channel String, curve CurvePoints) void {
+        self.Curves.Set(channel, curve.Clone())
+    }
+
+    fn HasCurve(self, channel String) bool {
+        var has = false
+        discard self.Curves.Visit(channel, fn(curve CurvePoints) void capture(&has) { has = !curve.IsIdentity() })
+        has
+    }
+
+    fn IsDefault(self) bool {
+        if self.Values.Len() > 0 || self.Strings.Len() > 0 return false
+        var plain = true
+        self.Curves.Each(fn(channel String, curve CurvePoints) void capture(&plain) {
+            discard channel
+            if !curve.IsIdentity() { plain = false }
+        })
+        plain
+    }
+
+    fn HasPrefix(self, prefix String) bool {
+        self.namesWith(prefix).Len() > 0
+    }
+
+    fn namesWith(self, prefix String) texts.List {
+        var names = texts.NewList()
+        self.Values.Each(fn(name String, value f64) void capture(&names, prefix) {
+            discard value
+            if text.StartsWith(name, prefix) { names.Append(text.Copy(name)) }
+        })
+        names
+    }
+
+    fn ResetPrefix(&self, prefix String) void {
+        const names = self.namesWith(prefix)
+        var i = 0
+        while i < names.Len() {
+            discard self.Values.Remove(names.At(i))
+            i += 1
+        }
+    }
+
+    fn Copy(self) DevelopSettings {
+        var copy = NewDevelopSettings()
+        copy.Assign(self)
+        copy
+    }
+
+    fn Assign(&self, other DevelopSettings) void {
+        const values = copyRealMap(other.Values)
+        const strings = copyTextMap(other.Strings)
+        var curves = col.NewMap<CurvePoints>()
+        other.Curves.Each(fn(channel String, curve CurvePoints) void capture(&curves) {
+            if !curve.IsIdentity() { curves.Set(channel, curve.Clone()) }
+        })
+        self.Values = values
+        self.Strings = strings
+        self.Curves = curves
+    }
+
+    fn Equals(self, other DevelopSettings) bool {
+        if self.Values.Len() != other.Values.Len() || self.Strings.Len() != other.Strings.Len() return false
+        var same = true
+        self.Values.Each(fn(name String, value f64) void capture(&same, other) {
+            const theirs = realIn(other.Values, name, num.MaxReal())
+            if num.Abs(theirs - value) > 0.000000001 { same = false }
+        })
+        self.Strings.Each(fn(name String, value String) void capture(&same, other) {
+            match textIn(other.Strings, name) {
+                Some(theirs): { if theirs != value { same = false } }
+                None: { same = false }
+            }
+        })
+        if !same return false
+        for channel in CurveChannels() {
+            const mine = self.HasCurve(channel)
+            if mine != other.HasCurve(channel) return false
+            if mine {
+                const curve = self.Curve(channel)
+                if !curve.Equals(other.Curve(channel)) return false
+            }
+        }
+        true
+    }
+
+    fn Write(self, &out jsons.Writer) void {
+        out.BeginObject()
+        writeRealMap(&out, self.Values)
+        self.Strings.Each(fn(name String, value String) void capture(&out) {
+            out.SetMemberName(name)
+            out.AddStringValue(value)
+        })
+        self.Curves.Each(fn(channel String, curve CurvePoints) void capture(&out) {
+            if curve.IsIdentity() return
+            out.SetMemberName("curve." + channel)
+            curve.Write(&out)
+        })
+        out.EndObject()
+    }
+
+    fn readMember(&self, name String, $value tree.Value) void {
+        const isCurve = text.StartsWith(name, "curve.")
+        match value {
+            Text(content): { if !isCurve { self.SetText(name, content) } }
+            Array(found): {
+                if isCurve {
+                    const curve = readCurve($found)
+                    if !curve.IsIdentity() { self.Curves.Set(From(name, 6), $curve) }
+                }
+            }
+            Object(found): { discard found }
+            Null: { if !isCurve { self.Set(name, 0.0) } }
+            Bool(flag): { if !isCurve { self.Set(name, if flag { 1.0 } else { 0.0 }) } }
+            Number(spelling): { if !isCurve { self.Set(name, ParseDouble(spelling)) } }
+        }
+    }
+}
+
+/// Makes settings that change nothing.
+fn NewDevelopSettings() DevelopSettings {
+    DevelopSettings {
+        Values = col.NewMap<f64>()
+        Strings = col.NewMap<String>()
+        Curves = col.NewMap<CurvePoints>()
+    }
+}
+
+/// Reads develop settings from a JSON object.
+fn ReadDevelopSettings($object own tree.Object) DevelopSettings {
+    var d = NewDevelopSettings()
+    var rest = object
+    while true {
+        const entry = rest.PopFront() else { break }
+        const tree.ObjectEntry { Key as name Value as value } = entry
+        d.readMember(name, $value)
+    }
+    d
+}
+
+/// One stroke of a mask brush, in fractions of the photo.
+struct BrushStroke implements col.Cloner<BrushStroke> {
+    Radius f64
+    Feather f64
+    Flow f64
+    Erase bool
+    Points num.Numbers
+
+    fn Clone(self) BrushStroke {
+        BrushStroke {
+            Radius = self.Radius
+            Feather = self.Feather
+            Flow = self.Flow
+            Erase = self.Erase
+            Points = self.Points.Copy()
+        }
+    }
+
+    fn AddPoint(&self, x f64, y f64) void {
+        self.Points.Push2(x, y)
+    }
+
+    fn Write(self, &out jsons.Writer) void {
+        out.BeginObject()
+        writeReal(&out, "radius", self.Radius)
+        writeReal(&out, "feather", self.Feather)
+        writeReal(&out, "flow", self.Flow)
+        writeFlag(&out, "erase", self.Erase)
+        out.SetMemberName("points")
+        out.BeginArray()
+        var i = 0
+        while i < self.Points.Len() {
+            out.AddDoubleValue(self.Points.At(i))
+            i += 1
+        }
+        out.EndArray()
+        out.EndObject()
+    }
+}
+
+fn writeReal(&out jsons.Writer, name String, value f64) void {
+    out.SetMemberName(name)
+    out.AddDoubleValue(value)
+}
+
+fn writeFlag(&out jsons.Writer, name String, value bool) void {
+    out.SetMemberName(name)
+    out.AddBooleanValue(value)
+}
+
+fn writeText(&out jsons.Writer, name String, value String) void {
+    out.SetMemberName(name)
+    out.AddStringValue(value)
+}
+
+fn writeInt(&out jsons.Writer, name String, value i64) void {
+    out.SetMemberName(name)
+    out.AddIntValue(value)
+}
+
+fn NewBrushStroke() BrushStroke {
+    BrushStroke { Radius = 0.03 Feather = 0.5 Flow = 1.0 Erase = false Points = num.NewNumbers() }
+}
+
+fn readStroke($object own tree.Object) BrushStroke {
+    var rest = object
+    var s = NewBrushStroke()
+    s.Radius = takeReal(&rest, "radius", s.Radius)
+    s.Feather = takeReal(&rest, "feather", s.Feather)
+    s.Flow = takeReal(&rest, "flow", s.Flow)
+    s.Erase = jsons.TakeBool(&rest, "erase", false)
+    match jsons.TakeArray(&rest, "points") {
+        Some(found): { s.Points = readReals($found) }
+        None: {}
+    }
+    s
+}
+
+/// Lists the kinds of mask.
+fn MaskKinds() [9]String {
+    ["brush", "linear", "radial", "color", "luminance", "depth", "sky", "subject", "all"]
+}
+
+/// One shape of a mask and how it joins the ones before it.
+struct MaskComponent implements col.Cloner<MaskComponent> {
+    Kind String
+    Mode String
+    Invert bool
+    Geo col.Map<f64>
+    Strokes col.Vec<BrushStroke>
+
+    /// Returns a number of the shape, or the fallback.
+    fn G(self, name String, fallback f64) f64 {
+        realIn(self.Geo, name, fallback)
+    }
+
+    fn S(&self, name String, value f64) void {
+        self.Geo.Set(name, value)
+    }
+
+    fn Clone(self) MaskComponent {
+        MaskComponent {
+            Kind = text.Copy(self.Kind)
+            Mode = text.Copy(self.Mode)
+            Invert = self.Invert
+            Geo = copyRealMap(self.Geo)
+            Strokes = col.CloneVec(self.Strokes)
+        }
+    }
+
+    fn Write(self, &out jsons.Writer) void {
+        out.BeginObject()
+        writeText(&out, "kind", self.Kind)
+        writeText(&out, "mode", self.Mode)
+        writeFlag(&out, "invert", self.Invert)
+        out.SetMemberName("geometry")
+        out.BeginObject()
+        writeRealMap(&out, self.Geo)
+        out.EndObject()
+        if self.Strokes.Len() > 0 {
+            out.SetMemberName("strokes")
+            out.BeginArray()
+            self.Strokes.Each(fn(index i32, stroke BrushStroke) void capture(&out) {
+                discard index
+                stroke.Write(&out)
+            })
+            out.EndArray()
+        }
+        out.EndObject()
+    }
+}
+
+fn NewMaskComponent(kind String) MaskComponent {
+    MaskComponent {
+        Kind = text.Copy(kind)
+        Mode = "add"
+        Invert = false
+        Geo = col.NewMap<f64>()
+        Strokes = col.NewVec<BrushStroke>()
+    }
+}
+
+/// Takes every object of an array member.
+fn eachObject(&object tree.Object, name String, visit fn($own tree.Object) void) void {
+    const found = jsons.TakeArray(&object, name) else { return }
+    var rest = found
+    while true {
+        const next = rest.PopFront() else { break }
+        match next {
+            Object(member): { visit($member) }
+            _: {}
+        }
+    }
+}
+
+fn readMask($object own tree.Object) MaskComponent {
+    var rest = object
+    var mask = NewMaskComponent(jsons.TakeText(&rest, "kind", "brush"))
+    mask.Mode = jsons.TakeText(&rest, "mode", "add")
+    mask.Invert = jsons.TakeBool(&rest, "invert", false)
+    mask.Geo = takeRealMap(&rest, "geometry")
+    var strokes = col.NewVec<BrushStroke>()
+    eachObject(&rest, "strokes", fn($member own tree.Object) void capture(&strokes) { strokes.Push(readStroke($member)) })
+    mask.Strokes = strokes
+    mask
+}
+
+/// Lists what a local adjustment can change.
+fn LocalKeys() [16]String {
+    [
+        "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint",
+        "texture", "clarity", "dehaze", "hue", "saturation", "sharpness", "noise", "defringe"
+    ]
+}
+
+/// Changes that only touch the part of the photo under a mask.
+struct LocalAdjustment implements col.Cloner<LocalAdjustment> {
+    Id String
+    Name String
+    Enabled bool
+    Amount f64
+    Values col.Map<f64>
+    Components col.Vec<MaskComponent>
+
+    fn Get(self, name String) f64 {
+        realIn(self.Values, name, 0.0)
+    }
+
+    fn Set(&self, name String, value f64) void {
+        const v = num.Clamp(value, LocalMin(name), LocalMax(name))
+        if num.Abs(v) < 0.000000001 {
+            discard self.Values.Remove(name)
+            return
+        }
+        self.Values.Set(name, v)
+    }
+
+    fn HasEffect(self) bool {
+        self.Enabled && self.Amount > 0.000001 && self.Values.Len() > 0 && self.Components.Len() > 0
+    }
+
+    fn Clone(self) LocalAdjustment {
+        LocalAdjustment {
+            Id = text.Copy(self.Id)
+            Name = text.Copy(self.Name)
+            Enabled = self.Enabled
+            Amount = self.Amount
+            Values = copyRealMap(self.Values)
+            Components = col.CloneVec(self.Components)
+        }
+    }
+
+    fn Write(self, &out jsons.Writer) void {
+        out.BeginObject()
+        writeText(&out, "id", self.Id)
+        writeText(&out, "name", self.Name)
+        writeFlag(&out, "enabled", self.Enabled)
+        writeReal(&out, "amount", self.Amount)
+        out.SetMemberName("adjust")
+        out.BeginObject()
+        writeRealMap(&out, self.Values)
+        out.EndObject()
+        out.SetMemberName("mask")
+        out.BeginArray()
+        self.Components.Each(fn(index i32, mask MaskComponent) void capture(&out) {
+            discard index
+            mask.Write(&out)
+        })
+        out.EndArray()
+        out.EndObject()
+    }
+}
+
+fn LocalMin(name String) f64 {
+    if name == "exposure" return -4.0
+    if name == "hue" return -180.0
+    -1.0
+}
+
+fn LocalMax(name String) f64 {
+    if name == "exposure" return 4.0
+    if name == "hue" return 180.0
+    1.0
+}
+
+fn NewLocalAdjustment() LocalAdjustment {
+    LocalAdjustment {
+        Id = gio.UuidStringRandom()
+        Name = ""
+        Enabled = true
+        Amount = 1.0
+        Values = col.NewMap<f64>()
+        Components = col.NewVec<MaskComponent>()
+    }
+}
+
+fn readLocal($object own tree.Object) LocalAdjustment {
+    var rest = object
+    var local = NewLocalAdjustment()
+    local.Id = jsons.TakeText(&rest, "id", local.Id)
+    local.Name = jsons.TakeText(&rest, "name", "")
+    local.Enabled = jsons.TakeBool(&rest, "enabled", true)
+    local.Amount = num.Clamp(takeReal(&rest, "amount", 1.0), 0.0, 2.0)
+    const values = takeRealMap(&rest, "adjust")
+    values.Each(fn(name String, value f64) void capture(&local) { local.Set(name, value) })
+    eachObject(&rest, "mask", fn($member own tree.Object) void capture(&local) { local.Components.Push(readMask($member)) })
+    local
+}
+
+/// A spot that is healed, cloned or filled.
+struct SpotEdit implements col.Cloner<SpotEdit> {
+    Mode String
+    X f64
+    Y f64
+    SourceX f64
+    SourceY f64
+    Radius f64
+    Feather f64
+    Opacity f64
+    AutoSource bool
+
+    fn Clone(self) SpotEdit {
+        SpotEdit {
+            Mode = text.Copy(self.Mode)
+            X = self.X
+            Y = self.Y
+            SourceX = self.SourceX
+            SourceY = self.SourceY
+            Radius = self.Radius
+            Feather = self.Feather
+            Opacity = self.Opacity
+            AutoSource = self.AutoSource
+        }
+    }
+
+    fn Write(self, &out jsons.Writer) void {
+        out.BeginObject()
+        writeText(&out, "mode", self.Mode)
+        writeReal(&out, "x", self.X)
+        writeReal(&out, "y", self.Y)
+        writeReal(&out, "source_x", self.SourceX)
+        writeReal(&out, "source_y", self.SourceY)
+        writeReal(&out, "radius", self.Radius)
+        writeReal(&out, "feather", self.Feather)
+        writeReal(&out, "opacity", self.Opacity)
+        writeFlag(&out, "auto_source", self.AutoSource)
+        out.EndObject()
+    }
+}
+
+fn NewSpotEdit() SpotEdit {
+    SpotEdit {
+        Mode = "heal"
+        X = 0.5
+        Y = 0.5
+        SourceX = 0.5
+        SourceY = 0.5
+        Radius = 0.02
+        Feather = 0.5
+        Opacity = 1.0
+        AutoSource = true
+    }
+}
+
+fn readSpot($object own tree.Object) SpotEdit {
+    var rest = object
+    SpotEdit {
+        Mode = jsons.TakeText(&rest, "mode", "heal")
+        X = takeReal(&rest, "x", 0.5)
+        Y = takeReal(&rest, "y", 0.5)
+        SourceX = takeReal(&rest, "source_x", 0.5)
+        SourceY = takeReal(&rest, "source_y", 0.5)
+        Radius = num.Clamp(takeReal(&rest, "radius", 0.02), 0.001, 0.5)
+        Feather = num.Clamp(takeReal(&rest, "feather", 0.5), 0.0, 1.0)
+        Opacity = num.Clamp(takeReal(&rest, "opacity", 1.0), 0.0, 1.0)
+        AutoSource = jsons.TakeBool(&rest, "auto_source", true)
+    }
+}

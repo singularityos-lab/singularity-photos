@@ -1,0 +1,312 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+
+/// The colour filters over the sensor: 0 red, 1 green, 2 blue, repeated.
+struct CfaPattern {
+    Width i32
+    Height i32
+    Colors num.Floats
+
+    /// Returns the pattern as letters such as RGGB.
+    fn Name(self) String {
+        var out = ""
+        var i = 0
+        while i < self.Colors.Len() {
+            const c = num.Int(self.Colors.At(i))
+            if c == 0 { out = out + "R" }
+            if c == 1 { out = out + "G" }
+            if c == 2 { out = out + "B" }
+            i += 1
+        }
+        out
+    }
+
+    fn IsBayer(self) bool {
+        if self.Width != 2 || self.Height != 2 return false
+        const a = num.Int(self.Colors.At(0))
+        const b = num.Int(self.Colors.At(1))
+        const c = num.Int(self.Colors.At(2))
+        const d = num.Int(self.Colors.At(3))
+        if b == c && b == 1 return (a == 0 && d == 2) || (a == 2 && d == 0)
+        false
+    }
+
+    fn At(self, x i32, y i32) i32 {
+        self.look().At(x, y)
+    }
+
+    fn look(self) patternView {
+        patternView { Width = self.Width Height = self.Height Colors = self.Colors.View() }
+    }
+
+    /// Returns the pattern seen from another corner.
+    fn Cropped(self, dx i32, dy i32) CfaPattern {
+        var colors = num.NewFloats(self.Width * self.Height)
+        var i = 0
+        while i < colors.Len() {
+            colors.Set(i, num.Real(self.At(i % self.Width + dx, i / self.Width + dy)))
+            i += 1
+        }
+        CfaPattern { Width = self.Width Height = self.Height Colors = colors }
+    }
+}
+
+struct patternView {
+    Width i32
+    Height i32
+    Colors num.FloatsView
+
+    fn At(self, x i32, y i32) i32 {
+        num.Int(self.Colors.At((y % self.Height) * self.Width + (x % self.Width)))
+    }
+}
+
+fn letterColor(letter i32) f64 {
+    if letter == 82 return 0.0
+    if letter == 71 return 1.0
+    2.0
+}
+
+/// Makes a two by two pattern from four letters.
+fn BayerPattern(name String) CfaPattern {
+    var letters = Up(name)
+    if Size(letters) != 4 { letters = "RGGB" }
+    var colors = num.NewFloats(4)
+    var i = 0
+    while i < 4 {
+        colors.Set(i, letterColor(ByteAt(letters, i)))
+        i += 1
+    }
+    CfaPattern { Width = 2 Height = 2 Colors = colors }
+}
+
+struct mosaicJob {
+    Cfa num.FloatsView
+    Target imaging.ImageView
+    Pattern patternView
+    W i32
+    H i32
+}
+
+fn mosaicJobOf(cfa num.Floats, &image imaging.FloatImage, pattern CfaPattern) mosaicJob {
+    mosaicJob {
+        Cfa = cfa.View()
+        Target = image.View()
+        Pattern = pattern.look()
+        W = image.Width
+        H = image.Height
+    }
+}
+
+/// Turns sensor values into an image, with the ppg method for Bayer sensors
+/// and blending for the others.
+fn Demosaic(cfa num.Floats, w i32, h i32, pattern CfaPattern, method String) imaging.FloatImage {
+    var image = DemosaicBilinear(cfa, w, h, pattern)
+    if method != "ppg" || !pattern.IsBayer() || w < 8 || h < 8 return image
+    const job = mosaicJobOf(cfa, &image, pattern)
+    imaging.Range(h - 6, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { ppgGreen(job, start + 3, end + 3) }
+    }, 8)
+    imaging.Range(h - 6, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { ppgAtGreen(job, start + 3, end + 3) }
+    }, 8)
+    imaging.Range(h - 6, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { ppgOther(job, start + 3, end + 3) }
+    }, 8)
+    image
+}
+
+/// Fills the missing colours of every sensor value from its neighbours.
+fn DemosaicBilinear(cfa num.Floats, w i32, h i32, pattern CfaPattern) imaging.FloatImage {
+    var image = imaging.NewFloatImage(w, h)
+    const job = mosaicJobOf(cfa, &image, pattern)
+    imaging.Range(h, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { bilinearRows(job, start, end) }
+    }, 8)
+    image
+}
+
+struct colorSums {
+    S0 f64
+    S1 f64
+    S2 f64
+    W0 f64
+    W1 f64
+    W2 f64
+
+    fn add(&self, color i32, value f64, weight f64) void {
+        if color == 0 {
+            self.S0 += value * weight
+            self.W0 += weight
+            return
+        }
+        if color == 1 {
+            self.S1 += value * weight
+            self.W1 += weight
+            return
+        }
+        self.S2 += value * weight
+        self.W2 += weight
+    }
+
+    fn complete(self) bool {
+        self.W0 > 0.0 && self.W1 > 0.0 && self.W2 > 0.0
+    }
+}
+
+fn averageOf(sum f64, weight f64) f64 {
+    if weight > 0.0 return sum / weight
+    0.0
+}
+
+fn addRing(job mosaicJob, &sums colorSums, x i32, y i32, r i32) void {
+    var dy = 0 - r
+    while dy <= r {
+        const yy = y + dy
+        if yy >= 0 && yy < job.H {
+            var dx = 0 - r
+            while dx <= r {
+                const xx = x + dx
+                const edge = dx == r || dx == 0 - r || dy == r || dy == 0 - r
+                if edge && xx >= 0 && xx < job.W {
+                    const near = if dx == 0 || dy == 0 { 1.0 } else { 0.7 }
+                    sums.add(job.Pattern.At(xx, yy), job.Cfa.At(yy * job.W + xx), near / num.Real(r))
+                }
+                dx += 1
+            }
+        }
+        dy += 1
+    }
+}
+
+fn bilinearRows(job mosaicJob, start i32, end i32) void {
+    const reach = if job.Pattern.Width > 2 { 2 } else { 1 }
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.W {
+            var sums = colorSums { S0 = 0.0 S1 = 0.0 S2 = 0.0 W0 = 0.0 W1 = 0.0 W2 = 0.0 }
+            var r = 1
+            while r <= reach && !sums.complete() {
+                addRing(job, &sums, x, y, r)
+                r += 1
+            }
+            const o = job.Target.Offset(x, y)
+            job.Target.PutAt(o, imaging.Rgba {
+                R = averageOf(sums.S0, sums.W0)
+                G = averageOf(sums.S1, sums.W1)
+                B = averageOf(sums.S2, sums.W2)
+                A = 1.0
+            })
+            job.Target.Data.Set(o + job.Pattern.At(x, y), job.Cfa.At(y * job.W + x))
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn greenGuess(job mosaicJob, i i32) f64 {
+    const w = job.W
+    const c = job.Cfa.At(i)
+    const gn = job.Cfa.At(i - w)
+    const gs = job.Cfa.At(i + w)
+    const ge = job.Cfa.At(i + 1)
+    const gw = job.Cfa.At(i - 1)
+    const farN = job.Cfa.At(i - 2 * w)
+    const farS = job.Cfa.At(i + 2 * w)
+    const farE = job.Cfa.At(i + 2)
+    const farW = job.Cfa.At(i - 2)
+    const vertical = num.Abs(gn - gs)
+    const horizontal = num.Abs(gw - ge)
+    const dn = num.Abs(c - farN) * 2.0 + vertical
+    const ds = num.Abs(c - farS) * 2.0 + vertical
+    const de = num.Abs(c - farE) * 2.0 + horizontal
+    const dw = num.Abs(c - farW) * 2.0 + horizontal
+    const least = num.Min(num.Min(dn, ds), num.Min(de, dw))
+    var g = (gs * 3.0 + gn + c - farS) / 4.0
+    if least == dw { g = (gw * 3.0 + ge + c - farW) / 4.0 }
+    if least == de { g = (ge * 3.0 + gw + c - farE) / 4.0 }
+    if least == dn { g = (gn * 3.0 + gs + c - farN) / 4.0 }
+    const low = num.Min(num.Min(gn, gs), num.Min(ge, gw))
+    const high = num.Max(num.Max(gn, gs), num.Max(ge, gw))
+    num.Clamp(g, low, high)
+}
+
+fn ppgGreen(job mosaicJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        var x = 3
+        while x < job.W - 3 {
+            const i = y * job.W + x
+            if job.Pattern.At(x, y) != 1 { job.Target.Data.Set(i * 4 + 1, greenGuess(job, i)) }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn overGreen(job mosaicJob, i i32, color i32) f64 {
+    job.Target.Data.At(i * 4 + color) - job.Target.Data.At(i * 4 + 1)
+}
+
+fn ppgAtGreen(job mosaicJob, start i32, end i32) void {
+    const w = job.W
+    var y = start
+    while y < end {
+        var x = 3
+        while x < w - 3 {
+            if job.Pattern.At(x, y) == 1 {
+                const i = y * w + x
+                const g = job.Target.Data.At(i * 4 + 1)
+                const hc = job.Pattern.At(x + 1, y)
+                const vc = job.Pattern.At(x, y + 1)
+                const across = g + (overGreen(job, i - 1, hc) + overGreen(job, i + 1, hc)) / 2.0
+                const along = g + (overGreen(job, i - w, vc) + overGreen(job, i + w, vc)) / 2.0
+                job.Target.Data.Set(i * 4 + hc, num.Max(0.0, across))
+                job.Target.Data.Set(i * 4 + vc, num.Max(0.0, along))
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn diagonalGap(job mosaicJob, a i32, b i32, other i32, g f64) f64 {
+    const d = job.Target.Data
+    num.Abs(d.At(a * 4 + other) - d.At(b * 4 + other)) + num.Abs(2.0 * g - d.At(a * 4 + 1) - d.At(b * 4 + 1))
+}
+
+fn otherGuess(job mosaicJob, i i32, other i32) f64 {
+    const w = job.W
+    const g = job.Target.Data.At(i * 4 + 1)
+    const ne = i - w + 1
+    const sw = i + w - 1
+    const nw = i - w - 1
+    const se = i + w + 1
+    const rising = diagonalGap(job, ne, sw, other, g)
+    const falling = diagonalGap(job, nw, se, other, g)
+    const up = overGreen(job, ne, other) + overGreen(job, sw, other)
+    const down = overGreen(job, nw, other) + overGreen(job, se, other)
+    if rising < falling return g + up / 2.0
+    if falling < rising return g + down / 2.0
+    g + (up + down) / 4.0
+}
+
+fn ppgOther(job mosaicJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        var x = 3
+        while x < job.W - 3 {
+            const mine = job.Pattern.At(x, y)
+            if mine != 1 {
+                const i = y * job.W + x
+                const other = 2 - mine
+                job.Target.Data.Set(i * 4 + other, num.Max(0.0, otherGuess(job, i, other)))
+            }
+            x += 1
+        }
+        y += 1
+    }
+}

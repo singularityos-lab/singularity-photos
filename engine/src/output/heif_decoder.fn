@@ -1,0 +1,65 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+
+fn isHeif(name String, head num.Octets) bool {
+    if hasAnySuffix(name, [".heic", ".heif", ".avif", ".hif"]) return true
+    if head.Len() < 12 || !matches(head, 4, "ftyp") return false
+    oneOf(OctetsText(head, 8, 12), ["heic", "heix", "mif1", "msf1", "avif", "avis", "hevc", "heim", "heis"])
+}
+
+fn isJxl(name String, head num.Octets) bool {
+    if text.EndsWith(name, ".jxl") return true
+    if head.Len() >= 2 && head.At(0) == 255 && head.At(1) == 10 return true
+    head.Len() >= 12 && matches(head, 4, "JXL ")
+}
+
+fn isWebp(name String, head num.Octets) bool {
+    if head.Len() >= 12 && matches(head, 0, "RIFF") && matches(head, 8, "WEBP") return true
+    text.EndsWith(name, ".webp")
+}
+
+fn heifHandles(name String, head num.Octets) bool {
+    if isWebp(name, head) return true
+    if isJxl(name, head) return JxlAvailable()
+    if isHeif(name, head) return HeifCanDecode(text.EndsWith(name, ".avif")) || HeifCanDecode(true)
+    false
+}
+
+fn decodeHeifPhoto(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    const name = Down(gio.PathBasename(path))
+    const head = ReadHead(path, 64)
+    if isWebp(name, head) {
+        const data = ReadFile(path) else error { return .Err(error) }
+        const picture = DecodeWebp(data) else { return .Err(.Invalid(gio.Gettext("This WebP file is damaged"))) }
+        return .Ok(finishNative(path, picture, "webp", maxSide))
+    }
+    const incomplete = gio.Gettext("The image data is incomplete")
+    if isJxl(name, head) {
+        const picture = DecodePhotoFile(path, true, gio.Gettext("Can't read this JPEG XL file"), incomplete) else error { return .Err(error) }
+        return .Ok(finishNative(path, picture, "jxl", maxSide))
+    }
+    const picture = DecodePhotoFile(path, false, gio.Gettext("Can't read this HEIF file"), incomplete) else error { return .Err(error) }
+    const format = if text.EndsWith(name, ".avif") { "avif" } else { "heif" }
+    .Ok(finishNative(path, picture, format, maxSide))
+}
+
+fn finishNative(path String, picture NativePicture, format String, maxSide i32) DecodedPhoto {
+    const image = if maxSide > 0 { picture.Image.ScaledToFit(maxSide) } else { picture.Image.Copy() }
+    const profile Option<imaging.IccProfile> = if picture.Icc.Len() > 0 { rgbProfileOf(picture.Icc) } else { .None }
+    var working = workingFrom(image, profile)
+    var photo = NewDecodedPhoto($working)
+    photo.Profile = profile
+    photo.FullWidth = picture.Image.Width
+    photo.FullHeight = picture.Image.Height
+    photo.Format = text.Copy(format)
+    photo.Meta = ReadMetadata(path)
+    if photo.Meta.Width == 0 {
+        photo.Meta.Width = photo.FullWidth
+        photo.Meta.Height = photo.FullHeight
+    }
+    photo
+}

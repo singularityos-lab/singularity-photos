@@ -1,0 +1,429 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.json as jsons
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+
+/// The longest side of the plane a brush is painted on.
+fn BrushPlaneSide() i32 { 1024 }
+
+/// A mask at its own size.
+struct MaskPlane {
+    Data num.Floats
+    Width i32
+    Height i32
+
+    fn Share(self) MaskPlane {
+        MaskPlane { Data = self.Data.Share() Width = self.Width Height = self.Height }
+    }
+}
+
+/// Returns a text that changes whenever the strokes of a mask do.
+fn StrokesSignature(c MaskComponent) String {
+    var out = jsons.NewWriter(false)
+    c.Write(&out)
+    const written = out.Text()
+    gio.ComputeChecksumForString(.Md5, written)
+}
+
+struct dab {
+    X f64
+    Y f64
+    Radius f64
+    Hard f64
+    Flow f64
+    Erase bool
+}
+
+fn putDab(&plane MaskPlane, d dab) void {
+    const x0 = num.MaxInt(0, num.Int(d.X - d.Radius - 1.0))
+    const x1 = num.MinInt(plane.Width - 1, num.Int(d.X + d.Radius + 1.0))
+    const y1 = num.MinInt(plane.Height - 1, num.Int(d.Y + d.Radius + 1.0))
+    var y = num.MaxInt(0, num.Int(d.Y - d.Radius - 1.0))
+    while y <= y1 {
+        var x = x0
+        while x <= x1 {
+            const gap = num.Hypot(num.Real(x) + 0.5 - d.X, num.Real(y) + 0.5 - d.Y) / d.Radius
+            if gap < 1.0 {
+                const v = d.Flow * if gap <= d.Hard { 1.0 } else { Smooth(1.0, d.Hard, gap) }
+                const i = y * plane.Width + x
+                const now = plane.Data.At(i)
+                plane.Data.Set(i, if d.Erase { now * (1.0 - v) } else { now + v * (1.0 - now) })
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn paintStroke(&plane MaskPlane, stroke BrushStroke) void {
+    const side = num.Real(num.MaxInt(plane.Width, plane.Height))
+    const radius = num.Max(0.75, stroke.Radius * side)
+    const step = num.Max(0.5, radius * 0.25)
+    var tip = dab { X = 0.0 Y = 0.0 Radius = radius Hard = 1.0 - unit(stroke.Feather) Flow = unit(stroke.Flow) Erase = stroke.Erase }
+    var px = -1.0
+    var py = -1.0
+    var i = 0
+    while i + 1 < stroke.Points.Len() {
+        const x = stroke.Points.At(i) * num.Real(plane.Width)
+        const y = stroke.Points.At(i + 1) * num.Real(plane.Height)
+        const dx = x - px
+        const dy = y - py
+        const steps = if px < 0.0 { 1 } else { num.MaxInt(1, num.Int(num.Sqrt(dx * dx + dy * dy) / step)) }
+        var k = 1
+        while k <= steps {
+            const t = num.Real(k) / num.Real(steps)
+            tip.X = if px < 0.0 { x } else { px + dx * t }
+            tip.Y = if px < 0.0 { y } else { py + dy * t }
+            putDab(&plane, tip)
+            k += 1
+        }
+        px = x
+        py = y
+        i += 2
+    }
+}
+
+/// Paints the strokes of a brush mask for a source of a given size.
+fn RasterizeBrush(c MaskComponent, sw i32, sh i32) MaskPlane {
+    const f = num.Min(1.0, num.Real(BrushPlaneSide()) / num.Real(num.MaxInt(sw, sh)))
+    const w = num.MaxInt(1, num.Int(num.Real(sw) * f))
+    const h = num.MaxInt(1, num.Int(num.Real(sh) * f))
+    var plane = MaskPlane { Data = num.NewFloats(w * h) Width = w Height = h }
+    c.Strokes.Each(fn(_index i32, stroke BrushStroke) void capture(&plane) { paintStroke(&plane, stroke) })
+    plane
+}
+
+/// What the rows of a mask are computed from.
+struct maskJob {
+    Image imaging.ImageView
+    Coords num.FloatsView
+    Out num.FloatsView
+    Kind i32
+    K [8]f64
+    Plane num.FloatsView
+    PlaneW i32
+    PlaneH i32
+
+    fn linear(self, i i32) f64 {
+        const k = self.K
+        const u = (self.Coords.At(i * 2) - k[0]) * k[5]
+        const v = self.Coords.At(i * 2 + 1) - k[1]
+        1.0 - Smooth(0.0, 1.0, (u * k[2] + v * k[3]) / k[4])
+    }
+
+    fn radial(self, i i32) f64 {
+        const k = self.K
+        const u = (self.Coords.At(i * 2) - k[0]) * k[6]
+        const v = (self.Coords.At(i * 2 + 1) - k[1]) * k[7]
+        const across = (u * num.Cos(k[4]) + v * num.Sin(k[4])) / (k[2] * k[6])
+        const down = (v * num.Cos(k[4]) - u * num.Sin(k[4])) / (k[3] * k[7])
+        1.0 - Smooth(1.0 - k[5], 1.0, num.Sqrt(across * across + down * down))
+    }
+
+    fn color(self, i i32) f64 {
+        const k = self.K
+        const c = RgbToHsl(self.light(i * 4), self.light(i * 4 + 1), self.light(i * 4 + 2))
+        var dh = num.Abs(c.H - k[0])
+        if dh > 180.0 { dh = 360.0 - dh }
+        const turn = dh / 180.0
+        const ds = c.S - k[1]
+        const dl = c.L - k[2]
+        const gap = num.Sqrt(turn * turn * num.Min(c.S, k[1]) * 4.0 + ds * ds * 0.5 + dl * dl * 0.35)
+        1.0 - Smooth(k[3] * 0.3, k[3] * 0.3 + 0.12, gap)
+    }
+
+    fn light(self, at i32) f64 { unit(imaging.LinearToSrgb(self.Image.Data.At(at))) }
+
+    fn luminance(self, i i32) f64 {
+        const d = self.Image.Data
+        self.between(imaging.LinearToSrgb(unit(lumaOf(d.At(i * 4), d.At(i * 4 + 1), d.At(i * 4 + 2)))))
+    }
+
+    fn between(self, l f64) f64 {
+        const k = self.K
+        Smooth(k[0] - k[2], k[0], l) * (1.0 - Smooth(k[1], k[1] + k[2], l))
+    }
+
+    fn at(self, i i32) f64 {
+        if self.Kind == 0 return 1.0
+        if self.Kind == 1 return self.linear(i)
+        if self.Kind == 2 return self.radial(i)
+        if self.Kind == 3 {
+            return samplePlane(self.Plane, self.PlaneW, self.PlaneH, self.Coords.At(i * 2) * num.Real(self.PlaneW), self.Coords.At(i * 2 + 1) * num.Real(self.PlaneH))
+        }
+        if self.Kind == 4 return self.color(i)
+        if self.Kind == 5 return self.luminance(i)
+        if self.Kind == 6 return self.between(self.Plane.At(i))
+        unit(self.Plane.At(i))
+    }
+}
+
+fn maskRows(job maskJob, start i32, end i32) void {
+    var i = start * job.Image.Width
+    while i < end * job.Image.Width {
+        job.Out.Set(i, job.at(i))
+        i += 1
+    }
+}
+
+fn maskKind(kind String) i32 {
+    if kind == "all" return 0
+    if kind == "linear" return 1
+    if kind == "radial" return 2
+    if kind == "brush" return 3
+    if kind == "color" return 4
+    if kind == "luminance" return 5
+    if kind == "depth" return 6
+    if kind == "sky" || kind == "subject" return 7
+    -1
+}
+
+fn maskNumbers(kind i32, c MaskComponent, g GeometryMap) [8]f64 {
+    const sw = num.Real(g.SourceWidth)
+    const sh = num.Real(g.SourceHeight)
+    if kind == 1 {
+        const aspect = sw / sh
+        const x0 = c.G("x0", 0.5)
+        const y0 = c.G("y0", 0.3)
+        const dx = (c.G("x1", 0.5) - x0) * aspect
+        const dy = c.G("y1", 0.7) - y0
+        return [x0, y0, dx, dy, num.Max(dx * dx + dy * dy, 0.000000000001), aspect, 0.0, 0.0]
+    }
+    if kind == 2 {
+        const angle = c.G("angle", 0.0) * num.Pi() / 180.0
+        return [c.G("cx", 0.5), c.G("cy", 0.5), num.Max(0.0001, c.G("rx", 0.25)), num.Max(0.0001, c.G("ry", 0.25)), angle, unit(c.G("feather", 0.5)), sw, sh]
+    }
+    if kind == 4 {
+        const tone = RgbToHsl(c.G("r", 0.5), c.G("g", 0.5), c.G("b", 0.5))
+        return [tone.H, tone.S, tone.L, num.Clamp(c.G("range", 0.3), 0.02, 1.0), 0.0, 0.0, 0.0, 0.0]
+    }
+    const feather = num.Clamp(c.G("feather", 0.1), 0.001, 0.5)
+    if kind == 5 return [c.G("low", 0.5), c.G("high", 1.0), feather, 0.0, 0.0, 0.0, 0.0, 0.0]
+    [c.G("low", 0.0), c.G("high", 0.3), feather, 0.0, 0.0, 0.0, 0.0, 0.0]
+}
+
+fn brushPlane(c MaskComponent, g GeometryMap, &cache DevelopCache) MaskPlane {
+    const size = IntText(g.SourceWidth) + "x" + IntText(g.SourceHeight)
+    const key = "brush:" + StrokesSignature(c) + ":" + size
+    match cache.Plane(key) {
+        Some(known): { return known }
+        None: {}
+    }
+    const plane = RasterizeBrush(c, g.SourceWidth, g.SourceHeight)
+    cache.KeepPlane(key, plane)
+    plane
+}
+
+/// Returns the sky, the subject or the depth of an image at its size.
+fn foundPlane(kind String, image imaging.FloatImage, &cache DevelopCache) num.Floats {
+    const key = kind + ":" + cache.GeoKey
+    match cache.Plane(key) {
+        Some(known): { return imaging.ResizePlane(known.Data, known.Width, known.Height, image.Width, image.Height) }
+        None: {}
+    }
+    const small = image.ScaledToFit(if kind == "depth" { 720 } else { 640 })
+    var data = num.NewFloats(0)
+    if kind == "depth" { data = DepthFromDefocus(small) }
+    if kind == "sky" { data = SkyMask(small) }
+    if kind == "subject" { data = SubjectMask(small) }
+    const plane = MaskPlane { Data = data Width = small.Width Height = small.Height }
+    cache.KeepPlane(key, plane)
+    imaging.ResizePlane(plane.Data, plane.Width, plane.Height, image.Width, image.Height)
+}
+
+/// Computes one part of a mask over an image.
+fn EvaluateComponent(c MaskComponent, image imaging.FloatImage, coords num.Floats, g GeometryMap, &cache DevelopCache) num.Floats {
+    const n = image.PixelCount()
+    var out = num.NewFloats(n)
+    const kind = maskKind(c.Kind)
+    if kind >= 0 {
+        var plane = MaskPlane { Data = num.NewFloats(0) Width = 0 Height = 0 }
+        if kind == 3 { plane = brushPlane(c, g, &cache) }
+        if kind >= 6 { plane.Data = foundPlane(c.Kind, image, &cache) }
+        const job = maskJob {
+            Image = image.View()
+            Coords = coords.View()
+            Out = out.View()
+            Kind = kind
+            K = maskNumbers(kind, c, g)
+            Plane = plane.Data.View()
+            PlaneW = plane.Width
+            PlaneH = plane.Height
+        }
+        imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+            fn(start i32, end i32) void capture(job) { maskRows(job, start, end) }
+        }, 8)
+    }
+    var i = 0
+    while c.Invert && i < n {
+        out.Set(i, 1.0 - out.At(i))
+        i += 1
+    }
+    out
+}
+
+fn joinMask(&result num.Floats, part num.Floats, mode String) void {
+    var i = 0
+    while i < result.Len() {
+        const a = result.At(i)
+        const b = part.At(i)
+        var v = num.Max(a, b)
+        if mode == "subtract" { v = a * (1.0 - b) }
+        if mode == "intersect" { v = num.Min(a, b) }
+        result.Set(i, v)
+        i += 1
+    }
+}
+
+/// Computes the whole mask of a local adjustment.
+fn EvaluateMask(l LocalAdjustment, image imaging.FloatImage, coords num.Floats, g GeometryMap, &cache DevelopCache) num.Floats {
+    var result = num.NewFloats(image.PixelCount())
+    l.Components.Each(fn(index i32, c MaskComponent) void capture(image, coords, g, &cache, &result) {
+        const part = EvaluateComponent(c, image, coords, g, &cache)
+        if index > 0 {
+            joinMask(&result, part, c.Mode)
+            return
+        }
+        if c.Mode != "subtract" { result = part }
+    })
+    result
+}
+
+struct gainsJob {
+    Image imaging.ImageView
+    Gain imaging.Rgba
+}
+
+fn gainsRows(job gainsJob, start i32, end i32) void {
+    const data = job.Image.Data
+    var i = start * job.Image.Width * 4
+    while i < end * job.Image.Width * 4 {
+        data.Set(i, data.At(i) * job.Gain.R)
+        data.Set(i + 1, data.At(i + 1) * job.Gain.G)
+        data.Set(i + 2, data.At(i + 2) * job.Gain.B)
+        i += 4
+    }
+}
+
+fn localLight(&local imaging.FloatImage, l LocalAdjustment) void {
+    const ev = l.Get("exposure")
+    const temp = l.Get("temperature")
+    const tint = l.Get("tint")
+    if ev == 0.0 && temp == 0.0 && tint == 0.0 return
+    const gain = imaging.Rgba {
+        R = num.Pow(2.0, ev + temp * 0.35 + tint * 0.08)
+        G = num.Pow(2.0, ev - tint * 0.3)
+        B = num.Pow(2.0, ev - temp * 0.35 + tint * 0.08)
+        A = 1.0
+    }
+    const job = gainsJob { Image = local.View() Gain = gain }
+    imaging.Range(local.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { gainsRows(job, start, end) }
+    }, 8)
+}
+
+fn localColor(&local imaging.FloatImage, l LocalAdjustment) void {
+    var t = NewToneSettings()
+    t.Values.Contrast = l.Get("contrast")
+    t.Values.Whites = l.Get("whites")
+    t.Values.Blacks = l.Get("blacks")
+    t.Values.Saturation = l.Get("saturation")
+    const hue = l.Get("hue") / 30.0
+    if hue != 0.0 {
+        t.Values.HslHue = [hue, hue, hue, hue, hue, hue, hue, hue]
+        t.Values.HasHsl = true
+    }
+    const v = t.Values
+    if v.Contrast != 0.0 || v.Whites != 0.0 || v.Blacks != 0.0 || v.Saturation != 0.0 || v.HasHsl { TonePixels(&local, t) }
+}
+
+fn localDetail(&local imaging.FloatImage, l LocalAdjustment, res f64) void {
+    const sharp = l.Get("sharpness")
+    const noise = l.Get("noise")
+    if sharp > 0.0 { SharpenImage(&local, Sharpening { Amount = sharp Radius = 1.0 Detail = 0.5 Masking = 0.0 }, res) }
+    if sharp >= 0.0 && noise <= 0.0 return
+    const sigma = num.Max(0.5, (num.Max(0.0 - sharp, 0.0) * 2.0 + noise * 3.0) * num.Max(res, 0.25))
+    const soft = imaging.Gaussian(local, sigma, true)
+    const k = num.Min(1.0, num.Max(0.0 - sharp, noise))
+    var i = 0
+    while i < local.Data.Len() {
+        if (i & 3) != 3 { local.Data.Set(i, local.Data.At(i) + (soft.Data.At(i) - local.Data.At(i)) * k) }
+        i += 1
+    }
+}
+
+fn purpleRows(image imaging.ImageView, amount f64, start i32, end i32) void {
+    const data = image.Data
+    var i = start * image.Width * 4
+    while i < end * image.Width * 4 {
+        const r = data.At(i)
+        const g = data.At(i + 1)
+        const b = data.At(i + 2)
+        const tone = RgbToHsl(unit(imaging.LinearToSrgb(r)), unit(imaging.LinearToSrgb(g)), unit(imaging.LinearToSrgb(b)))
+        if (tone.H > 250.0 && tone.H < 330.0) || (tone.H > 60.0 && tone.H < 150.0) {
+            const y = lumaOf(r, g, b)
+            const k = amount * tone.S
+            data.Set(i, r + (y - r) * k)
+            data.Set(i + 1, g + (y - g) * k)
+            data.Set(i + 2, b + (y - b) * k)
+        }
+        i += 4
+    }
+}
+
+struct layInJob {
+    Image imaging.ImageView
+    Local imaging.ImageView
+    Mask num.FloatsView
+    Amount f64
+}
+
+fn layInRows(job layInJob, start i32, end i32) void {
+    const data = job.Image.Data
+    var i = start * job.Image.Width
+    while i < end * job.Image.Width {
+        const m = num.Clamp(job.Mask.At(i) * job.Amount, 0.0, 2.0)
+        var c = 0
+        while m > 0.0 && c < 3 {
+            const at = i * 4 + c
+            data.Set(at, data.At(at) + (job.Local.Data.At(at) - data.At(at)) * m)
+            c += 1
+        }
+        i += 1
+    }
+}
+
+/// Runs one local adjustment where its mask lets it.
+fn ApplyLocal(&image imaging.FloatImage, l LocalAdjustment, mask num.Floats, res f64) void {
+    var local = image.Copy()
+    localLight(&local, l)
+    const dehaze = l.Get("dehaze")
+    if dehaze != 0.0 { DehazeImage(&local, dehaze) }
+    const lift = LocalToneSettings { Highlights = l.Get("highlights") Shadows = l.Get("shadows") Texture = l.Get("texture") Clarity = l.Get("clarity") Exposure = 1.0 }
+    if lift.Highlights != 0.0 || lift.Shadows != 0.0 || lift.Texture != 0.0 || lift.Clarity != 0.0 { LocalTone(&local, lift, res) }
+    localColor(&local, l)
+    localDetail(&local, l, res)
+    const defringe = l.Get("defringe")
+    if defringe > 0.0 {
+        const target = local.View()
+        imaging.Range(local.Height, fn() transferable fn(i32, i32) void capture(target, defringe) {
+            fn(start i32, end i32) void capture(target, defringe) { purpleRows(target, defringe, start, end) }
+        }, 8)
+    }
+    const job = layInJob { Image = image.View() Local = local.View() Mask = mask.View() Amount = l.Amount }
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { layInRows(job, start, end) }
+    }, 8)
+}
+
+/// Runs all the local adjustments of the edits.
+fn ApplyLocals(&image imaging.FloatImage, p EditParams, coords num.Floats, g GeometryMap, &cache DevelopCache, res f64) void {
+    p.Locals.Each(fn(_index i32, l LocalAdjustment) void capture(&image, coords, g, &cache, res) {
+        if !l.HasEffect() return
+        const mask = EvaluateMask(l, image, coords, g, &cache)
+        ApplyLocal(&image, l, mask, res)
+    })
+}

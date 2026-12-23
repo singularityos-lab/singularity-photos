@@ -1,0 +1,202 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.text
+
+/// The longest side of the edited pictures kept ready to show.
+fn DisplaySide() i32 { 3072 }
+
+fn uprightTexture(path String) Result<sit.Texture, PhotoError> {
+    const texture = sit.NewTextureFromFilename(path) else error { return .Err(.Failed(text.Copy(error.Message))) }
+    const orientation = orientationOfFile(path)
+    if orientation == 1 return .Ok(texture)
+    const image = ApplyOrientation(imaging.FromTexture(texture, false), orientation)
+    const turned = imaging.ToTexture(image, false) else { return .Err(.Failed("Cannot turn the picture")) }
+    .Ok(turned)
+}
+
+fn orientationOfFile(path String) i32 {
+    if !mayCarryOrientation(Down(gio.PathBasename(path))) return 1
+    exifOrientationOf(ReadHead(path, metadataHeadBytes()))
+}
+
+/// Loads a picture upright as plain pixels.
+fn LoadEditImage(path String) Result<EditImage, PhotoError> {
+    const texture = uprightTexture(path) else error { return .Err(error) }
+    .Ok(EditImageOf(imaging.FromTexture(texture, false)))
+}
+
+/// Returns encoded pixels in 8 bits.
+fn EditImageOf(encoded imaging.FloatImage) EditImage {
+    const w = encoded.Width
+    const h = encoded.Height
+    const raw = encoded.ToRgba8(false) else { return NewEditImage(w, h) }
+    const data = num.OctetsOf(raw) else { return NewEditImage(w, h) }
+    EditImage { Width = w Height = h Data = data }
+}
+
+fn IsOpaqueEdit(image EditImage) bool {
+    var i = 3
+    while i < image.Data.Len() {
+        if image.Data.At(i) != 255 return false
+        i += 4
+    }
+    true
+}
+
+/// Writes a picture as JPEG or PNG, as the name of the file asks.
+fn SaveEditImage(image EditImage, target String) Result<void, PhotoError> {
+    const name = Down(gio.PathBasename(target))
+    const jpeg = text.EndsWith(name, ".jpg") || text.EndsWith(name, ".jpeg")
+    const packed = if jpeg { imaging.EncodeJpeg(onWhite(image), 95) } else { imaging.EncodePng(imaging.Raster { Width = image.Width Height = image.Height Channels = 4 Pixels = image.Data.Share() }) }
+    const data = packed else { return .Err(.Failed(Printf1("Cannot write %s", target))) }
+    WriteFile(target, data)
+}
+
+fn onWhite(image EditImage) imaging.Raster {
+    var flat = imaging.NewRaster(image.Width, image.Height, 3, 0)
+    var i = 0
+    while i < image.Width * image.Height {
+        const a = image.Data.At(i * 4 + 3)
+        var c = 0
+        while c < 3 {
+            flat.Pixels.Set(i * 3 + c, (image.Data.At(i * 4 + c) * a + 255 * (255 - a) + 127) / 255)
+            c += 1
+        }
+        i += 1
+    }
+    flat
+}
+
+/// Loads a photo and renders its edit at a size.
+fn RenderFile(original String, params Option<EditParams>, maxSide i32, options RenderOptions) Result<imaging.FloatImage, PhotoError> {
+    const photo = LoadPhoto(original, if maxSide > 0 { num.Int(num.Real(maxSide) * 1.25) } else { 0 }) else error { return .Err(error) }
+    var o = options.Copy()
+    o.MaxSide = maxSide
+    match params {
+        Some(p): .Ok(RenderPhoto(photo, p, o))
+        None: .Ok(RenderPhoto(photo, NewEditParams(), o))
+    }
+}
+
+fn SaveWorking(working imaging.FloatImage, target String) Result<void, PhotoError> {
+    SaveEditImage(EditImageOf(ToSrgbEncoded(working)), target)
+}
+
+fn partialName(path String) String {
+    path + "." + gio.UuidStringRandom() + ".part"
+}
+
+/// Moves a finished file into place, or removes it.
+fn settle(partial String, target String) bool {
+    if gio.Rename(partial, target) == 0 return true
+    discard gio.Unlink(partial)
+    false
+}
+
+/// Renders an edit to the picture kept ready to show.
+fn RenderToCache(original String, params Option<EditParams>, variant String) Option<String> {
+    const image = RenderFile(original, params, DisplaySide(), NewRenderOptions()) else error {
+        warn(Printf2("Photos: cannot render %s: %s", original, error.Message()))
+        return .None
+    }
+    const cache = RenderCache(original, variant)
+    discard gio.MkdirWithParents(gio.PathDirname(cache), 493)
+    const partial = partialName(cache)
+    match SaveEditImage(EditImageOf(ToSrgbEncoded(image)), partial) {
+        Ok: {}
+        Err(error): {
+            warn(Printf2("Photos: cannot render %s: %s", original, error.Message()))
+            return .None
+        }
+    }
+    if settle(partial, cache) { .Some(cache) } else { .None }
+}
+
+/// Loads a picture upright and scaled to fit in a box.
+fn ScaledPicture(path String, width i32, height i32) Result<imaging.FloatImage, PhotoError> {
+    const texture = uprightTexture(path) else error { return .Err(error) }
+    const image = imaging.FromTexture(texture, false)
+    const f = num.Min(num.Real(width) / num.Real(image.Width), num.Real(height) / num.Real(image.Height))
+    const w = num.MaxInt(1, num.RoundInt(num.Real(image.Width) * f))
+    const h = num.MaxInt(1, num.RoundInt(num.Real(image.Height) * f))
+    if w == image.Width && h == image.Height return .Ok(image)
+    .Ok(image.Resized(w, h))
+}
+
+/// Loads the picture that shows a photo with its edits, upright.
+fn LoadDisplayTexture(original String) Result<sit.Texture, PhotoError> {
+    uprightTexture(DisplayFile(original, ""))
+}
+
+fn MarkupCache(path String) String {
+    gio.BuildFilename4(gio.XdgUserCacheDir(), "singularity-photos", "markup", EditKey(path, "") + ".png")
+}
+
+/// Returns a file to draw on: the photo itself, its edited picture or an
+/// upright copy.
+fn MarkupSource(original String) String {
+    if HasEdits(original, "") return DisplayFile(original, "")
+    if orientationOfFile(original) == 1 return text.Copy(original)
+    const image = LoadEditImage(original) else { return text.Copy(original) }
+    const target = MarkupCache(original)
+    discard gio.MkdirWithParents(gio.PathDirname(target), 493)
+    const partial = partialName(target)
+    match SaveEditImage(image, partial) {
+        Ok: {}
+        Err(error): {
+            discard error
+            return text.Copy(original)
+        }
+    }
+    if settle(partial, target) { target } else { text.Copy(original) }
+}
+
+fn sidecarOr(original String) String {
+    match FindSidecar(original) {
+        Some(path): path
+        None: text.Copy(original)
+    }
+}
+
+fn renderedOr(original String, params Option<EditParams>, variant String) String {
+    match RenderToCache(original, params, variant) {
+        Some(path): path
+        None: text.Copy(original)
+    }
+}
+
+/// Returns the file that shows a photo with its edits, rendering it when
+/// there is none ready.
+fn DisplayFile(original String, variant String) String {
+    const developed = IsRawName(gio.PathBasename(original)) || NeedsRender(original)
+    if HasEdits(original, variant) {
+        match ValidRender(original, variant) {
+            Some(path): { return path }
+            None: {}
+        }
+        const params = LoadEdit(original, variant)
+        if params.IsNone() return text.Copy(original)
+        return renderedOr(original, params, variant)
+    }
+    const cache = RenderCache(original, variant)
+    const made = modifiedAt(cache)
+    const taken = modifiedAt(original)
+    const beside = if variant == "" { LoadXmpEdit(original, false) } else { .None }
+    if beside.IsSome() {
+        const written = modifiedAt(sidecarOr(original))
+        if made >= 0 && taken >= 0 && made >= taken && made >= written return cache
+        return renderedOr(original, beside, variant)
+    }
+    if !developed return text.Copy(original)
+    if made >= 0 && taken >= 0 && made >= taken return cache
+    renderedOr(original, .None, variant)
+}
+
+/// Tells whether a photo has to be rendered before it can be shown.
+fn NeedsRender(original String) bool {
+    hasAnySuffix(Down(gio.PathBasename(original)), [".psd", ".ora", ".exr", ".heic", ".heif", ".avif"])
+}

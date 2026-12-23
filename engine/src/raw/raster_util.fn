@@ -1,0 +1,60 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+
+/// Turns an image upright as its EXIF orientation asks.
+fn ApplyOrientation(image imaging.FloatImage, orientation i32) imaging.FloatImage {
+    if orientation == 2 return image.FlippedHorizontal()
+    if orientation == 3 return image.RotatedQuarter(2)
+    if orientation == 4 return turnedAndFlipped(image, 2)
+    if orientation == 5 return turnedAndFlipped(image, 1)
+    if orientation == 6 return image.RotatedQuarter(1)
+    if orientation == 7 return turnedAndFlipped(image, 3)
+    if orientation == 8 return image.RotatedQuarter(3)
+    image.Share()
+}
+
+fn turnedAndFlipped(image imaging.FloatImage, turns i32) imaging.FloatImage {
+    const turned = image.RotatedQuarter(turns)
+    turned.FlippedHorizontal()
+}
+
+/// Tells whether an EXIF orientation swaps width and height.
+fn SwapsAxes(orientation i32) bool {
+    orientation >= 5 && orientation <= 8
+}
+
+/// Reads a 16 bit floating point number.
+fn HalfToFloat(half i32) f64 {
+    const sign = if (half & 32768) != 0 { -1.0 } else { 1.0 }
+    const exponent = (half >> 10) & 31
+    const mantissa = half & 1023
+    if exponent == 0 return sign * num.Real(mantissa) / 16777216.0
+    if exponent == 31 {
+        const low = wide(mantissa) * 8192
+        return floatFromBits((wide(half & 32768) * 65536) | 2139095040 | low)
+    }
+    sign * (1.0 + num.Real(mantissa) / 1024.0) * num.Pow(2.0, num.Real(exponent - 15))
+}
+
+/// Writes a number as 16 bit floating point.
+fn HalfFromFloat(value f64) i32 {
+    const bits = bitsFromFloat(value)
+    const sign = num.IntOf((bits >> 16) & 32768)
+    const exponent = num.IntOf((bits >> 23) & 255) - 112
+    const mantissa = num.IntOf(bits & 8388607)
+    if exponent <= 0 {
+        if exponent < -10 return sign
+        var shifted = mantissa | 8388608
+        var step = exponent
+        while step <= 0 {
+            shifted = shifted / 2
+            step += 1
+        }
+        return (sign | ((shifted + 4096) >> 13)) & 65535
+    }
+    if exponent >= 31 return sign | 31744
+    const rounded = (mantissa + 4096) >> 13
+    sign | (exponent * 1024) | rounded
+}

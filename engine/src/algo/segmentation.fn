@@ -1,0 +1,1051 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+
+fn sigmoid(x f64) f64 {
+    1.0 / (1.0 + num.Exp(0.0 - x))
+}
+
+fn refineMask(image imaging.FloatImage, small num.Floats, sw i32, sh i32, eps f64) num.Floats {
+    const w = image.Width
+    const h = image.Height
+    const up = imaging.ResizePlane(small, sw, sh, w, h)
+    const radius = num.MaxInt(2, num.MaxInt(w, h) / 160)
+    var out = imaging.GuidedPlane(PerceptualLuma(image), up, w, h, radius, eps)
+    var i = 0
+    while i < out.Len() {
+        out.Set(i, num.Clamp(out.At(i), 0.0, 1.0))
+        i += 1
+    }
+    out
+}
+
+/// Returns the place beside another: left, right, up or down, or -1.
+fn beside(p i32, side i32, w i32, h i32) i32 {
+    const x = p % w
+    const y = p / w
+    if side == 0 return if x > 0 { p - 1 } else { -1 }
+    if side == 1 return if x < w - 1 { p + 1 } else { -1 }
+    if side == 2 return if y > 0 { p - w } else { -1 }
+    if y < h - 1 { p + w } else { -1 }
+}
+
+fn floodFrom(rows i32, score num.Floats, w i32, h i32, threshold f64) num.Floats {
+    var out = num.NewFloats(w * h)
+    var queue = num.NewInts(w * h)
+    var head = 0
+    var tail = 0
+    var i = 0
+    while i < rows * w {
+        if score.At(i) >= threshold {
+            out.Set(i, 1.0)
+            queue.Set(tail, i)
+            tail += 1
+        }
+        i += 1
+    }
+    while head < tail {
+        const p = queue.At(head)
+        head += 1
+        var side = 0
+        while side < 4 {
+            const n = beside(p, side, w, h)
+            if n >= 0 && out.At(n) == 0.0 && score.At(n) >= threshold {
+                out.Set(n, 1.0)
+                queue.Set(tail, n)
+                tail += 1
+            }
+            side += 1
+        }
+    }
+    out
+}
+
+/// The mean and the spread of a group of colours.
+struct colorGroup {
+    Mean [3]f64
+    Spread [3]f64
+    Amount i32
+
+    fn likelihood(self, p imaging.Rgba) f64 {
+        const v = [p.R, p.G, p.B]
+        var total = 0.0
+        var c = 0
+        while c < 3 {
+            const k = slot(c)
+            const d = v[k] - self.Mean[k]
+            total -= 0.5 * d * d / self.Spread[k] + 0.5 * num.Log(self.Spread[k])
+            c += 1
+        }
+        total
+    }
+}
+
+fn groupOf(image imaging.FloatImage, member num.Ints, value i32, floor f64) colorGroup {
+    var mean [3]f64 = [0.0, 0.0, 0.0]
+    var spread [3]f64 = [0.0, 0.0, 0.0]
+    var amount = 0
+    var i = 0
+    while i < member.Len() {
+        if member.At(i) == value {
+            var c = 0
+            while c < 3 {
+                mean[slot(c)] = mean[slot(c)] + image.Data.At(i * 4 + c)
+                c += 1
+            }
+            amount += 1
+        }
+        i += 1
+    }
+    const total = num.Real(num.MaxInt(1, amount))
+    var c = 0
+    while c < 3 {
+        mean[slot(c)] = mean[slot(c)] / total
+        c += 1
+    }
+    i = 0
+    while i < member.Len() {
+        if member.At(i) == value {
+            c = 0
+            while c < 3 {
+                const d = image.Data.At(i * 4 + c) - mean[slot(c)]
+                spread[slot(c)] = spread[slot(c)] + d * d
+                c += 1
+            }
+        }
+        i += 1
+    }
+    c = 0
+    while c < 3 {
+        spread[slot(c)] = spread[slot(c)] / total + floor
+        c += 1
+    }
+    colorGroup { Mean = mean Spread = spread Amount = amount }
+}
+
+fn skyScore(p imaging.Rgba, light f64, texture f64, high f64) f64 {
+    const most = max3(p.R, p.G, p.B)
+    const least = min3(p.R, p.G, p.B)
+    const saturation = if most > 0.0001 { (most - least) / most } else { 0.0 }
+    const blue = sigmoid((p.B - p.R) * 6.0 + 0.5) * sigmoid((light - 0.25) * 8.0)
+    const gray = sigmoid((light - 0.55) * 10.0) * (1.0 - saturation)
+    const sunset = sigmoid((light - 0.45) * 8.0) * sigmoid((p.R - p.G) * 4.0) * high
+    const color = max3(blue, gray, sunset * 0.8)
+    color * sigmoid((0.12 - texture) * 30.0) * (0.35 + 0.65 * high)
+}
+
+/// Marks the sky of a photo, from 0 to 1.
+fn SkyMask(image imaging.FloatImage) num.Floats {
+    const small = EncodedCopy(image.ScaledToFit(480))
+    const w = small.Width
+    const h = small.Height
+    const n = w * h
+    const light = Luma(small)
+    const slopes = SobelSlopes(imaging.GaussianPlane(light, w, h, 1.0), w, h)
+    const texture = imaging.BoxPlane(slopes.Size, w, h, 3)
+    var score = num.NewFloats(n)
+    var i = 0
+    while i < n {
+        const high = 1.0 - num.Real(i / w) / num.Real(h)
+        score.Set(i, skyScore(small.Pixel(i % w, i / w), light.At(i), texture.At(i), high))
+        i += 1
+    }
+    const rows = num.MaxInt(1, h / 12)
+    const connected = floodFrom(rows, score, w, h, 0.28)
+    var member = num.NewInts(n)
+    i = 0
+    while i < n {
+        if connected.At(i) > 0.5 { member.Set(i, 1) }
+        if connected.At(i) <= 0.5 && score.At(i) < 0.15 { member.Set(i, 2) }
+        i += 1
+    }
+    const sky = groupOf(small, member, 1, 0.002)
+    const ground = groupOf(small, member, 2, 0.01)
+    if sky.Amount < n / 200 return num.NewFloats(image.PixelCount())
+    var chance = num.NewFloats(n)
+    i = 0
+    while i < n {
+        const p = small.Pixel(i % w, i / w)
+        const likely = sigmoid((sky.likelihood(p) - ground.likelihood(p)) * 0.5)
+        const smooth = sigmoid((0.15 - texture.At(i)) * 25.0)
+        chance.Set(i, (likely * 0.6 + score.At(i) * 0.4) * (0.4 + 0.6 * smooth))
+        i += 1
+    }
+    const soft = imaging.GaussianPlane(floodFrom(rows, chance, w, h, 0.4), w, h, 0.8)
+    refineMask(image, soft, w, h, 0.001)
+}
+
+/// A mixture of five groups of colours.
+struct colorMixture {
+    Means num.Floats
+    Spreads num.Floats
+    Weights num.Floats
+
+    fn Likelihood(self, data num.Floats, p i32) f64 {
+        var total = 0.0
+        var c = 0
+        while c < self.Weights.Len() {
+            var e = 0.0
+            var norm = 1.0
+            var d = 0
+            while d < 3 {
+                const t = data.At(p * 3 + d) - self.Means.At(c * 3 + d)
+                e += t * t / self.Spreads.At(c * 3 + d)
+                norm = norm * self.Spreads.At(c * 3 + d)
+                d += 1
+            }
+            total += self.Weights.At(c) * num.Exp(-0.5 * e) / num.Sqrt(norm)
+            c += 1
+        }
+        num.Log(total + 0.000000000000000000000000000001)
+    }
+}
+
+fn nearestGroup(data num.Floats, p i32, means num.Floats, k i32) i32 {
+    var best = num.MaxReal()
+    var found = 0
+    var c = 0
+    while c < k {
+        const gap = labGap(data, p, means, c)
+        if gap < best {
+            best = gap
+            found = c
+        }
+        c += 1
+    }
+    found
+}
+
+fn labGap(data num.Floats, p i32, other num.Floats, q i32) f64 {
+    const d0 = data.At(p * 3) - other.At(q * 3)
+    const d1 = data.At(p * 3 + 1) - other.At(q * 3 + 1)
+    const d2 = data.At(p * 3 + 2) - other.At(q * 3 + 2)
+    d0 * d0 + d1 * d1 + d2 * d2
+}
+
+fn learnMixture(data num.Floats, chosen num.Ints, k i32) colorMixture {
+    var means = num.NewFloats(k * 3)
+    var spreads = num.NewFloats(k * 3)
+    var weights = num.NewFloats(k)
+    const n = chosen.Len()
+    if n == 0 {
+        spreads.Fill(1.0)
+        weights.Fill(1.0 / num.Real(k))
+        return colorMixture { Means = means Spreads = spreads Weights = weights }
+    }
+    var c = 0
+    while c < k {
+        means.CopyFrom(c * 3, data, chosen.At(c * n / k + n / (2 * k)) * 3, 3)
+        c += 1
+    }
+    var assigned = num.NewInts(n)
+    var round = 0
+    while round < 8 {
+        var sums = zeros(k * 3)
+        var counts = num.NewInts(k)
+        var j = 0
+        while j < n {
+            const p = chosen.At(j)
+            c = nearestGroup(data, p, means, k)
+            assigned.Set(j, c)
+            counts.Set(c, counts.At(c) + 1)
+            var d = 0
+            while d < 3 {
+                sums.Set(c * 3 + d, sums.At(c * 3 + d) + data.At(p * 3 + d))
+                d += 1
+            }
+            j += 1
+        }
+        c = 0
+        while c < k * 3 {
+            if counts.At(c / 3) > 0 { means.Set(c, sums.At(c) / num.Real(counts.At(c / 3))) }
+            c += 1
+        }
+        round += 1
+    }
+    var squares = zeros(k * 3)
+    var members = num.NewInts(k)
+    var j = 0
+    while j < n {
+        c = assigned.At(j)
+        members.Set(c, members.At(c) + 1)
+        var d = 0
+        while d < 3 {
+            const t = data.At(chosen.At(j) * 3 + d) - means.At(c * 3 + d)
+            squares.Set(c * 3 + d, squares.At(c * 3 + d) + t * t)
+            d += 1
+        }
+        j += 1
+    }
+    c = 0
+    while c < k * 3 {
+        const size = members.At(c / 3)
+        spreads.Set(c, squares.At(c) / num.Real(num.MaxInt(1, size)) + 0.0015)
+        weights.Set(c / 3, num.Real(size + 1) / num.Real(n + k))
+        c += 1
+    }
+    colorMixture { Means = means Spreads = spreads Weights = weights }
+}
+
+fn labCurve(v f64) f64 {
+    if v > 0.008856 return num.Cbrt(v)
+    7.787 * v + 16.0 / 116.0
+}
+
+fn labRun(job planeJob, start i32, end i32) void {
+    var i = start
+    while i < end {
+        const r = num.Max(0.0, job.Source.At(i * 4))
+        const g = num.Max(0.0, job.Source.At(i * 4 + 1))
+        const b = num.Max(0.0, job.Source.At(i * 4 + 2))
+        const fx = labCurve((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505)
+        const fy = labCurve(0.2126 * r + 0.7152 * g + 0.0722 * b)
+        const fz = labCurve((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089)
+        job.Target.Set(i * 3, 116.0 * fy - 16.0)
+        job.Target.Set(i * 3 + 1, 500.0 * (fx - fy))
+        job.Target.Set(i * 3 + 2, 200.0 * (fy - fz))
+        i += 1
+    }
+}
+
+fn toLab(image imaging.FloatImage) num.Floats {
+    var lab = num.NewFloats(image.PixelCount() * 3)
+    const job = planeJobOf(image.Data, &lab, image.Width, image.Height)
+    imaging.Range(image.PixelCount(), fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { labRun(job, start, end) }
+    }, 1024)
+    lab
+}
+
+/// Pieces of a photo with one colour each.
+struct Superpixels {
+    Labels num.Ints
+    Amount i32
+}
+
+struct pieceJob {
+    Lab num.FloatsView
+    Colors num.FloatsView
+    X num.FloatsView
+    Y num.FloatsView
+    Labels num.IntsView
+    W i32
+    H i32
+    GridW i32
+    GridH i32
+    Step i32
+}
+
+fn pieceRows(job pieceJob, start i32, end i32) void {
+    const closeness = 100.0 / num.Real(job.Step * job.Step)
+    var p = start * job.W
+    while p < end * job.W {
+        const x = p % job.W
+        const y = p / job.W
+        const gi = num.MinInt(job.GridW - 1, x / job.Step)
+        const gj = num.MinInt(job.GridH - 1, y / job.Step)
+        var best = num.MaxReal()
+        var found = gj * job.GridW + gi
+        var k = 0
+        while k < 9 {
+            const i = gi + k % 3 - 1
+            const j = gj + k / 3 - 1
+            if i >= 0 && j >= 0 && i < job.GridW && j < job.GridH {
+                const c = j * job.GridW + i
+                const d0 = job.Lab.At(p * 3) - job.Colors.At(c * 3)
+                const d1 = job.Lab.At(p * 3 + 1) - job.Colors.At(c * 3 + 1)
+                const d2 = job.Lab.At(p * 3 + 2) - job.Colors.At(c * 3 + 2)
+                const sx = num.Real(x) - job.X.At(c)
+                const sy = num.Real(y) - job.Y.At(c)
+                const gap = d0 * d0 + d1 * d1 + d2 * d2 + (sx * sx + sy * sy) * closeness
+                if gap < best {
+                    best = gap
+                    found = c
+                }
+            }
+            k += 1
+        }
+        job.Labels.Set(p, found)
+        p += 1
+    }
+}
+
+fn movePieces(job pieceJob, k i32) void {
+    var sums = zeros(k * 5)
+    var counts = num.NewInts(k)
+    var p = 0
+    while p < job.W * job.H {
+        const c = job.Labels.At(p)
+        counts.Set(c, counts.At(c) + 1)
+        sums.Set(c * 5, sums.At(c * 5) + job.Lab.At(p * 3))
+        sums.Set(c * 5 + 1, sums.At(c * 5 + 1) + job.Lab.At(p * 3 + 1))
+        sums.Set(c * 5 + 2, sums.At(c * 5 + 2) + job.Lab.At(p * 3 + 2))
+        sums.Set(c * 5 + 3, sums.At(c * 5 + 3) + num.Real(p % job.W))
+        sums.Set(c * 5 + 4, sums.At(c * 5 + 4) + num.Real(p / job.W))
+        p += 1
+    }
+    var c = 0
+    while c < k {
+        const n = num.Real(counts.At(c))
+        if n > 0.0 {
+            job.Colors.Set(c * 3, sums.At(c * 5) / n)
+            job.Colors.Set(c * 3 + 1, sums.At(c * 5 + 1) / n)
+            job.Colors.Set(c * 3 + 2, sums.At(c * 5 + 2) / n)
+            job.X.Set(c, sums.At(c * 5 + 3) / n)
+            job.Y.Set(c, sums.At(c * 5 + 4) / n)
+        }
+        c += 1
+    }
+}
+
+/// Splits a photo into about a number of pieces of one colour.
+fn SplitPieces(lab num.Floats, w i32, h i32, wanted i32) Superpixels {
+    const step = num.MaxInt(4, num.Int(num.Sqrt(num.Real(w * h) / num.Real(wanted))))
+    const gw = (w + step - 1) / step
+    const gh = (h + step - 1) / step
+    const k = gw * gh
+    var colors = num.NewFloats(k * 3)
+    var cx = num.NewFloats(k)
+    var cy = num.NewFloats(k)
+    var c = 0
+    while c < k {
+        const x = num.MinInt(w - 1, c % gw * step + step / 2)
+        const y = num.MinInt(h - 1, c / gw * step + step / 2)
+        cx.Set(c, num.Real(x))
+        cy.Set(c, num.Real(y))
+        colors.CopyFrom(c * 3, lab, (y * w + x) * 3, 3)
+        c += 1
+    }
+    var labels = num.NewInts(w * h)
+    const job = pieceJob {
+        Lab = lab.View()
+        Colors = colors.View()
+        X = cx.View()
+        Y = cy.View()
+        Labels = labels.View()
+        W = w
+        H = h
+        GridW = gw
+        GridH = gh
+        Step = step
+    }
+    var round = 0
+    while round < 8 {
+        imaging.Range(h, fn() transferable fn(i32, i32) void capture(job) {
+            fn(start i32, end i32) void capture(job) { pieceRows(job, start, end) }
+        }, 8)
+        movePieces(job, k)
+        round += 1
+    }
+    joinPieces(labels, w, h, num.MaxInt(4, step * step / 4))
+}
+
+fn joinPieces(labels num.Ints, w i32, h i32, smallest i32) Superpixels {
+    const n = w * h
+    var out = num.NewInts(n)
+    out.Fill(-1)
+    var queue = num.NewInts(n)
+    var next = 0
+    var seed = 0
+    while seed < n {
+        if out.At(seed) < 0 {
+            var head = 0
+            var tail = 1
+            var adjacent = -1
+            queue.Set(0, seed)
+            out.Set(seed, next)
+            while head < tail {
+                const p = queue.At(head)
+                head += 1
+                var side = 0
+                while side < 4 {
+                    const q = beside(p, side, w, h)
+                    if q >= 0 && out.At(q) >= 0 && out.At(q) != next { adjacent = out.At(q) }
+                    if q >= 0 && out.At(q) < 0 && labels.At(q) == labels.At(seed) {
+                        out.Set(q, next)
+                        queue.Set(tail, q)
+                        tail += 1
+                    }
+                    side += 1
+                }
+            }
+            if tail < smallest && adjacent >= 0 {
+                var t = 0
+                while t < tail {
+                    out.Set(queue.At(t), adjacent)
+                    t += 1
+                }
+            } else {
+                next += 1
+            }
+        }
+        seed += 1
+    }
+    Superpixels { Labels = out Amount = next }
+}
+
+/// What is known of each piece of a photo.
+struct pieceFacts {
+    K i32
+    Mean num.Numbers
+    Pos num.Numbers
+    Border num.Ints
+    Sky num.Numbers
+    Focus num.Numbers
+}
+
+fn pieceFactsOf(small imaging.FloatImage, lab num.Floats, pieces Superpixels) pieceFacts {
+    const w = small.Width
+    const h = small.Height
+    const k = pieces.Amount
+    var mean = zeros(k * 3)
+    var pos = zeros(k * 2)
+    var sky = zeros(k)
+    var focus = zeros(k)
+    var area = num.NewInts(k)
+    var border = num.NewInts(k)
+    const skyMask = SkyMask(small)
+    const depth = DepthFromDefocus(small)
+    var i = 0
+    while i < w * h {
+        const c = pieces.Labels.At(i)
+        const x = i % w
+        const y = i / w
+        area.Set(c, area.At(c) + 1)
+        var d = 0
+        while d < 3 {
+            mean.Set(c * 3 + d, mean.At(c * 3 + d) + lab.At(i * 3 + d))
+            d += 1
+        }
+        pos.Set(c * 2, pos.At(c * 2) + num.Real(x) / num.Real(w))
+        pos.Set(c * 2 + 1, pos.At(c * 2 + 1) + num.Real(y) / num.Real(h))
+        sky.Set(c, sky.At(c) + skyMask.At(i))
+        focus.Set(c, focus.At(c) + depth.At(i))
+        if x == 0 || y == 0 || x == w - 1 || y == h - 1 { border.Set(c, 1) }
+        i += 1
+    }
+    var c = 0
+    while c < k {
+        const a = num.Real(num.MaxInt(1, area.At(c)))
+        mean.Set(c * 3, mean.At(c * 3) / a)
+        mean.Set(c * 3 + 1, mean.At(c * 3 + 1) / a)
+        mean.Set(c * 3 + 2, mean.At(c * 3 + 2) / a)
+        pos.Set(c * 2, pos.At(c * 2) / a)
+        pos.Set(c * 2 + 1, pos.At(c * 2 + 1) / a)
+        sky.Set(c, sky.At(c) / a)
+        focus.Set(c, focus.At(c) / a)
+        c += 1
+    }
+    pieceFacts { K = k Mean = mean Pos = pos Border = border Sky = sky Focus = focus }
+}
+
+fn meanGap(mean num.Numbers, a i32, b i32) f64 {
+    const d0 = mean.At(a * 3) - mean.At(b * 3)
+    const d1 = mean.At(a * 3 + 1) - mean.At(b * 3 + 1)
+    const d2 = mean.At(a * 3 + 2) - mean.At(b * 3 + 2)
+    num.Sqrt(d0 * d0 + d1 * d1 + d2 * d2)
+}
+
+/// Pairs of pieces that touch, and how far their colours are.
+struct pieceLinks {
+    From num.Ints
+    To num.Ints
+    Cost num.Floats
+    Amount i32
+    Touching i32
+}
+
+fn linkPieces(facts pieceFacts, labels num.Ints, w i32, h i32) pieceLinks {
+    const k = facts.K
+    var seen = num.NewInts(k * k)
+    var from = num.NewNumbers()
+    var to = num.NewNumbers()
+    var cost = num.NewNumbers()
+    var i = 0
+    while i < w * h {
+        const a = labels.At(i)
+        for side in [1, 3] {
+            const q = beside(i, side, w, h)
+            const b = if q >= 0 { labels.At(q) } else { a }
+            const key = num.MinInt(a, b) * k + num.MaxInt(a, b)
+            if a != b && seen.At(key) == 0 {
+                seen.Set(key, 1)
+                from.Push2(num.Real(a), num.Real(b))
+                to.Push2(num.Real(b), num.Real(a))
+                const gap = meanGap(facts.Mean, a, b)
+                cost.Push2(gap, gap)
+            }
+        }
+        i += 1
+    }
+    const touching = from.Len()
+    var a = 0
+    while a < k {
+        var b = 0
+        while facts.Border.At(a) != 0 && b < k {
+            if b != a && facts.Border.At(b) != 0 {
+                from.Push(num.Real(a))
+                to.Push(num.Real(b))
+                cost.Push(0.0)
+            }
+            b += 1
+        }
+        a += 1
+    }
+    var links = pieceLinks {
+        From = num.NewInts(from.Len())
+        To = num.NewInts(from.Len())
+        Cost = num.NewFloats(from.Len())
+        Amount = from.Len()
+        Touching = touching
+    }
+    i = 0
+    while i < from.Len() {
+        links.From.Set(i, num.Int(from.At(i)))
+        links.To.Set(i, num.Int(to.At(i)))
+        links.Cost.Set(i, cost.At(i))
+        i += 1
+    }
+    links
+}
+
+struct walkJob {
+    K i32
+    Starts num.IntsView
+    To num.IntsView
+    Cost num.FloatsView
+    Out num.FloatsView
+}
+
+fn walkRuns(job walkJob, start i32, end i32) void {
+    const k = job.K
+    var source = start
+    while source < end {
+        const base = source * k
+        var done = num.NewInts(k)
+        var i = 0
+        while i < k {
+            job.Out.Set(base + i, num.MaxReal())
+            i += 1
+        }
+        job.Out.Set(base + source, 0.0)
+        var round = 0
+        while round < k {
+            var near = -1
+            var best = num.Infinity()
+            i = 0
+            while i < k {
+                const d = job.Out.At(base + i)
+                if done.At(i) == 0 && d < best && d < 300000000000000000000000000000000000000.0 {
+                    best = d
+                    near = i
+                }
+                i += 1
+            }
+            if near < 0 { break }
+            done.Set(near, 1)
+            var e = job.Starts.At(near)
+            while e < job.Starts.At(near + 1) {
+                const reach = best + job.Cost.At(e)
+                const to = job.To.At(e)
+                if reach < job.Out.At(base + to) { job.Out.Set(base + to, reach) }
+                e += 1
+            }
+            round += 1
+        }
+        source += 1
+    }
+}
+
+/// Returns the length of the shortest walk between every two pieces.
+fn geodesics(links pieceLinks, k i32) num.Floats {
+    var starts = num.NewInts(k + 1)
+    var e = 0
+    while e < links.Amount {
+        const a = links.From.At(e)
+        starts.Set(a + 1, starts.At(a + 1) + 1)
+        e += 1
+    }
+    var i = 0
+    while i < k {
+        starts.Set(i + 1, starts.At(i + 1) + starts.At(i))
+        i += 1
+    }
+    var used = num.NewInts(k)
+    var to = num.NewInts(links.Amount)
+    var cost = num.NewFloats(links.Amount)
+    e = 0
+    while e < links.Amount {
+        const a = links.From.At(e)
+        const slot = starts.At(a) + used.At(a)
+        used.Set(a, used.At(a) + 1)
+        to.Set(slot, links.To.At(e))
+        cost.Set(slot, links.Cost.At(e))
+        e += 1
+    }
+    var out = num.NewFloats(k * k)
+    const job = walkJob { K = k Starts = starts.View() To = to.View() Cost = cost.View() Out = out.View() }
+    imaging.Range(k, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { walkRuns(job, start, end) }
+    }, 4)
+    out
+}
+
+fn backgroundWeights(facts pieceFacts, links pieceLinks) num.Numbers {
+    const k = facts.K
+    const walks = geodesics(links, k)
+    var out = num.NewNumbers()
+    var c = 0
+    while c < k {
+        var area = 0.0
+        var length = 0.0
+        var t = 0
+        while t < k {
+            const d = walks.At(c * k + t)
+            const e = num.Exp(0.0 - d * d / 200.0)
+            area += e
+            if facts.Border.At(t) != 0 { length += e }
+            t += 1
+        }
+        const bound = length / num.Sqrt(num.Max(area, 0.000000001))
+        out.Push(num.Max(1.0 - num.Exp(0.0 - bound * bound / 2.0), facts.Sky.At(c)))
+        c += 1
+    }
+    out
+}
+
+/// How the focus spreads over the pieces.
+struct focusSpread {
+    Low f64
+    High f64
+    Useful bool
+}
+
+fn focusSpreadOf(focus num.Numbers) focusSpread {
+    var low = num.MaxReal()
+    var high = 0.0 - num.MaxReal()
+    var mean = 0.0
+    const n = num.Real(focus.Len())
+    var c = 0
+    while c < focus.Len() {
+        low = num.Min(low, focus.At(c))
+        high = num.Max(high, focus.At(c))
+        mean += focus.At(c) / n
+        c += 1
+    }
+    var spread = 0.0
+    c = 0
+    while c < focus.Len() {
+        spread += (focus.At(c) - mean) * (focus.At(c) - mean) / n
+        c += 1
+    }
+    focusSpread { Low = low High = high Useful = num.Sqrt(spread) > 0.12 }
+}
+
+fn foregroundWeights(facts pieceFacts, background num.Numbers) num.Numbers {
+    const k = facts.K
+    const focus = focusSpreadOf(facts.Focus)
+    var out = num.NewNumbers()
+    var most = 0.000000001
+    var c = 0
+    while c < k {
+        const x = facts.Pos.At(c * 2)
+        const y = facts.Pos.At(c * 2 + 1)
+        var contrast = 0.0
+        var t = 0
+        while t < k {
+            const dx = x - facts.Pos.At(t * 2)
+            const dy = y - facts.Pos.At(t * 2 + 1)
+            if t != c { contrast += meanGap(facts.Mean, c, t) * num.Exp(0.0 - (dx * dx + dy * dy) / 0.125) * background.At(t) }
+            t += 1
+        }
+        const centre = num.Exp(0.0 - ((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5)) / 0.32)
+        contrast = contrast * (0.6 + 0.4 * centre)
+        if focus.Useful { contrast = contrast * (0.35 + 0.65 * (1.0 - (facts.Focus.At(c) - focus.Low) / num.Max(focus.High - focus.Low, 0.000001))) }
+        contrast = contrast * (1.0 - facts.Sky.At(c))
+        out.Push(contrast)
+        most = num.Max(most, contrast)
+        c += 1
+    }
+    scaled(out, 1.0 / most)
+}
+
+/// Marks what draws the eye in a small photo, from 0 to 1.
+fn Saliency(small imaging.FloatImage) num.Floats {
+    const w = small.Width
+    const h = small.Height
+    const lab = toLab(small)
+    const pieces = SplitPieces(lab, w, h, 300)
+    const k = pieces.Amount
+    const facts = pieceFactsOf(small, lab, pieces)
+    const links = linkPieces(facts, pieces.Labels, w, h)
+    const background = backgroundWeights(facts, links)
+    const foreground = foregroundWeights(facts, background)
+    var a = zeros(k * k)
+    var c = 0
+    while c < k {
+        a.Set(c * k + c, background.At(c) + foreground.At(c))
+        c += 1
+    }
+    var e = 0
+    while e < links.Touching {
+        const from = links.From.At(e)
+        const to = links.To.At(e)
+        const cost = links.Cost.At(e)
+        const both = facts.Border.At(from) != 0 && facts.Border.At(to) != 0
+        if !(both && cost == 0.0) {
+            const weight = num.Exp(0.0 - cost * cost / 200.0) + 0.1
+            a.Set(from * k + from, a.At(from * k + from) + weight)
+            a.Set(from * k + to, a.At(from * k + to) - weight)
+        }
+        e += 1
+    }
+    const solved = SolveLinear(a, foreground, k)
+    var most = 0.000000001
+    c = 0
+    while c < k {
+        most = num.Max(most, solved.At(c))
+        c += 1
+    }
+    var out = num.NewFloats(w * h)
+    var i = 0
+    while i < w * h {
+        out.Set(i, num.Clamp(solved.At(pieces.Labels.At(i)) / most, 0.0, 1.0))
+        i += 1
+    }
+    out
+}
+
+fn edgeScale(lab num.Floats, w i32, h i32) f64 {
+    var total = 0.0
+    var pairs = 0
+    var i = 0
+    while i < w * h {
+        for side in [1, 3] {
+            const q = beside(i, side, w, h)
+            if q >= 0 {
+                total += labGap(lab, i, lab, q)
+                pairs += 1
+            }
+        }
+        i += 1
+    }
+    1.0 / (2.0 * num.Max(total / num.Real(num.MaxInt(1, pairs)), 0.000000001))
+}
+
+fn cutSubject(lab num.Floats, w i32, h i32, beta f64, front colorMixture, back colorMixture, prior num.Floats, never num.Ints) GridCut {
+    var cut = NewGridCut(w, h)
+    var i = 0
+    while i < w * h {
+        if never.At(i) != 0 {
+            cut.SetTerminal(i, 0.0, 1000000.0)
+        } else {
+            const lead = front.Likelihood(lab, i) - back.Likelihood(lab, i) + prior.At(i)
+            cut.SetTerminal(i, num.Max(0.0, lead), num.Max(0.0, 0.0 - lead))
+        }
+        const right = beside(i, 1, w, h)
+        if right >= 0 {
+            const weight = 8.0 * num.Exp(0.0 - beta * labGap(lab, i, lab, right))
+            cut.SetEdge(i, 0, weight)
+            cut.SetEdge(right, 1, weight)
+        }
+        const low = beside(i, 3, w, h)
+        if low >= 0 {
+            const weight = 8.0 * num.Exp(0.0 - beta * labGap(lab, i, lab, low))
+            cut.SetEdge(i, 2, weight)
+            cut.SetEdge(low, 3, weight)
+        }
+        i += 1
+    }
+    cut.Solve()
+    cut
+}
+
+/// Marks the subject of a photo, from 0 to 1.
+fn SubjectMask(image imaging.FloatImage) num.Floats {
+    const small = image.ScaledToFit(360)
+    const w = small.Width
+    const h = small.Height
+    const n = w * h
+    const salient = imaging.GuidedPlane(PerceptualLuma(small), Saliency(small), w, h, 4, 0.01)
+    var lab = toLab(small)
+    var i = 0
+    while i < lab.Len() {
+        lab.Set(i, lab.At(i) / 100.0)
+        i += 1
+    }
+    const skyMask = SkyMask(small)
+    const level = otsu(salient)
+    var front = num.NewInts(n)
+    var never = num.NewInts(n)
+    var prior = num.NewFloats(n)
+    var amount = 0
+    i = 0
+    while i < n {
+        const s = salient.At(i)
+        if skyMask.At(i) > 0.5 || s < level * 0.45 { never.Set(i, 1) }
+        if s >= level && never.At(i) == 0 {
+            front.Set(i, 1)
+            amount += 1
+        }
+        prior.Set(i, (s - level) * 30.0)
+        i += 1
+    }
+    if amount < 16 return num.NewFloats(image.PixelCount())
+    const beta = edgeScale(lab, w, h)
+    var round = 0
+    while round < 4 {
+        var inside = num.NewInts(n)
+        var outside = num.NewInts(n)
+        var ni = 0
+        var no = 0
+        i = 0
+        while i < n {
+            if front.At(i) != 0 {
+                inside.Set(i, 1)
+                ni += 1
+            }
+            if front.At(i) == 0 && (round > 0 || salient.At(i) < level * 0.6) {
+                outside.Set(i, 1)
+                no += 1
+            }
+            i += 1
+        }
+        if ni < 16 || no < 16 { break }
+        const cut = cutSubject(lab, w, h, beta, learnMixture(lab, placesOf(inside, ni), 5), learnMixture(lab, placesOf(outside, no), 5), prior, never)
+        var changed = 0
+        i = 0
+        while i < n {
+            const v = if cut.IsSource(i) { 1 } else { 0 }
+            if v != front.At(i) { changed += 1 }
+            front.Set(i, v)
+            i += 1
+        }
+        if changed < n / 500 { break }
+        round += 1
+    }
+    const soft = imaging.GaussianPlane(fillHoles(largeParts(front, w, h), w, h), w, h, 0.7)
+    refineMask(image, soft, w, h, 0.0005)
+}
+
+/// Keeps the parts at least a fifth as large as the largest.
+fn largeParts(front num.Ints, w i32, h i32) num.Floats {
+    const n = w * h
+    var part = num.NewInts(n)
+    var sizes = num.NewNumbers()
+    var queue = num.NewInts(n)
+    var largest = 0
+    var seed = 0
+    while seed < n {
+        if front.At(seed) != 0 && part.At(seed) == 0 {
+            var head = 0
+            var tail = 1
+            queue.Set(0, seed)
+            part.Set(seed, sizes.Len() + 1)
+            while head < tail {
+                const p = queue.At(head)
+                head += 1
+                var side = 0
+                while side < 4 {
+                    const q = beside(p, side, w, h)
+                    if q >= 0 && front.At(q) != 0 && part.At(q) == 0 {
+                        part.Set(q, sizes.Len() + 1)
+                        queue.Set(tail, q)
+                        tail += 1
+                    }
+                    side += 1
+                }
+            }
+            sizes.Push(num.Real(tail))
+            largest = num.MaxInt(largest, tail)
+        }
+        seed += 1
+    }
+    var keep = num.NewFloats(n)
+    var i = 0
+    while i < n {
+        const which = part.At(i)
+        if which > 0 && num.Int(sizes.At(which - 1)) >= largest / 5 { keep.Set(i, 1.0) }
+        i += 1
+    }
+    keep
+}
+
+/// Returns the level that best splits a plane in two.
+fn otsu(plane num.Floats) f64 {
+    var hist = zeros(256)
+    var i = 0
+    while i < plane.Len() {
+        const bin = num.Int(num.Clamp(plane.At(i), 0.0, 1.0) * 255.0)
+        hist.Set(bin, hist.At(bin) + 1.0)
+        i += 1
+    }
+    const total = num.Real(plane.Len())
+    var sum = 0.0
+    i = 0
+    while i < 256 {
+        sum += num.Real(i) * hist.At(i)
+        i += 1
+    }
+    var behind = 0.0
+    var sumBehind = 0.0
+    var best = -1.0
+    var found = 128
+    i = 0
+    while i < 256 {
+        behind += hist.At(i)
+        const ahead = total - behind
+        if behind > 0.0 && ahead <= 0.0 { break }
+        if behind > 0.0 {
+            sumBehind += num.Real(i) * hist.At(i)
+            const gap = sumBehind / behind - (sum - sumBehind) / ahead
+            const between = behind * ahead * gap * gap
+            if between > best {
+                best = between
+                found = i
+            }
+        }
+        i += 1
+    }
+    num.Max(0.15, (num.Real(found) + 0.5) / 255.0)
+}
+
+fn fillHoles(plane num.Floats, w i32, h i32) num.Floats {
+    const n = w * h
+    var outside = num.NewInts(n)
+    var queue = num.NewInts(n)
+    var head = 0
+    var tail = 0
+    var i = 0
+    while i < n {
+        const edge = i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1
+        if edge && plane.At(i) < 0.5 {
+            outside.Set(i, 1)
+            queue.Set(tail, i)
+            tail += 1
+        }
+        i += 1
+    }
+    while head < tail {
+        const p = queue.At(head)
+        head += 1
+        var side = 0
+        while side < 4 {
+            const q = beside(p, side, w, h)
+            if q >= 0 && outside.At(q) == 0 && plane.At(q) < 0.5 {
+                outside.Set(q, 1)
+                queue.Set(tail, q)
+                tail += 1
+            }
+            side += 1
+        }
+    }
+    var out = num.NewFloats(n)
+    i = 0
+    while i < n {
+        if outside.At(i) == 0 { out.Set(i, 1.0) }
+        i += 1
+    }
+    out
+}

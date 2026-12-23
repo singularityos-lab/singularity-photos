@@ -1,0 +1,471 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sinty.xmldoc as xml
+import sit.gio as gio
+import std.text
+import texts
+
+/// One measurement of a lens at a focal length.
+struct LensCalibration implements col.Cloner<LensCalibration> {
+    Kind String
+    Model String
+    Focal f64
+    Aperture f64
+    Distance f64
+    K num.Numbers
+
+    fn Clone(self) LensCalibration {
+        LensCalibration {
+            Kind = text.Copy(self.Kind)
+            Model = text.Copy(self.Model)
+            Focal = self.Focal
+            Aperture = self.Aperture
+            Distance = self.Distance
+            K = self.K.Copy()
+        }
+    }
+}
+
+/// A lens of the database with its measurements.
+struct LensProfile implements col.Cloner<LensProfile> {
+    Maker String
+    Model String
+    Mount String
+    CropFactor f64
+    Source String
+    Calibrations col.Vec<LensCalibration>
+
+    fn Id(self) String {
+        self.Maker + "|" + self.Model
+    }
+
+    /// Returns the maker and model without repeating the maker.
+    fn Label(self) String {
+        if text.StartsWith(Down(self.Model), Down(self.Maker)) return text.Copy(self.Model)
+        gio.StrStrip(self.Maker + " " + self.Model)
+    }
+
+    fn HasKind(self, kind String) bool {
+        var found = false
+        self.Calibrations.Each(fn(index i32, c LensCalibration) void capture(&found, kind) {
+            discard index
+            if text.Equal(c.Kind, kind) { found = true }
+        })
+        found
+    }
+
+    /// Returns the numbers of a kind of correction at a focal length,
+    /// between the two nearest measurements.
+    fn Interpolate(self, kind String, focal f64, aperture f64) Option<num.Numbers> {
+        var low = -1
+        var high = -1
+        var i = 0
+        while i < self.Calibrations.Len() {
+            const c = col.At(self.Calibrations, i)
+            const shade = kind == "vignetting"
+            if text.Equal(c.Kind, kind) {
+                const same = low >= 0 && self.focalAt(low) == c.Focal
+                if shade && aperture > 0.0 && same {
+                    if self.closer(i, low, aperture) { low = i }
+                } else {
+                    if c.Focal <= focal && (low < 0 || c.Focal > self.focalAt(low) || (same && shade && self.closer(i, low, aperture))) { low = i }
+                    const sameHigh = high >= 0 && self.focalAt(high) == c.Focal
+                    if c.Focal >= focal && (high < 0 || c.Focal < self.focalAt(high) || (sameHigh && shade && self.closer(i, high, aperture))) { high = i }
+                }
+            }
+            i += 1
+        }
+        if low < 0 && high < 0 return .None
+        if low < 0 return .Some(self.numbersAt(high))
+        if high < 0 || high == low return .Some(self.numbersAt(low))
+        const span = self.focalAt(high) - self.focalAt(low)
+        if num.Abs(span) < 0.000001 return .Some(self.numbersAt(low))
+        const t = (focal - self.focalAt(low)) / span
+        const a = self.numbersAt(low)
+        const b = self.numbersAt(high)
+        var out = num.NewNumbers()
+        i = 0
+        while i < num.MinInt(a.Len(), b.Len()) {
+            out.Push(a.At(i) + (b.At(i) - a.At(i)) * t)
+            i += 1
+        }
+        .Some(out)
+    }
+
+    fn focalAt(self, index i32) f64 {
+        const c = col.At(self.Calibrations, index)
+        c.Focal
+    }
+
+    fn numbersAt(self, index i32) num.Numbers {
+        const c = col.At(self.Calibrations, index)
+        c.K.Copy()
+    }
+
+    fn closer(self, index i32, than i32, aperture f64) bool {
+        const a = col.At(self.Calibrations, index)
+        const b = col.At(self.Calibrations, than)
+        num.Abs(a.Aperture - aperture) < num.Abs(b.Aperture - aperture)
+    }
+
+    fn ModelOf(self, kind String) String {
+        var i = 0
+        while i < self.Calibrations.Len() {
+            const c = col.At(self.Calibrations, i)
+            if text.Equal(c.Kind, kind) return text.Copy(c.Model)
+            i += 1
+        }
+        ""
+    }
+
+    fn Clone(self) LensProfile {
+        LensProfile {
+            Maker = text.Copy(self.Maker)
+            Model = text.Copy(self.Model)
+            Mount = text.Copy(self.Mount)
+            CropFactor = self.CropFactor
+            Source = text.Copy(self.Source)
+            Calibrations = col.CloneVec(self.Calibrations)
+        }
+    }
+
+    fn pack(self) String {
+        var out = self.Maker + "\n" + self.Model + "\n" + self.Mount + "\n" + num.Shortest(self.CropFactor) + "\n" + self.Source
+        var i = 0
+        while i < self.Calibrations.Len() {
+            const c = col.At(self.Calibrations, i)
+            out = out + "\n" + c.Kind + "|" + c.Model + "|" + num.Shortest(c.Focal) + "|" + num.Shortest(c.Aperture) + "|" + num.Shortest(c.Distance)
+            var k = 0
+            while k < c.K.Len() {
+                out = out + "|" + num.Shortest(c.K.At(k))
+                k += 1
+            }
+            i += 1
+        }
+        out
+    }
+}
+
+fn unpackLens(packed String) LensProfile {
+    const lines = SplitText(packed, "\n")
+    var calibrations = col.NewVec<LensCalibration>()
+    var i = 5
+    while i < lines.Len() {
+        const fields = SplitText(lines.At(i), "|")
+        var k = num.NewNumbers()
+        var f = 5
+        while f < fields.Len() {
+            k.Push(ParseDouble(fields.At(f)))
+            f += 1
+        }
+        calibrations.Push(LensCalibration {
+            Kind = fields.At(0)
+            Model = fields.At(1)
+            Focal = ParseDouble(fields.At(2))
+            Aperture = ParseDouble(fields.At(3))
+            Distance = ParseDouble(fields.At(4))
+            K = k
+        })
+        i += 1
+    }
+    LensProfile {
+        Maker = lines.At(0)
+        Model = lines.At(1)
+        Mount = lines.At(2)
+        CropFactor = ParseDouble(lines.At(3))
+        Source = lines.At(4)
+        Calibrations = calibrations
+    }
+}
+
+/// Lists the directories searched for lens files.
+fn LensDirs() texts.List {
+    var dirs = environmentDirs("SINGULARITY_PHOTOS_LENS_DIRS")
+    dirs.Append(gio.BuildFilename(gio.XdgUserDataDir(), "lensfun"))
+    dirs.Append(gio.BuildFilename3(gio.XdgUserDataDir(), "singularity-photos", "lenses"))
+    const system = gio.XdgSystemDataDirs()
+    var i = 0
+    while i < system.Len() {
+        const base = col.TextAt(system, i)
+        dirs.Append(gio.BuildFilename3(base, "lensfun", "version_1"))
+        dirs.Append(gio.BuildFilename(base, "lensfun"))
+        dirs.Append(gio.BuildFilename3(base, "singularity-photos", "lenses"))
+        i += 1
+    }
+    dirs.Append("/var/lib/lensfun-updates/version_1")
+    dirs
+}
+
+fn childText(node xml.Node, name String) String {
+    var c = node.Children()
+    while !c.IsNull() {
+        if c.IsElementNamed(name) && isNone(c.Prop("lang")) return gio.StrStrip(c.Content())
+        c = c.Next()
+    }
+    ""
+}
+
+fn propReal(node xml.Node, name String, fallback f64) f64 {
+    match node.Prop(name) {
+        Some(value): ParseDouble(value)
+        None: fallback
+    }
+}
+
+fn calibrationNumbers(node xml.Node, kind String, model String) Option<num.Numbers> {
+    if kind == "distortion" && model == "poly3" return .Some(num.NumbersOf([propReal(node, "k1", 0.0)]))
+    if kind == "distortion" && model == "poly5" return .Some(num.NumbersOf([propReal(node, "k1", 0.0), propReal(node, "k2", 0.0)]))
+    if kind == "distortion" && model == "ptlens" {
+        return .Some(num.NumbersOf([propReal(node, "a", 0.0), propReal(node, "b", 0.0), propReal(node, "c", 0.0)]))
+    }
+    if kind == "tca" && model == "linear" return .Some(num.NumbersOf([propReal(node, "kr", 1.0), propReal(node, "kb", 1.0)]))
+    if kind == "tca" && model == "poly3" return .Some(num.NumbersOf([propReal(node, "vr", 1.0), propReal(node, "vb", 1.0)]))
+    if kind == "vignetting" && model == "pa" {
+        return .Some(num.NumbersOf([propReal(node, "k1", 0.0), propReal(node, "k2", 0.0), propReal(node, "k3", 0.0)]))
+    }
+    .None
+}
+
+fn readCalibration(node xml.Node, &list col.Vec<LensCalibration>) void {
+    const kind = node.Name()
+    const model = match node.Prop("model") {
+        Some(value): value
+        None: ""
+    }
+    const k = calibrationNumbers(node, kind, model) else { return }
+    list.Push(LensCalibration {
+        Kind = kind
+        Model = model
+        Focal = propReal(node, "focal", 0.0)
+        Aperture = propReal(node, "aperture", 0.0)
+        Distance = propReal(node, "distance", 0.0)
+        K = k
+    })
+}
+
+fn readLens(node xml.Node, source String) LensProfile {
+    var calibrations = col.NewVec<LensCalibration>()
+    var c = node.Children()
+    while !c.IsNull() {
+        if c.IsElementNamed("calibration") {
+            var e = c.Children()
+            while !e.IsNull() {
+                if e.IsElement() { readCalibration(e, &calibrations) }
+                e = e.Next()
+            }
+        }
+        c = c.Next()
+    }
+    const crop = childText(node, "cropfactor")
+    LensProfile {
+        Maker = childText(node, "maker")
+        Model = childText(node, "model")
+        Mount = childText(node, "mount")
+        CropFactor = if crop != "" { ParseDouble(crop) } else { 1.0 }
+        Source = text.Copy(source)
+        Calibrations = calibrations
+    }
+}
+
+/// Reads the lenses of a lensfun file.
+fn ParseLenses(content String, source String) col.Vec<LensProfile> {
+    var list = col.NewVec<LensProfile>()
+    const document = xml.Read(content, xml.NoNet() | xml.NoError() | xml.NoWarning()) else { return list }
+    const root = document.Root()
+    if root.IsNull() return list
+    var n = root.Children()
+    while !n.IsNull() {
+        if n.IsElementNamed("lens") {
+            const lens = readLens(n, source)
+            if lens.Model != "" && lens.Calibrations.Len() > 0 { list.Push($lens) }
+        }
+        n = n.Next()
+    }
+    list
+}
+
+@threadlocal
+var loadedLenses Option<col.Vec<LensProfile>> = .None
+
+fn lensSeparator() String { "\n\n" }
+
+fn scanLenses() col.Vec<LensProfile> {
+    var list = col.NewVec<LensProfile>()
+    const dirs = LensDirs()
+    var d = 0
+    while d < dirs.Len() {
+        const names = DirectoryNames(dirs.At(d))
+        var i = 0
+        while i < names.Len() {
+            if text.EndsWith(names.At(i), ".xml") {
+                const path = gio.BuildFilename(dirs.At(d), names.At(i))
+                match ReadFileText(path) {
+                    Ok(content): { appendLenses(&list, ParseLenses(content, path)) }
+                    Err(error): { discard error }
+                }
+            }
+            i += 1
+        }
+        d += 1
+    }
+    list
+}
+
+fn appendLenses(&list col.Vec<LensProfile>, more col.Vec<LensProfile>) void {
+    var i = 0
+    while i < more.Len() {
+        list.Push(col.At(more, i))
+        i += 1
+    }
+}
+
+fn publishLenses($list col.Vec<LensProfile>) void {
+    ForgetShared("lens")
+    var parts = texts.NewList()
+    list.Each(fn(index i32, lens LensProfile) void capture(&parts) {
+        discard index
+        parts.Append(lens.pack())
+    })
+    ShareText("lenses", texts.Join(parts, lensSeparator()))
+    var pending Option<col.Vec<LensProfile>> = .Some($list)
+    loadedLenses.Edit(fn(&current Option<col.Vec<LensProfile>>) void capture(&pending) { current = replace pending with .None })
+}
+
+/// Loads the lens files once; another thread reads the shared copy.
+fn ensureLenses() void {
+    const ready = loadedLenses.With(fn(current Option<col.Vec<LensProfile>>) bool {
+        match current {
+            Some(list): list.Len() >= 0
+            None: false
+        }
+    })
+    const shared = SharedText("lenses")
+    if ready && !isNone(shared) return
+    match shared {
+        Some(packed): {
+            var list = col.NewVec<LensProfile>()
+            const parts = SplitText(packed, lensSeparator())
+            var i = 0
+            while i < parts.Len() {
+                list.Push(unpackLens(parts.At(i)))
+                i += 1
+            }
+            var pending Option<col.Vec<LensProfile>> = .Some($list)
+    loadedLenses.Edit(fn(&current Option<col.Vec<LensProfile>>) void capture(&pending) { current = replace pending with .None })
+        }
+        None: { publishLenses(scanLenses()) }
+    }
+}
+
+/// Reads every lens file again.
+fn ReloadLenses() void {
+    publishLenses(scanLenses())
+}
+
+/// Adds lenses to the ones found on the system.
+fn AddLenses(extra col.Vec<LensProfile>) void {
+    var list = AllLenses()
+    appendLenses(&list, extra)
+    publishLenses($list)
+}
+
+/// Returns every known lens.
+fn AllLenses() col.Vec<LensProfile> {
+    ensureLenses()
+    loadedLenses.With(fn(current Option<col.Vec<LensProfile>>) col.Vec<LensProfile> {
+        match current {
+            Some(list): col.CloneVec(list)
+            None: col.NewVec<LensProfile>()
+        }
+    })
+}
+
+/// Counts the known lenses.
+fn LensCount() i32 {
+    AllLenses().Len()
+}
+
+fn normalName(value String) String {
+    const parts = SplitText(texts.Replace(texts.Replace(Down(value), "/", " "), "-", " "), " ")
+    var words = texts.NewList()
+    var i = 0
+    while i < parts.Len() {
+        if parts.At(i) != "" { words.Append(parts.At(i)) }
+        i += 1
+    }
+    texts.Join(words, " ")
+}
+
+fn lensScore(lens LensProfile, wanted String, maker String) i32 {
+    const a = normalName(lens.Model)
+    const b = normalName(wanted)
+    if a == b return 1000
+    var score = 0
+    const tokens = SplitText(b, " ")
+    var i = 0
+    while i < tokens.Len() {
+        if text.Contains(a, tokens.At(i)) { score += 10 + Size(tokens.At(i)) }
+        i += 1
+    }
+    const others = SplitText(a, " ")
+    i = 0
+    while i < others.Len() {
+        if !text.Contains(b, others.At(i)) { score -= 3 }
+        i += 1
+    }
+    if maker != "" && text.Contains(normalName(lens.Maker), firstWord(normalName(maker))) { score += 5 }
+    score
+}
+
+fn firstWord(value String) String {
+    const end = IndexOf(value, " ")
+    if end < 0 return text.Copy(value)
+    Sub(value, 0, end)
+}
+
+fn sharedLens(key String, find fn(LensProfile) i32) Option<LensProfile> {
+    match SharedText(key) {
+        Some(packed): {
+            if packed == "" return .None
+            return .Some(unpackLens(packed))
+        }
+        None: {}
+    }
+    const all = AllLenses()
+    var best = -1
+    var bestScore = 20
+    var i = 0
+    while i < all.Len() {
+        const score = find(col.At(all, i))
+        if score > bestScore {
+            best = i
+            bestScore = score
+        }
+        i += 1
+    }
+    if best < 0 {
+        ShareText(key, "")
+        return .None
+    }
+    const found = col.At(all, best)
+    ShareText(key, found.pack())
+    .Some(found)
+}
+
+/// Finds the lens whose name is nearest to the one a photo gives.
+fn FindLens(name String, maker String) Option<LensProfile> {
+    if gio.StrStrip(name) == "" return .None
+    sharedLens("lens:find:" + name + "|" + maker, fn(lens LensProfile) i32 capture(name, maker) { lensScore(lens, name, maker) })
+}
+
+/// Finds a lens by its maker and model.
+fn LensById(id String) Option<LensProfile> {
+    var last = 20
+    sharedLens("lens:id:" + id, fn(lens LensProfile) i32 capture(id, &last) {
+        if !text.Equal(lens.Id(), id) return 0
+        last += 1
+        last
+    })
+}

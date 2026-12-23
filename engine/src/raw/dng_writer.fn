@@ -1,0 +1,278 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+struct tiffTag implements col.Cloner<tiffTag> {
+    Tag i32
+    Kind i32
+    Count i32
+    Bytes num.Octets
+
+    fn Clone(self) tiffTag {
+        tiffTag { Tag = self.Tag Kind = self.Kind Count = self.Count Bytes = self.Bytes.Share() }
+    }
+}
+
+/// Builds a TIFF file with one directory and one strip of pixels.
+struct TiffWriter {
+    tags col.Vec<tiffTag>
+    strip num.Octets
+
+    fn add(&self, tag i32, kind i32, count i32, $bytes num.Octets) void {
+        var at = 0
+        var same = false
+        self.tags.Each(fn(index i32, other tiffTag) void capture(&at, &same, tag) {
+            discard index
+            if other.Tag < tag { at += 1 }
+            if other.Tag == tag { same = true }
+        })
+        const fresh = tiffTag { Tag = tag Kind = kind Count = count Bytes = bytes }
+        if same {
+            self.tags.Put(at, $fresh)
+            return
+        }
+        self.tags.Insert(at, $fresh)
+    }
+
+    fn SetShort(&self, tag i32, values [i32]) void {
+        var bytes = num.NewOctets(0)
+        var count = 0
+        for value in values {
+            pushLe16(&bytes, value)
+            count += 1
+        }
+        self.add(tag, 3, count, $bytes)
+    }
+
+    fn SetLong(&self, tag i32, values [i64]) void {
+        var bytes = num.NewOctets(0)
+        var count = 0
+        for value in values {
+            pushLe32(&bytes, value)
+            count += 1
+        }
+        self.add(tag, 4, count, $bytes)
+    }
+
+    fn SetByte(&self, tag i32, $values num.Octets) void {
+        const count = values.Len()
+        self.add(tag, 1, count, $values)
+    }
+
+    fn SetAscii(&self, tag i32, value String) void {
+        var bytes = octetsOfText(value)
+        bytes.Push(0)
+        const count = bytes.Len()
+        self.add(tag, 2, count, $bytes)
+    }
+
+    fn SetRational(&self, tag i32, values num.Numbers) void {
+        self.addFractions(tag, 5, values)
+    }
+
+    fn SetSrational(&self, tag i32, values num.Numbers) void {
+        self.addFractions(tag, 10, values)
+    }
+
+    fn addFractions(&self, tag i32, kind i32, values num.Numbers) void {
+        var bytes = num.NewOctets(0)
+        var i = 0
+        while i < values.Len() {
+            const value = if kind == 5 { num.Max(0.0, values.At(i)) } else { values.At(i) }
+            pushLe32(&bytes, num.Int64(num.Round(value * 1000000.0)) & 4294967295)
+            pushLe32(&bytes, 1000000)
+            i += 1
+        }
+        const count = values.Len()
+        self.add(tag, kind, count, $bytes)
+    }
+
+    fn SetUndefined(&self, tag i32, $values num.Octets) void {
+        const count = values.Len()
+        self.add(tag, 7, count, $values)
+    }
+
+    fn SetStrip(&self, $data num.Octets) void {
+        self.SetLong(279, [wide(data.Len())])
+        self.SetLong(273, [wide(0)])
+        const all i64 = 4294967295
+        self.SetLong(278, [all])
+        self.strip = data
+    }
+
+    /// Returns the bytes of the file.
+    fn Build(&self) num.Octets {
+        const count = self.tags.Len()
+        const start = 8 + 2 + count * 12 + 4
+        var length = 0
+        self.tags.Each(fn(index i32, tag tiffTag) void capture(&length) {
+            discard index
+            if tag.Bytes.Len() > 4 { length += evenSize(tag.Bytes.Len()) }
+        })
+        self.SetLong(273, [wide(start + length)])
+        var out = octetsOfInts([73, 73, 42, 0])
+        pushLe32(&out, 8)
+        pushLe16(&out, count)
+        var cursor = start
+        var i = 0
+        while i < count {
+            const tag = col.At(self.tags, i)
+            pushLe16(&out, tag.Tag)
+            pushLe16(&out, tag.Kind)
+            pushLe32(&out, wide(tag.Count))
+            const size = tag.Bytes.Len()
+            if size > 4 {
+                pushLe32(&out, wide(cursor))
+                cursor += evenSize(size)
+            } else {
+                appendOctets(&out, tag.Bytes)
+                var pad = size
+                while pad < 4 {
+                    out.Push(0)
+                    pad += 1
+                }
+            }
+            i += 1
+        }
+        pushLe32(&out, 0)
+        i = 0
+        while i < count {
+            const tag = col.At(self.tags, i)
+            if tag.Bytes.Len() > 4 {
+                appendOctets(&out, tag.Bytes)
+                if tag.Bytes.Len() % 2 == 1 { out.Push(0) }
+            }
+            i += 1
+        }
+        appendOctets(&out, self.strip)
+        out
+    }
+}
+
+fn evenSize(size i32) i32 {
+    size + size % 2
+}
+
+fn NewTiffWriter() TiffWriter {
+    TiffWriter { tags = col.NewVec<tiffTag>() strip = num.NewOctets(0) }
+}
+
+fn commonDngTags(&t TiffWriter, meta PhotoMetadata, camera String) void {
+    t.SetLong(254, [wide(0)])
+    t.SetShort(274, [1])
+    t.SetShort(284, [1])
+    t.SetAscii(305, "Singularity Photos")
+    t.SetByte(50706, octetsOfInts([1, 4, 0, 0]))
+    t.SetByte(50707, octetsOfInts([1, 1, 0, 0]))
+    t.SetAscii(50708, camera)
+    if meta.Make != "" { t.SetAscii(271, meta.Make) }
+    if meta.Model != "" { t.SetAscii(272, meta.Model) }
+    if meta.Creator != "" { t.SetAscii(315, meta.Creator) }
+    if meta.Copyright != "" { t.SetAscii(33432, meta.Copyright) }
+}
+
+/// Returns the matrix from XYZ to the working space.
+fn XyzToWorking() num.Numbers {
+    const p = WorkingPrimaries()
+    imaging.Matrix3Invert(p.ToXyz())
+}
+
+/// Writes a working image as a linear DNG file held in memory.
+fn LinearDngBytes(working imaging.FloatImage, meta PhotoMetadata, float32 bool) num.Octets {
+    var t = NewTiffWriter()
+    const camera = if meta.Model != "" { meta.CameraLabel() } else { "Singularity Photos Linear" }
+    commonDngTags(&t, meta, camera)
+    t.SetLong(256, [wide(working.Width)])
+    t.SetLong(257, [wide(working.Height)])
+    t.SetShort(259, [1])
+    t.SetShort(262, [34892])
+    t.SetShort(277, [3])
+    const n = working.PixelCount()
+    var pixels = num.NewOctets(0)
+    var i = 0
+    while i < n * 3 {
+        const v = working.Data.At(i / 3 * 4 + i % 3)
+        if float32 { pushLe32(&pixels, bitsFromFloat(v)) }
+        if !float32 { pushLe16(&pixels, num.Int(num.Clamp(v, 0.0, 1.0) * 65535.0 + 0.5)) }
+        i += 1
+    }
+    if float32 {
+        t.SetShort(258, [32, 32, 32])
+        t.SetShort(339, [3, 3, 3])
+        t.SetRational(50717, num.NumbersOf([1.0]))
+    } else {
+        t.SetShort(258, [16, 16, 16])
+        t.SetLong(50717, [wide(65535)])
+    }
+    t.SetStrip($pixels)
+    t.SetSrational(50721, XyzToWorking())
+    t.SetShort(50778, [21])
+    t.SetRational(50728, num.NumbersOf([1.0, 1.0, 1.0]))
+    t.SetSrational(50730, num.NumbersOf([0.0]))
+    t.Build()
+}
+
+/// Writes a working image as a linear DNG file.
+fn WriteLinearDng(working imaging.FloatImage, path String, meta PhotoMetadata, float32 bool) Result<void, PhotoError> {
+    WriteFile(path, LinearDngBytes(working, meta, float32))
+}
+
+/// How a sensor image is stored by CfaDngBytes.
+struct CfaLayout {
+    Pattern String
+    ColorMatrix num.Numbers
+    AsShotNeutral num.Numbers
+    LosslessJpeg bool
+    Black i32
+    White i32
+}
+
+/// Writes sensor values from 0 to 1 as a DNG file held in memory.
+fn CfaDngBytes(cfa num.Floats, w i32, h i32, layout CfaLayout, meta PhotoMetadata) num.Octets {
+    var t = NewTiffWriter()
+    commonDngTags(&t, meta, "Singularity Test CFA")
+    t.SetLong(256, [wide(w)])
+    t.SetLong(257, [wide(h)])
+    t.SetShort(258, [16])
+    t.SetShort(262, [32803])
+    t.SetShort(277, [1])
+    t.SetShort(33421, [2, 2])
+    const pattern = BayerPattern(layout.Pattern)
+    var letters = num.NewOctets(0)
+    var i = 0
+    while i < 4 {
+        letters.Push(num.Int(pattern.Colors.At(i)))
+        i += 1
+    }
+    t.SetByte(33422, $letters)
+    t.SetByte(50710, octetsOfInts([0, 1, 2]))
+    t.SetShort(50711, [1])
+    t.SetLong(50714, [wide(layout.Black)])
+    t.SetLong(50717, [wide(layout.White)])
+    var samples = num.NewFloats(w * h)
+    i = 0
+    while i < w * h {
+        const v = num.Real(layout.Black) + num.Clamp(cfa.At(i), 0.0, 1.0) * num.Real(layout.White - layout.Black) + 0.5
+        samples.Set(i, num.Real(num.Int(v)))
+        i += 1
+    }
+    if layout.LosslessJpeg {
+        t.SetShort(259, [7])
+        t.SetStrip(EncodeLosslessJpeg(samples, w, h, 1, 16))
+    } else {
+        t.SetShort(259, [1])
+        var pixels = num.NewOctets(0)
+        i = 0
+        while i < w * h {
+            pushLe16(&pixels, num.Int(samples.At(i)))
+            i += 1
+        }
+        t.SetStrip($pixels)
+    }
+    t.SetSrational(50721, layout.ColorMatrix)
+    t.SetShort(50778, [21])
+    t.SetRational(50728, layout.AsShotNeutral)
+    t.Build()
+}

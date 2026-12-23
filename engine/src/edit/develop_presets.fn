@@ -1,0 +1,416 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.json as jsons
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+import texts
+
+/// A named set of develop settings.
+struct DevelopPreset implements col.Cloner<DevelopPreset> {
+    Id String
+    Name String
+    Group String
+    Builtin bool
+    Params EditParams
+    Groups texts.List
+
+    fn ToJson(self) String {
+        var out = jsons.NewWriter(true)
+        out.BeginObject()
+        writeText(&out, "name", self.Name)
+        writeText(&out, "group", self.Group)
+        out.SetMemberName("groups")
+        out.BeginArray()
+        var i = 0
+        while i < self.Groups.Len() {
+            out.AddStringValue(self.Groups.At(i))
+            i += 1
+        }
+        out.EndArray()
+        writeText(&out, "params", self.Params.ToJson(false))
+        out.EndObject()
+        out.Text()
+    }
+
+    fn Clone(self) DevelopPreset {
+        DevelopPreset {
+            Id = text.Copy(self.Id)
+            Name = text.Copy(self.Name)
+            Group = text.Copy(self.Group)
+            Builtin = self.Builtin
+            Params = self.Params.Clone()
+            Groups = copyList(self.Groups)
+        }
+    }
+}
+
+/// Reads a preset written by ToJson.
+fn ParseDevelopPreset(id String, source String) Result<DevelopPreset, PhotoError> {
+    const root = parseObject(source) else { return .Err(.Invalid(gio.Gettext("Not a preset"))) }
+    var o = root
+    const name = jsons.TakeText(&o, "name", id)
+    const group = jsons.TakeText(&o, "group", gio.Gettext("User Presets"))
+    var groups = takeTexts(&o, "groups")
+    if groups.Len() == 0 { groups = SettingsGroups() }
+    const params = ParseEditParams(jsons.TakeText(&o, "params", "{}")) else error { return .Err(error) }
+    .Ok(DevelopPreset { Id = text.Copy(id) Name = name Group = group Builtin = false Params = params Groups = groups })
+}
+
+/// Returns the directory of the presets saved by the person.
+fn UserPresetDir() String {
+    gio.BuildFilename3(gio.XdgUserDataDir(), "singularity-photos", "presets")
+}
+
+fn makePreset(id String, name String, group String, groups [String]) DevelopPreset {
+    DevelopPreset {
+        Id = text.Copy(id)
+        Name = gio.Gettext(name)
+        Group = gio.Gettext(group)
+        Builtin = true
+        Params = NewEditParams()
+        Groups = listOf(groups)
+    }
+}
+
+/// Returns the presets that come with the app.
+fn BuiltinPresets() col.Vec<DevelopPreset> {
+    var list = col.NewVec<DevelopPreset>()
+
+    var p = makePreset("builtin-clean", "Clean", "Color", ["light", "presence"])
+    p.Params.Set(.Contrast, 0.1)
+    p.Params.Set(.Highlights, -0.3)
+    p.Params.Set(.Shadows, 0.25)
+    p.Params.Set(.Whites, 0.1)
+    p.Params.Set(.Blacks, -0.1)
+    p.Params.Set(.Vibrance, 0.15)
+    p.Params.Set(.Clarity, 0.1)
+    list.Push($p)
+
+    p = makePreset("builtin-landscape", "Punchy Landscape", "Color", ["light", "presence", "hsl"])
+    p.Params.Set(.Contrast, 0.2)
+    p.Params.Set(.Highlights, -0.5)
+    p.Params.Set(.Shadows, 0.3)
+    p.Params.Set(.Clarity, 0.25)
+    p.Params.Set(.Dehaze, 0.15)
+    p.Params.Set(.Vibrance, 0.3)
+    p.Params.Develop.Set("hsl.sat.blue", 0.15)
+    p.Params.Develop.Set("hsl.lum.blue", -0.15)
+    p.Params.Develop.Set("hsl.sat.green", 0.1)
+    list.Push($p)
+
+    p = makePreset("builtin-portrait", "Soft Portrait", "Color", ["light", "presence", "hsl"])
+    p.Params.Set(.Contrast, -0.1)
+    p.Params.Set(.Texture, -0.2)
+    p.Params.Set(.Clarity, -0.1)
+    p.Params.Set(.Shadows, 0.15)
+    p.Params.Develop.Set("hsl.sat.orange", -0.1)
+    p.Params.Develop.Set("hsl.lum.orange", 0.1)
+    list.Push($p)
+
+    p = makePreset("builtin-matte", "Matte Film", "Style", ["light", "presence", "curve", "grading"])
+    p.Params.Set(.Contrast, -0.15)
+    p.Params.Set(.Saturation, -0.15)
+    p.Params.Develop.SetCurve("master", CurveOf([0.0, 0.25, 0.75, 1.0], [0.08, 0.24, 0.78, 0.96]))
+    p.Params.Develop.Set("grading.shadows.hue", 200.0)
+    p.Params.Develop.Set("grading.shadows.sat", 0.15)
+    p.Params.Develop.Set("grading.highlights.hue", 40.0)
+    p.Params.Develop.Set("grading.highlights.sat", 0.12)
+    list.Push($p)
+
+    p = makePreset("builtin-warm-film", "Warm Film", "Style", ["color", "curve", "grading", "effects"])
+    p.Params.Set(.Warmth, 0.2)
+    p.Params.Develop.Set("tone.shadows", 0.2)
+    p.Params.Develop.Set("tone.highlights", -0.1)
+    p.Params.Develop.Set("grading.midtones.hue", 35.0)
+    p.Params.Develop.Set("grading.midtones.sat", 0.1)
+    p.Params.Develop.Set("effects.grain.amount", 0.2)
+    list.Push($p)
+
+    p = makePreset("builtin-teal-orange", "Teal and Orange", "Style", ["grading", "hsl"])
+    p.Params.Develop.Set("grading.shadows.hue", 190.0)
+    p.Params.Develop.Set("grading.shadows.sat", 0.3)
+    p.Params.Develop.Set("grading.highlights.hue", 30.0)
+    p.Params.Develop.Set("grading.highlights.sat", 0.25)
+    p.Params.Develop.Set("hsl.hue.aqua", 0.2)
+    list.Push($p)
+
+    p = makePreset("builtin-bw-classic", "Classic", "Black and White", ["color", "light", "hsl"])
+    p.Params.Develop.SetText("treatment", "bw")
+    p.Params.Set(.Contrast, 0.2)
+    p.Params.Develop.Set("bw.blue", -0.2)
+    p.Params.Develop.Set("bw.orange", 0.1)
+    list.Push($p)
+
+    p = makePreset("builtin-bw-high-contrast", "High Contrast", "Black and White", ["color", "light", "presence", "effects"])
+    p.Params.Develop.SetText("treatment", "bw")
+    p.Params.Set(.Contrast, 0.5)
+    p.Params.Set(.Clarity, 0.3)
+    p.Params.Set(.Blacks, -0.3)
+    p.Params.Set(.Vignette, 0.3)
+    list.Push($p)
+
+    p = makePreset("builtin-bw-sepia", "Sepia", "Black and White", ["color", "grading"])
+    p.Params.Develop.SetText("treatment", "bw")
+    p.Params.Develop.Set("grading.global.hue", 35.0)
+    p.Params.Develop.Set("grading.global.sat", 0.25)
+    list.Push($p)
+
+    p = makePreset("builtin-sharpen-screen", "Sharpen for Screen", "Detail", ["detail"])
+    p.Params.Set(.Sharpness, 0.4)
+    p.Params.Develop.Set("detail.sharpen.radius", 0.8)
+    p.Params.Develop.Set("detail.sharpen.detail", 0.3)
+    p.Params.Develop.Set("detail.sharpen.masking", 0.2)
+    list.Push($p)
+
+    p = makePreset("builtin-high-iso", "High ISO Clean Up", "Detail", ["detail"])
+    p.Params.Develop.Set("detail.noise.amount", 0.4)
+    p.Params.Develop.Set("detail.color.amount", 0.5)
+    p.Params.Set(.Sharpness, 0.25)
+    p.Params.Develop.Set("detail.sharpen.masking", 0.4)
+    list.Push($p)
+    list
+}
+
+/// Returns the presets saved by the person, by name.
+fn UserPresets() col.Vec<DevelopPreset> {
+    var list = col.NewVec<DevelopPreset>()
+    const names = DirectoryNames(UserPresetDir())
+    var i = 0
+    while i < names.Len() {
+        const name = names.At(i)
+        i += 1
+        if !text.EndsWith(name, ".json") continue
+        const source = ReadFileText(gio.BuildFilename(UserPresetDir(), name)) else error {
+            warn("cannot read preset " + name + ": " + error.Message())
+            continue
+        }
+        match ParseDevelopPreset(Sub(name, 0, Size(name) - 5), source) {
+            Ok(preset): { list.Push($preset) }
+            Err(error): { warn("cannot read preset " + name + ": " + error.Message()) }
+        }
+    }
+    list.Sort(fn(a DevelopPreset, b DevelopPreset) i32 { gio.Utf8Collate(a.Name, b.Name) })
+    list
+}
+
+/// Returns every preset, the ones of the app first.
+fn AllPresets() col.Vec<DevelopPreset> {
+    var list = BuiltinPresets()
+    const mine = UserPresets()
+    var i = 0
+    while i < mine.Len() {
+        list.Push(col.At(mine, i))
+        i += 1
+    }
+    list
+}
+
+/// Finds a preset by its id.
+fn FindPreset(id String) Option<DevelopPreset> {
+    const list = AllPresets()
+    var i = 0
+    while i < list.Len() {
+        const preset = col.At(list, i)
+        if preset.Id == id return .Some(preset)
+        i += 1
+    }
+    .None
+}
+
+/// Saves some groups of an edit as a preset of the person.
+fn SaveUserPreset(name String, group String, source EditParams, groups texts.List) Result<DevelopPreset, PhotoError> {
+    var clean = NewEditParams()
+    TransferSettings(source, &clean, groups)
+    var base = texts.Replace(texts.Replace(Down(name), " ", "-"), "/", "-")
+    if base == "" { base = "preset" }
+    discard gio.MkdirWithParents(UserPresetDir(), 493)
+    var id = text.Copy(base)
+    var n = 2
+    while Exists(presetPath(id)) {
+        id = base + "-" + IntText(n)
+        n += 1
+    }
+    const preset = DevelopPreset {
+        Id = id
+        Name = text.Copy(name)
+        Group = if group == "" { gio.Gettext("User Presets") } else { text.Copy(group) }
+        Builtin = false
+        Params = clean
+        Groups = copyList(groups)
+    }
+    match WriteFileText(presetPath(preset.Id), preset.ToJson()) {
+        Ok: .Ok(preset)
+        Err(error): .Err(error)
+    }
+}
+
+fn presetPath(id String) String {
+    gio.BuildFilename(UserPresetDir(), id + ".json")
+}
+
+/// Deletes a preset saved by the person.
+fn RemoveUserPreset(preset DevelopPreset) void {
+    if preset.Builtin return
+    discard gio.Unlink(presetPath(preset.Id))
+}
+
+/// Imports a Camera Raw preset or sidecar as a preset of the person.
+fn ImportXmpPreset(path String) Result<DevelopPreset, PhotoError> {
+    const source = ReadFileText(path) else error { return .Err(error) }
+    const packet = ParseXmp(source) else error { return .Err(error) }
+    if !HasCrsSettings(packet) return .Err(.Invalid(gio.Gettext("This file has no develop settings")))
+    const result = ReadCrs(packet)
+    var name = match packet.GetLangAlt(nsCrs(), "Name") {
+        Some(found): found
+        None: simpleOr(packet, "PresetName", "")
+    }
+    if name == "" {
+        name = gio.PathBasename(path)
+        if text.EndsWith(Down(name), ".xmp") { name = Sub(name, 0, Size(name) - 4) }
+    }
+    const group = match packet.GetLangAlt(nsCrs(), "Group") {
+        Some(found): found
+        None: gio.Gettext("Imported")
+    }
+    SaveUserPreset(name, group, result.Params, result.Groups)
+}
+
+/// Applies a preset, fully or by a fraction.
+fn ApplyPreset(&target EditParams, preset DevelopPreset, amount f64) void {
+    if amount >= 1.0 - 0.000000001 {
+        TransferSettings(preset.Params, &target, preset.Groups)
+        return
+    }
+    var mixed = target.Copy()
+    TransferSettings(preset.Params, &mixed, preset.Groups)
+    var i = 0
+    while i < AdjustmentCount() {
+        const a = target.Values.At(i)
+        target.Values.Set(i, a + (mixed.Values.At(i) - a) * amount)
+        i += 1
+    }
+    i = 0
+    while i < DevelopKeyCount() {
+        const k = DevelopKeyAt(i)
+        const a = target.Develop.Get(k.Name)
+        const b = mixed.Develop.Get(k.Name)
+        if num.Abs(a - b) > 0.000000000001 { target.Develop.Set(k.Name, a + (b - a) * amount) }
+        i += 1
+    }
+    if amount < 0.5 return
+    mixed.Develop.Strings.Each(fn(name String, value String) void capture(&target) { target.Develop.SetText(name, value) })
+    mixed.Develop.Curves.Each(fn(channel String, curve CurvePoints) void capture(&target) { target.Develop.SetCurve(channel, curve) })
+    target.Filter = text.Copy(mixed.Filter)
+}
+
+/// Lists the groups of settings that can be copied on their own.
+fn SettingsGroups() texts.List {
+    listOf(["light", "presence", "color", "curve", "hsl", "grading", "detail", "optics", "geometry", "effects", "calibration", "masks", "spots", "crop"])
+}
+
+/// Returns the name of a group of settings.
+fn SettingsGroupLabel(group String) String {
+    if group == "light" return gio.Gettext("Light")
+    if group == "presence" return gio.Gettext("Presence")
+    if group == "color" return gio.Gettext("White Balance and Treatment")
+    if group == "curve" return gio.Gettext("Tone Curve")
+    if group == "hsl" return gio.Gettext("Color Mixer")
+    if group == "grading" return gio.Gettext("Color Grading")
+    if group == "detail" return gio.Gettext("Detail")
+    if group == "optics" return gio.Gettext("Lens Corrections")
+    if group == "geometry" return gio.Gettext("Geometry")
+    if group == "effects" return gio.Gettext("Effects")
+    if group == "calibration" return gio.Gettext("Calibration")
+    if group == "masks" return gio.Gettext("Masks")
+    if group == "spots" return gio.Gettext("Spot Removal")
+    gio.Gettext("Crop and Orientation")
+}
+
+/// The settings that were copied and which groups of them.
+struct copiedSettings {
+    Params EditParams
+    Groups texts.List
+}
+
+@threadlocal
+var settingsClipboard Option<copiedSettings> = .None
+
+/// Keeps some groups of an edit to paste them later.
+fn CopySettings(source EditParams, groups texts.List) void {
+    var pending Option<copiedSettings> = .Some(copiedSettings { Params = source.Copy() Groups = copyList(groups) })
+    settingsClipboard.Edit(fn(&current Option<copiedSettings>) void capture(&pending) { current = replace pending with .None })
+}
+
+/// Tells whether settings were copied.
+fn HasCopiedSettings() bool {
+    settingsClipboard.With(fn(current Option<copiedSettings>) bool {
+        match current {
+            Some(kept): kept.Groups.Len() >= 0
+            None: false
+        }
+    })
+}
+
+/// Pastes the copied settings.
+fn PasteSettings(&target EditParams) void {
+    settingsClipboard.With(fn(current Option<copiedSettings>) void capture(&target) {
+        match current {
+            Some(kept): { TransferSettings(kept.Params, &target, kept.Groups) }
+            None: {}
+        }
+    })
+}
+
+/// Returns the group a setting belongs to.
+fn SettingsGroupOf(target String) String {
+    const prefixed = text.StartsWith(target, "adj:") || text.StartsWith(target, "dev:")
+    const name = if prefixed { From(target, 4) } else { text.Copy(target) }
+    if oneOf(name, ["exposure", "contrast", "highlights", "shadows", "whites", "blacks", "brightness"]) return "light"
+    if oneOf(name, ["texture", "clarity", "dehaze", "vibrance", "saturation"]) return "presence"
+    if name == "warmth" || name == "tint" return "color"
+    if name == "sharpness" return "detail"
+    if name == "vignette" return "effects"
+    if oneOf(name, ["treatment", "profile", "camera.profile", "lut"]) return "color"
+    const prefixes = ["wb.", "profile.", "lut.", "tone.", "curve", "hsl.", "bw.", "grading.", "detail.", "lens.", "transform.", "upright", "effects.", "calibration."]
+    const groups = ["color", "color", "color", "curve", "curve", "hsl", "hsl", "grading", "detail", "optics", "geometry", "geometry", "effects", "calibration"]
+    var i = 0
+    for prefix in prefixes {
+        if text.StartsWith(name, prefix) return text.Copy(groups[slot(i)])
+        i += 1
+    }
+    "other"
+}
+
+/// Copies some groups of settings from an edit to another.
+fn TransferSettings(source EditParams, &target EditParams, groups texts.List) void {
+    var i = 0
+    for name in adjustmentKeys() {
+        if groups.Contains(SettingsGroupOf(name)) { target.Values.Set(i, source.Values.At(i)) }
+        i += 1
+    }
+    i = 0
+    while i < DevelopKeyCount() {
+        const k = DevelopKeyAt(i)
+        if groups.Contains(SettingsGroupOf(k.Name)) { target.Develop.Set(k.Name, source.Develop.Get(k.Name)) }
+        i += 1
+    }
+    for name in ["wb.mode", "treatment", "profile", "camera.profile", "lut", "upright", "upright.guides", "lens.profile.id"] {
+        if groups.Contains(SettingsGroupOf(name)) { target.Develop.SetText(name, source.Develop.GetText(name, "")) }
+    }
+    if groups.Contains("curve") { target.Develop.Curves = col.CloneMap(source.Develop.Curves) }
+    if groups.Contains("color") { target.Filter = text.Copy(source.Filter) }
+    if groups.Contains("light") {
+        target.BlackPoint = source.BlackPoint
+        target.WhitePoint = source.WhitePoint
+    }
+    if groups.Contains("masks") { target.Locals = col.CloneVec(source.Locals) }
+    if groups.Contains("spots") { target.Spots = col.CloneVec(source.Spots) }
+    if groups.Contains("crop") {
+        target.QuarterTurns = source.QuarterTurns
+        target.Flip = source.Flip
+        target.Straighten = source.Straighten
+        target.SetCrop(source.CropX, source.CropY, source.CropW, source.CropH)
+    }
+}

@@ -1,0 +1,290 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+
+/// Returns how many bytes of a file are searched for its metadata.
+fn metadataHeadBytes() i32 {
+    8 * 1024 * 1024
+}
+
+/// Reads the metadata of a photo file and of the sidecar next to it.
+fn ReadMetadata(path String) PhotoMetadata {
+    var m = NewPhotoMetadata()
+    const data = ReadHead(path, metadataHeadBytes())
+    if data.Len() > 0 { readMetadataData(data, &m) }
+    if SidecarExists(path) { MetadataFromXmp(LoadSidecar(path), &m) }
+    m
+}
+
+/// Reads the metadata of a photo held in memory.
+fn ReadMetadataBytes(data num.Octets) PhotoMetadata {
+    var m = NewPhotoMetadata()
+    readMetadataData(data, &m)
+    m
+}
+
+fn readMetadataData(data num.Octets, &m PhotoMetadata) void {
+    const tiff = FindTiff(data)
+    match tiff {
+        Some(reader): { ReadExif(reader, &m) }
+        None: {}
+    }
+    match XmpFromEmbedded(data) {
+        Some(packet): { MetadataFromXmp(packet, &m) }
+        None: {
+            peek(FindTiff(data), fn(reader TiffReader) void capture(&m) { readTiffXmp(reader, &m) })
+        }
+    }
+    if data.Len() > 24 && data.At(0) == 137 && data.At(1) == 80 { readPngSize(data, &m) }
+    if data.Len() > 4 && data.At(0) == 255 && data.At(1) == 216 { readJpegSize(data, &m) }
+}
+
+fn readTiffXmp(reader TiffReader, &m PhotoMetadata) void {
+    const chain = reader.Chain()
+    var i = 0
+    while i < chain.Len() {
+        const packet = reader.GetBytes(col.At(chain, i), 700)
+        if packet.Len() > 0 {
+            match ParseXmp(OctetsText(packet, 0, packet.Len())) {
+                Ok(found): { MetadataFromXmp(found, &m) }
+                Err(error): { discard error }
+            }
+            return
+        }
+        i += 1
+    }
+}
+
+fn readJpegSize(data num.Octets, &m PhotoMetadata) void {
+    var pos = 2
+    while pos + 9 < data.Len() {
+        if data.At(pos) != 255 return
+        const marker = data.At(pos + 1)
+        const length = be16(data, pos + 2)
+        if marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204 {
+            const h = be16(data, pos + 5)
+            const w = be16(data, pos + 7)
+            if w <= 0 || h <= 0 return
+            const turned = m.Orientation >= 5 && m.Orientation <= 8
+            m.Width = if turned { h } else { w }
+            m.Height = if turned { w } else { h }
+            return
+        }
+        if marker == 217 || marker == 218 || length < 2 return
+        pos += 2 + length
+    }
+}
+
+fn readPngSize(data num.Octets, &m PhotoMetadata) void {
+    if m.Width > 0 return
+    m.Width = num.IntOfWrapping(be32(data, 16))
+    m.Height = num.IntOfWrapping(be32(data, 20))
+}
+
+fn tiffHeaderAt(data num.Octets, p i32) bool {
+    if p + 8 > data.Len() return false
+    const a = data.At(p)
+    const b = data.At(p + 1)
+    const c = data.At(p + 2)
+    const d = data.At(p + 3)
+    if a == 73 && b == 73 && (c == 42 || c == 82 || c == 85) && (d == 0 || d == 79) return true
+    a == 77 && b == 77 && c == 0 && d == 42
+}
+
+fn openTiff($data num.Octets) Option<TiffReader> {
+    const reader = NewTiffReader($data, 0) else error {
+        discard error
+        return .None
+    }
+    .Some(reader)
+}
+
+/// Finds the EXIF block of a photo held in memory.
+fn FindTiff(data num.Octets) Option<TiffReader> {
+    if data.Len() > 4 && data.At(0) == 255 && data.At(1) == 216 return tiffOfJpeg(data)
+    if data.Len() > 8 && data.At(0) == 137 && matches(data, 1, "PNG") return tiffOfPng(data)
+    if tiffHeaderAt(data, 0) return openTiff(data.Share())
+    const limit = num.MinInt(data.Len() - 8, 4 * 1024 * 1024)
+    var i = 0
+    while i < limit {
+        const c = data.At(i)
+        if c == 69 && matches(data, i, "Exif") && data.At(i + 4) == 0 && data.At(i + 5) == 0 && tiffHeaderAt(data, i + 6) {
+            return openTiff(data.Slice(i + 6, data.Len() - i - 6))
+        }
+        if c == 67 && matches(data, i, "CMT1") && tiffHeaderAt(data, i + 8) {
+            return openTiff(data.Slice(i + 8, data.Len() - i - 8))
+        }
+        i += 1
+    }
+    .None
+}
+
+fn tiffOfJpeg(data num.Octets) Option<TiffReader> {
+    var pos = 2
+    while pos + 4 <= data.Len() {
+        if data.At(pos) != 255 return .None
+        const marker = data.At(pos + 1)
+        if marker == 217 || marker == 218 return .None
+        const length = be16(data, pos + 2)
+        if length < 2 || pos + 2 + length > data.Len() return .None
+        if marker == 225 && length > 10 && matches(data, pos + 4, "Exif") return openTiff(data.Slice(pos + 10, length - 8))
+        pos += 2 + length
+    }
+    .None
+}
+
+fn tiffOfPng(data num.Octets) Option<TiffReader> {
+    var pos = 8
+    while pos + 12 <= data.Len() {
+        const length = be32(data, pos)
+        if wide(pos + 12) + length > wide(data.Len()) return .None
+        const size = num.IntOf(length)
+        if matches(data, pos + 4, "eXIf") return openTiff(data.Slice(pos + 8, size))
+        if matches(data, pos + 4, "IEND") return .None
+        pos += 12 + size
+    }
+    .None
+}
+
+fn part(value String, from i32, length i32) i32 {
+    num.ParseInt(Sub(value, from, from + length))
+}
+
+fn parseExifDate(value String, offset String) Option<gio.DateTime> {
+    const s = gio.StrStrip(value)
+    if Size(s) < 19 return .None
+    const year = part(s, 0, 4)
+    const month = part(s, 5, 2)
+    const day = part(s, 8, 2)
+    if year < 1800 || month < 1 || month > 12 || day < 1 || day > 31 return .None
+    const zone = exifZone(offset)
+    gio.NewDateTime(zone, year, month, day, part(s, 11, 2), part(s, 14, 2), num.Real(part(s, 17, 2)))
+}
+
+fn exifZone(offset String) gio.TimeZone {
+    if Size(offset) < 6 return gio.NewTimeZoneLocal()
+    match gio.NewTimeZoneIdentifier(.Some(Sub(offset, 0, 6))) {
+        Some(zone): zone
+        None: gio.NewTimeZoneLocal()
+    }
+}
+
+fn gpsValue(r TiffReader, ifd TiffIfd, tag i32) f64 {
+    const v = r.GetDoubles(ifd, tag)
+    if v.Len() >= 3 return v.At(0) + v.At(1) / 60.0 + v.At(2) / 3600.0
+    if v.Len() == 1 return v.At(0)
+    0.0
+}
+
+fn uintOf(r TiffReader, ifd TiffIfd, tag i32) i32 {
+    num.IntOfWrapping(r.GetUint(ifd, tag, 0, 0))
+}
+
+/// Fills the metadata from the EXIF directories.
+fn ReadExif(r TiffReader, &m PhotoMetadata) void {
+    const chain = r.Chain()
+    if chain.Len() == 0 return
+    const ifd0 = col.At(chain, 0)
+    m.Make = r.GetString(ifd0, 271)
+    m.Model = r.GetString(ifd0, 272)
+    m.Software = r.GetString(ifd0, 305)
+    const orientation = num.IntOfWrapping(r.GetUint(ifd0, 274, 1, 0))
+    if orientation >= 1 && orientation <= 8 { m.Orientation = orientation }
+    const artist = r.GetString(ifd0, 315)
+    if artist != "" { m.Creator = artist }
+    const copyright = r.GetString(ifd0, 33432)
+    if copyright != "" { m.Copyright = copyright }
+    const description = r.GetString(ifd0, 270)
+    if description != "" && Down(description) != "default" && !text.StartsWith(description, "OLYMPUS") { m.Caption = description }
+    const rating = r.GetUint(ifd0, 18246, 0, 0)
+    if rating > 0 && rating <= 5 { m.Rating = num.IntOf(rating) }
+    const date = r.GetString(ifd0, 306)
+    if r.Has(ifd0, 50706) {
+        const unique = r.GetString(ifd0, 50708)
+        if m.Model == "" && unique != "" { m.Model = unique }
+    }
+    const exifOffset = r.GetUint(ifd0, 34665, 0, 0)
+    if exifOffset > 0 {
+        match r.ReadIfd(exifOffset) {
+            Some(exif): { readExifIfd(r, exif, date, &m) }
+            None: {}
+        }
+    }
+    if exifOffset <= 0 && date != "" { m.DateTaken = parseExifDate(date, "") }
+    if m.Width == 0 {
+        m.Width = uintOf(r, ifd0, 256)
+        m.Height = uintOf(r, ifd0, 257)
+    }
+    if m.Lens == "" { m.Lens = dngLens(r, ifd0) }
+    const gpsOffset = r.GetUint(ifd0, 34853, 0, 0)
+    if gpsOffset <= 0 return
+    const gps = r.ReadIfd(gpsOffset) else { return }
+    readGps(r, gps, &m)
+}
+
+fn dngLens(r TiffReader, ifd TiffIfd) String {
+    const info = r.GetDoubles(ifd, 50736)
+    if info.Len() < 4 return ""
+    const a = gio.PrintfF(info.At(0))
+    const b = gio.PrintfF(info.At(1))
+    const c = gio.PrintfF(info.At(2))
+    const d = gio.PrintfF(info.At(3))
+    if info.At(0) <= 0.0 return ""
+    if info.At(0) == info.At(1) return gio.StrdupPrintf("%g mm f/%g", [a, c])
+    gio.StrdupPrintf("%g-%g mm f/%g-%g", [a, b, c, d])
+}
+
+fn readExifIfd(r TiffReader, exif TiffIfd, fallbackDate String, &m PhotoMetadata) void {
+    m.ExposureTime = r.GetDouble(exif, 33434, 0.0, 0)
+    m.Aperture = r.GetDouble(exif, 33437, 0.0, 0)
+    if m.Aperture <= 0.0 {
+        const av = r.GetDouble(exif, 37378, 0.0, 0)
+        if av > 0.0 { m.Aperture = num.Pow(2.0, av / 2.0) }
+    }
+    m.Iso = uintOf(r, exif, 34855)
+    if m.Iso == 0 { m.Iso = uintOf(r, exif, 34867) }
+    m.ExposureBias = r.GetDouble(exif, 37380, 0.0, 0)
+    m.FlashFired = (r.GetUint(exif, 37385, 0, 0) & 1) != 0
+    m.FocalLength = r.GetDouble(exif, 37386, 0.0, 0)
+    m.FocalLength35 = realOf(r.GetUint(exif, 41989, 0, 0))
+    const lens = r.GetString(exif, 42036)
+    const lensMake = r.GetString(exif, 42035)
+    if lens != "" { m.Lens = lensName(lensMake, lens) }
+    const serial = r.GetString(exif, 42033)
+    if serial != "" { m.Serial = serial }
+    const width = uintOf(r, exif, 40962)
+    const height = uintOf(r, exif, 40963)
+    if width > 0 && height > 0 {
+        m.Width = width
+        m.Height = height
+    }
+    var date = r.GetString(exif, 36867)
+    if date == "" { date = r.GetString(exif, 36868) }
+    if date == "" { date = text.Copy(fallbackDate) }
+    var offset = r.GetString(exif, 36881)
+    if offset == "" { offset = r.GetString(exif, 36880) }
+    if date != "" { m.DateTaken = parseExifDate(date, offset) }
+}
+
+fn lensName(maker String, lens String) String {
+    if maker != "" && !text.StartsWith(Down(lens), Down(maker)) return maker + " " + lens
+    text.Copy(lens)
+}
+
+fn readGps(r TiffReader, gps TiffIfd, &m PhotoMetadata) void {
+    if !r.Has(gps, 2) || !r.Has(gps, 4) return
+    var latitude = gpsValue(r, gps, 2)
+    var longitude = gpsValue(r, gps, 4)
+    if Up(r.GetString(gps, 1)) == "S" { latitude = 0.0 - latitude }
+    if Up(r.GetString(gps, 3)) == "W" { longitude = 0.0 - longitude }
+    if latitude == 0.0 && longitude == 0.0 return
+    m.HasGps = true
+    m.Latitude = latitude
+    m.Longitude = longitude
+    if !r.Has(gps, 6) return
+    m.Altitude = r.GetDouble(gps, 6, 0.0, 0)
+    if r.GetUint(gps, 5, 0, 0) == 1 { m.Altitude = 0.0 - m.Altitude }
+}

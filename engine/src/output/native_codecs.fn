@@ -1,0 +1,198 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import std.text
+import texts
+
+extern c fn nativeWebpEncode(rgba *const u8, width i32, height i32, quality f64, lossless i32, icc u64, exif u64, xmp u64) u64 as photos_webp_encode
+extern c fn nativeWebpDecode(data *const u8, length u64, size *i32, icc u64) u64 as photos_webp_decode
+extern c fn nativeTiffWrite(
+    path *const u8,
+    pixels *const u8,
+    width i32,
+    height i32,
+    channels i32,
+    bits i32,
+    real i32,
+    icc u64,
+    xmp u64,
+    compress i32,
+    problem u64
+) i32 as photos_tiff_write
+extern c fn nativeTiffRead(path *const u8, size *i32, icc u64) u64 as photos_tiff_read
+extern c fn nativeHeifCanEncode(avif i32) i32 as photos_heif_can_encode
+extern c fn nativeHeifCanDecode(avif i32) i32 as photos_heif_can_decode
+extern c fn nativeJxlAvailable() i32 as photos_jxl_available
+extern c fn nativeHeifEncode(
+    path *const u8,
+    rgba *const u8,
+    width i32,
+    height i32,
+    depth i32,
+    avif i32,
+    quality i32,
+    lossless i32,
+    icc u64,
+    exif u64,
+    xmp u64,
+    problem u64
+) i32 as photos_heif_encode
+extern c fn nativeJxlEncode(
+    path *const u8,
+    rgba *const f32,
+    width i32,
+    height i32,
+    bits i32,
+    distance f64,
+    lossless i32,
+    icc u64,
+    exif u64,
+    xmp u64,
+    problem u64
+) i32 as photos_jxl_encode
+extern c fn nativePhotoDecode(path *const u8, jxl i32, size *i32, icc u64, problem u64) u64 as photos_heif_decode
+
+fn flag(value bool) i32 {
+    if value { 1 } else { 0 }
+}
+
+/// Profile and metadata written beside the pixels of a picture.
+struct Attachments {
+    Icc num.Octets
+    Exif num.Octets
+    Xmp num.Octets
+}
+
+fn NoAttachments() Attachments {
+    Attachments { Icc = num.NewOctets(0) Exif = num.NewOctets(0) Xmp = num.NewOctets(0) }
+}
+
+/// An encoded picture out of a file, with its colour profile.
+struct NativePicture {
+    Image imaging.FloatImage
+    Icc num.Octets
+    Bits i32
+    Real bool
+}
+
+/// Packs RGBA bytes as WebP.
+fn EncodeWebp(rgba num.Octets, width i32, height i32, quality f64, lossless bool, beside Attachments) Option<num.Octets> {
+    var handle u64 = 0
+    // SAFETY: every run is alive for the call, which only reads them.
+    unsafe {
+        handle = nativeWebpEncode(rgba.Data(), width, height, quality, flag(lossless), beside.Icc.Handle(), beside.Exif.Handle(), beside.Xmp.Handle())
+    }
+    num.ClaimOctets(handle)
+}
+
+/// Unpacks a WebP picture.
+fn DecodeWebp(data num.Octets) Option<NativePicture> {
+    var size = num.NewInts(2)
+    const icc = num.NewOctets(0)
+    var handle u64 = 0
+    // SAFETY: the run and the two sizes are alive for the call.
+    unsafe {
+        handle = nativeWebpDecode(data.Data(), at64(data.Len()), size.MutableData(), icc.Handle())
+    }
+    const rgba = num.ClaimOctets(handle) else { return .None }
+    .Some(NativePicture { Image = imageOfBytes(rgba, size.At(0), size.At(1)) Icc = icc Bits = 8 Real = false })
+}
+
+fn imageOfBytes(rgba num.Octets, width i32, height i32) imaging.FloatImage {
+    var image = imaging.NewFloatImage(width, height)
+    var i = 0
+    while i < num.MinInt(rgba.Len(), width * height * 4) {
+        image.Data.Set(i, num.Real(rgba.At(i)) / 255.0)
+        i += 1
+    }
+    image
+}
+
+/// Writes samples as a TIFF file.
+fn WriteTiff(path String, pixels num.Octets, width i32, height i32, channels i32, bits i32, real bool, beside Attachments, compress bool) Result<void, PhotoError> {
+    const name = texts.NewCText(path)
+    const problem = num.NewOctets(0)
+    var done i32 = 0
+    // SAFETY: the name and the runs are alive for the call.
+    unsafe {
+        done = nativeTiffWrite(name.Pointer(), pixels.Data(), width, height, channels, bits, flag(real), beside.Icc.Handle(), beside.Xmp.Handle(), flag(compress), problem.Handle())
+    }
+    if done == 0 return .Err(.Failed(OctetsText(problem, 0, problem.Len())))
+    .Ok
+}
+
+/// Reads a TIFF file with its full depth.
+fn ReadTiff(path String) Option<NativePicture> {
+    const name = texts.NewCText(path)
+    var size = num.NewInts(4)
+    const icc = num.NewOctets(0)
+    var handle u64 = 0
+    // SAFETY: the name, the four sizes and the run are alive for the call.
+    unsafe {
+        handle = nativeTiffRead(name.Pointer(), size.MutableData(), icc.Handle())
+    }
+    const data = num.ClaimFloats(handle) else { return .None }
+    if data.Len() < size.At(0) * size.At(1) * 4 return .None
+    .Some(NativePicture { Image = imaging.FloatImageFromData(size.At(0), size.At(1), $data) Icc = icc Bits = size.At(2) Real = size.At(3) != 0 })
+}
+
+/// Reports whether HEIF, or AVIF, pictures can be written.
+fn HeifCanEncode(avif bool) bool {
+    nativeHeifCanEncode(flag(avif)) != 0
+}
+
+/// Reports whether HEIF, or AVIF, pictures can be read.
+fn HeifCanDecode(avif bool) bool {
+    nativeHeifCanDecode(flag(avif)) != 0
+}
+
+fn JxlAvailable() bool {
+    nativeJxlAvailable() != 0
+}
+
+/// Writes 16 bit samples as a HEIF or AVIF file.
+fn EncodeHeif(path String, rgba num.Octets, width i32, height i32, depth i32, avif bool, quality i32, lossless bool, beside Attachments) Result<void, PhotoError> {
+    const name = texts.NewCText(path)
+    const problem = num.NewOctets(0)
+    var done i32 = 0
+    // SAFETY: the name and the runs are alive for the call.
+    unsafe {
+        done = nativeHeifEncode(name.Pointer(), rgba.Data(), width, height, depth, flag(avif), quality, flag(lossless), beside.Icc.Handle(), beside.Exif.Handle(), beside.Xmp.Handle(), problem.Handle())
+    }
+    if done == 0 return .Err(.Failed(OctetsText(problem, 0, problem.Len())))
+    .Ok
+}
+
+/// Writes an image as a JPEG XL file.
+fn EncodeJxl(path String, image imaging.FloatImage, bits i32, distance f64, lossless bool, beside Attachments) Result<void, PhotoError> {
+    const name = texts.NewCText(path)
+    const problem = num.NewOctets(0)
+    var done i32 = 0
+    // SAFETY: the name, the pixels and the runs are alive for the call.
+    unsafe {
+        done = nativeJxlEncode(name.Pointer(), image.Data.Data(), image.Width, image.Height, bits, distance, flag(lossless), beside.Icc.Handle(), beside.Exif.Handle(), beside.Xmp.Handle(), problem.Handle())
+    }
+    if done == 0 return .Err(.Failed(OctetsText(problem, 0, problem.Len())))
+    .Ok
+}
+
+/// Reads a HEIF, AVIF or JPEG XL file; the fallback is the sentence shown
+/// when the library gives no reason.
+fn DecodePhotoFile(path String, jxl bool, fallback String, incomplete String) Result<NativePicture, PhotoError> {
+    const name = texts.NewCText(path)
+    var size = num.NewInts(2)
+    const icc = num.NewOctets(0)
+    const problem = num.NewOctets(0)
+    var handle u64 = 0
+    // SAFETY: the name, the two sizes and the runs are alive for the call.
+    unsafe {
+        handle = nativePhotoDecode(name.Pointer(), flag(jxl), size.MutableData(), icc.Handle(), problem.Handle())
+    }
+    const data = num.ClaimFloats(handle) else {
+        const reason = OctetsText(problem, 0, problem.Len())
+        return .Err(.Invalid(if reason == "" { text.Copy(fallback) } else { reason }))
+    }
+    if data.Len() < size.At(0) * size.At(1) * 4 return .Err(.Invalid(text.Copy(incomplete)))
+    .Ok(NativePicture { Image = imaging.FloatImageFromData(size.At(0), size.At(1), $data) Icc = icc Bits = 0 Real = true })
+}

@@ -1,0 +1,128 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import texts
+
+extern c fn librawAvailable() i32 as photos_libraw_available
+extern c fn librawVersion() u64 as photos_libraw_version
+extern c fn librawDecode(
+    path *const u8,
+    demosaic i32,
+    size *i32,
+    factors *f32,
+    maker u64,
+    model u64,
+    error u64
+) u64 as photos_libraw_decode
+
+/// Tells whether the LibRaw library is on the system.
+fn LibRawAvailable() bool {
+    librawAvailable() != 0
+}
+
+/// Returns the version of LibRaw, or an empty text.
+fn LibRawVersion() String {
+    if !LibRawAvailable() return ""
+    match num.ClaimOctets(librawVersion()) {
+        Some(found): OctetsText(found, 0, found.Len())
+        None: ""
+    }
+}
+
+fn runText(run num.Octets) String {
+    OctetsText(run, 0, run.Len())
+}
+
+/// Decodes a camera raw file with LibRaw.
+fn DecodeLibRaw(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    if !LibRawAvailable() return .Err(.Unsupported(gio.Gettext("Opening RAW files requires LibRaw")))
+    const name = texts.NewCText(path)
+    var factors = num.NewFloats(20)
+    const maker = num.NewOctets(0)
+    const model = num.NewOctets(0)
+    const problem = num.NewOctets(0)
+    var size = num.NewInts(2)
+    const method = if maxSide > 0 && maxSide <= 2048 { 0 } else { 3 }
+    var handle u64 = 0
+    // SAFETY: the path, the two sizes, the twenty factors and the three runs outlive the call.
+    unsafe {
+        handle = librawDecode(name.Pointer(), method, size.MutableData(), factors.MutableData(), maker.Handle(), model.Handle(), problem.Handle())
+    }
+    const pixels = num.ClaimFloats(handle) else {
+        return .Err(.Failed(Printf1(gio.Gettext("Cannot decode this RAW file: %s"), runText(problem))))
+    }
+    const fullWidth = size.At(0)
+    const fullHeight = size.At(1)
+    var camera = imaging.FloatImageFromData(fullWidth, fullHeight, $pixels)
+    if maxSide > 0 { camera = camera.ScaledToFit(maxSide) }
+    var raw = NewDngRawData($camera)
+    raw.Decoder = "libraw"
+    const make = gio.StrStrip(runText(maker))
+    const kind = gio.StrStrip(runText(model))
+    raw.CameraModel = gio.StrStrip(make + " " + kind)
+    FillLibRawColor(&raw, factors)
+    const working = DevelopRaw(raw, raw.AsShotMultipliers, "reconstruct")
+    var photo = NewDecodedPhoto($working)
+    photo.Raw = .Some(raw)
+    photo.Format = Extension(gio.PathBasename(path))
+    photo.FullWidth = fullWidth
+    photo.FullHeight = fullHeight
+    photo.Meta = ReadMetadata(path)
+    if photo.Meta.Make == "" { photo.Meta.Make = make }
+    if photo.Meta.Model == "" { photo.Meta.Model = kind }
+    photo.Meta.Width = fullWidth
+    photo.Meta.Height = fullHeight
+    photo.Meta.Orientation = 1
+    .Ok(photo)
+}
+
+fn positiveOr(value f64, fallback f64) f64 {
+    if value > 0.0 return value
+    fallback
+}
+
+/// Fills the colours of a raw photo from the factors LibRaw gives: four as
+/// shot multipliers, four daylight ones and the three by four matrix to RGB.
+fn FillLibRawColor(&raw RawData, factors num.Floats) void {
+    var toRgb = num.NewNumbers()
+    var valid = false
+    var i = 0
+    while i < 9 {
+        const value = factors.At(8 + (i / 3) * 4 + i % 3)
+        toRgb.Push(value)
+        if value != 0.0 && i / 3 != i % 3 { valid = true }
+        i += 1
+    }
+    const pr = positiveOr(factors.At(4), 1.0)
+    const pg = positiveOr(factors.At(5), 1.0)
+    const pb = positiveOr(factors.At(6), 1.0)
+    const srgb = imaging.Rec709()
+    var toXyz = srgb.ToXyz()
+    if valid {
+        toXyz = imaging.Matrix3Multiply(srgb.ToXyz(), imaging.Matrix3Multiply(toRgb, diagonal(pr / pg, 1.0, pb / pg)))
+    }
+    raw.ColorMatrix1 = imaging.Matrix3Invert(toXyz)
+    raw.Temperature1 = 6504.0
+    raw.XyzToCamera = raw.ColorMatrix1.Copy()
+    setCameraToXyz(&raw)
+    const cr = factors.At(0)
+    const cg = factors.At(1)
+    const cb = factors.At(2)
+    raw.AsShotMultipliers = Multipliers { R = pr / pg G = 1.0 B = pb / pg }
+    if cr > 0.0 && cg > 0.0 && cb > 0.0 { raw.AsShotMultipliers = Multipliers { R = cr / cg G = 1.0 B = cb / cg } }
+    setAsShotWhite(&raw)
+}
+
+fn setCameraToXyz(&raw RawData) void {
+    const inverse = imaging.Matrix3Invert(raw.ColorMatrix1)
+    const white = matrixMul(inverse, 1.0, 1.0, 1.0)
+    if white.At(1) > 0.000000001 { raw.CameraToXyz = scaled(inverse, 1.0 / white.At(1)) }
+}
+
+fn setAsShotWhite(&raw RawData) void {
+    const white = TemperatureFor(raw, raw.AsShotMultipliers)
+    raw.AsShotTemperature = white.Temperature
+    raw.AsShotTint = white.Tint
+}

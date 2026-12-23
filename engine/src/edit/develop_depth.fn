@@ -1,0 +1,83 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+
+fn defocusRows(job planeJob, start i32, end i32) void {
+    const w = job.W
+    const plane = job.Source
+    const soft = job.Target
+    var y = start
+    while y < end {
+        const up = num.MaxInt(0, y - 1) * w
+        const low = num.MinInt(job.H - 1, y + 1) * w
+        const here = y * w
+        var x = 0
+        while x < w {
+            const l = here + num.MaxInt(0, x - 1)
+            const r = here + num.MinInt(w - 1, x + 1)
+            const sharp = num.Hypot(plane.At(r) - plane.At(l), plane.At(low + x) - plane.At(up + x))
+            const blurred = num.Hypot(soft.At(r) - soft.At(l), soft.At(low + x) - soft.At(up + x))
+            if sharp >= 0.02 && blurred >= 0.00001 {
+                const ratio = sharp / blurred
+                if ratio > 1.001 {
+                    job.X.Set(here + x, num.Clamp(1.0 / num.Sqrt(ratio * ratio - 1.0), 0.0, 8.0) / 8.0)
+                    job.Y.Set(here + x, sharp)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Estimates how far each pixel is from the focus, from 0 to 1.
+fn DepthFromDefocus(image imaging.FloatImage) num.Floats {
+    const w = image.Width
+    const h = image.Height
+    const n = image.PixelCount()
+    var plane = Luma(image)
+    var i = 0
+    while i < n {
+        plane.Set(i, imaging.LinearToSrgb(num.Clamp(plane.At(i), 0.0, 1.0)))
+        i += 1
+    }
+    var soft = imaging.GaussianPlane(plane, w, h, 1.0)
+    var sparse = num.NewFloats(n)
+    var confidence = num.NewFloats(n)
+    const job = planeJob { Source = plane.View() Target = soft.View() X = sparse.View() Y = confidence.View() W = w H = h }
+    imaging.Range(h, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { defocusRows(job, start, end) }
+    }, 8)
+    const radius = num.MaxInt(4, num.MinInt(w, h) / 12)
+    i = 0
+    while i < n {
+        sparse.Set(i, sparse.At(i) * confidence.At(i))
+        i += 1
+    }
+    const total = imaging.BoxPlane(sparse, w, h, radius)
+    const weight = imaging.BoxPlane(confidence, w, h, radius)
+    var dense = num.NewFloats(n)
+    i = 0
+    while i < n {
+        const amount = weight.At(i)
+        dense.Set(i, if amount > 0.00001 { total.At(i) / amount } else { 1.0 })
+        i += 1
+    }
+    var refined = imaging.GuidedPlane(plane, dense, w, h, radius / 2 + 1, 0.01)
+    var low = num.MaxReal()
+    var high = 0.0 - num.MaxReal()
+    i = 0
+    while i < n {
+        low = num.Min(low, refined.At(i))
+        high = num.Max(high, refined.At(i))
+        i += 1
+    }
+    const range = num.Max(high - low, 0.00001)
+    i = 0
+    while i < n {
+        refined.Set(i, num.Clamp((refined.At(i) - low) / range, 0.0, 1.0))
+        i += 1
+    }
+    refined
+}

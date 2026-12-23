@@ -1,0 +1,646 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.json as jsons
+import sinty.numeric as num
+import sit.gio as gio
+import std.json as tree
+import std.text
+
+/// The basic adjustments, in the order their values are kept.
+enum Adjustment {
+    Exposure
+    Brightness
+    Contrast
+    Highlights
+    Shadows
+    Saturation
+    Vibrance
+    Warmth
+    Tint
+    Sharpness
+    Vignette
+    Whites
+    Blacks
+    Texture
+    Clarity
+    Dehaze
+}
+
+methods Adjustment {
+    fn Index(self) i32 {
+        match self {
+            Exposure: 0
+            Brightness: 1
+            Contrast: 2
+            Highlights: 3
+            Shadows: 4
+            Saturation: 5
+            Vibrance: 6
+            Warmth: 7
+            Tint: 8
+            Sharpness: 9
+            Vignette: 10
+            Whites: 11
+            Blacks: 12
+            Texture: 13
+            Clarity: 14
+            Dehaze: 15
+        }
+    }
+
+    fn Key(self) String {
+        const keys = adjustmentKeys()
+        text.Copy(keys[slot(self.Index())])
+    }
+
+    fn Label(self) String {
+        const labels = ["Exposure", "Brightness", "Contrast", "Highlights", "Shadows", "Saturation", "Vibrance", "Warmth", "Tint", "Sharpness", "Vignette", "Whites", "Blacks", "Texture", "Clarity", "Dehaze"]
+        gio.Gettext(labels[slot(self.Index())])
+    }
+
+    fn Min(self) f64 {
+        match self {
+            Sharpness: 0.0
+            Exposure: -2.5
+            _: -1.0
+        }
+    }
+
+    fn Max(self) f64 {
+        match self {
+            Exposure: 2.5
+            _: 1.0
+        }
+    }
+}
+
+fn adjustmentKeys() [16]String {
+    ["exposure", "brightness", "contrast", "highlights", "shadows", "saturation", "vibrance", "warmth", "tint", "sharpness", "vignette", "whites", "blacks", "texture", "clarity", "dehaze"]
+}
+
+/// Counts the basic adjustments.
+fn AdjustmentCount() i32 { 16 }
+
+/// Returns a basic adjustment by its place.
+fn AdjustmentAt(index i32) Adjustment {
+    if index == 0 return .Exposure
+    if index == 1 return .Brightness
+    if index == 2 return .Contrast
+    if index == 3 return .Highlights
+    if index == 4 return .Shadows
+    if index == 5 return .Saturation
+    if index == 6 return .Vibrance
+    if index == 7 return .Warmth
+    if index == 8 return .Tint
+    if index == 9 return .Sharpness
+    if index == 10 return .Vignette
+    if index == 11 return .Whites
+    if index == 12 return .Blacks
+    if index == 13 return .Texture
+    if index == 14 return .Clarity
+    .Dehaze
+}
+
+/// Finds a basic adjustment by its key.
+fn AdjustmentFromKey(name String) Option<Adjustment> {
+    var i = 0
+    for known in adjustmentKeys() {
+        if known == name return .Some(AdjustmentAt(i))
+        i += 1
+    }
+    .None
+}
+
+/// The shapes offered for the crop.
+enum AspectPreset {
+    Free
+    Original
+    Square
+    FourThree
+    ThreeTwo
+    SixteenNine
+    FiveFour
+}
+
+methods AspectPreset {
+    fn Label(self) String {
+        match self {
+            Free: gio.Gettext("Free")
+            Original: gio.Gettext("Original")
+            Square: gio.Gettext("Square")
+            FourThree: "4:3"
+            ThreeTwo: "3:2"
+            SixteenNine: "16:9"
+            FiveFour: "5:4"
+        }
+    }
+
+    /// Returns width over height for a photo of a given ratio, 0 when free.
+    fn Ratio(self, imageRatio f64) f64 {
+        const broad = imageRatio >= 1.0
+        match self {
+            Free: 0.0
+            Original: imageRatio
+            Square: 1.0
+            FourThree: if broad { 4.0 / 3.0 } else { 3.0 / 4.0 }
+            ThreeTwo: if broad { 3.0 / 2.0 } else { 2.0 / 3.0 }
+            SixteenNine: if broad { 16.0 / 9.0 } else { 9.0 / 16.0 }
+            FiveFour: if broad { 5.0 / 4.0 } else { 4.0 / 5.0 }
+        }
+    }
+}
+
+/// Counts the crop shapes.
+fn AspectPresetCount() i32 { 7 }
+
+/// Returns a crop shape by its place.
+fn AspectPresetAt(index i32) AspectPreset {
+    if index == 0 return .Free
+    if index == 1 return .Original
+    if index == 2 return .Square
+    if index == 3 return .FourThree
+    if index == 4 return .ThreeTwo
+    if index == 5 return .SixteenNine
+    .FiveFour
+}
+
+/// The edit of a photo at a moment, under a name.
+struct EditSnapshot implements col.Cloner<EditSnapshot> {
+    Name String
+    Time i64
+    ParamsJson String
+
+    fn Restore(self) Option<EditParams> {
+        match ParseEditParams(self.ParamsJson) {
+            Ok(params): .Some(params)
+            Err(error): {
+                discard error
+                .None
+            }
+        }
+    }
+
+    fn Clone(self) EditSnapshot {
+        EditSnapshot { Name = text.Copy(self.Name) Time = self.Time ParamsJson = text.Copy(self.ParamsJson) }
+    }
+}
+
+fn NewEditSnapshot(name String, params EditParams) EditSnapshot {
+    EditSnapshot { Name = text.Copy(name) Time = gio.GetRealTime() / 1000000 ParamsJson = params.ToJson(false) }
+}
+
+/// How far a photo can be straightened, in degrees.
+fn MaxStraighten() f64 { 45.0 }
+
+/// Everything that is done to a photo.
+struct EditParams implements col.Cloner<EditParams> {
+    Values num.Numbers
+    QuarterTurns i32
+    Flip bool
+    Straighten f64
+    CropX f64
+    CropY f64
+    CropW f64
+    CropH f64
+    BlackPoint f64
+    WhitePoint f64
+    Filter String
+    Develop DevelopSettings
+    Locals col.Vec<LocalAdjustment>
+    Spots col.Vec<SpotEdit>
+    Snapshots col.Vec<EditSnapshot>
+    History col.Vec<EditSnapshot>
+
+    fn Get(self, a Adjustment) f64 {
+        self.Values.At(a.Index())
+    }
+
+    fn Set(&self, a Adjustment, value f64) void {
+        self.Values.Set(a.Index(), num.Clamp(value, a.Min(), a.Max()))
+    }
+
+    fn SetCrop(&self, x f64, y f64, w f64, h f64) void {
+        const cw = num.Clamp(w, 0.01, 1.0)
+        const ch = num.Clamp(h, 0.01, 1.0)
+        self.CropX = num.Clamp(x, 0.0, 1.0 - cw)
+        self.CropY = num.Clamp(y, 0.0, 1.0 - ch)
+        self.CropW = cw
+        self.CropH = ch
+    }
+
+    fn Rotate(&self, turns i32) void {
+        self.QuarterTurns = quarter(self.QuarterTurns + turns)
+        var x = self.CropX
+        var y = self.CropY
+        var w = self.CropW
+        var h = self.CropH
+        var i = 0
+        while i < quarter(turns) {
+            const nx = 1.0 - y - h
+            y = x
+            x = nx
+            const side = w
+            w = h
+            h = side
+            i += 1
+        }
+        self.SetCrop(x, y, w, h)
+    }
+
+    fn ToggleFlip(&self) void {
+        self.Flip = !self.Flip
+        self.Straighten = 0.0 - self.Straighten
+        self.SetCrop(1.0 - self.CropX - self.CropW, self.CropY, self.CropW, self.CropH)
+    }
+
+    fn HasCrop(self) bool {
+        const tiny = 0.000001
+        self.CropX > tiny || self.CropY > tiny || self.CropW < 1.0 - tiny || self.CropH < 1.0 - tiny
+    }
+
+    fn HasGeometry(self) bool {
+        self.QuarterTurns != 0 || self.Flip || num.Abs(self.Straighten) > 0.000001 || self.HasCrop() || self.HasTransform()
+    }
+
+    fn HasTransform(self) bool {
+        self.Develop.HasPrefix("transform.") || self.Develop.GetText("upright", "off") != "off" || self.Develop.HasPrefix("lens.")
+    }
+
+    fn HasLocals(self) bool {
+        var has = false
+        self.Locals.Each(fn(index i32, local LocalAdjustment) void capture(&has) {
+            discard index
+            if local.HasEffect() { has = true }
+        })
+        has
+    }
+
+    fn HasColor(self) bool {
+        if self.Filter != "none" return true
+        if self.BlackPoint > 0.000001 || self.WhitePoint < 1.0 - 0.000001 return true
+        var i = 0
+        while i < self.Values.Len() {
+            if num.Abs(self.Values.At(i)) > 0.000001 return true
+            i += 1
+        }
+        !self.Develop.IsDefault() || self.HasLocals() || self.Spots.Len() > 0
+    }
+
+    fn IsIdentity(self) bool {
+        !self.HasGeometry() && !self.HasColor()
+    }
+
+    /// Undoes the colour changes and keeps the geometry.
+    fn ResetColor(&self) void {
+        self.Values = noValues()
+        self.BlackPoint = 0.0
+        self.WhitePoint = 1.0
+        self.Filter = "none"
+        var fresh = NewDevelopSettings()
+        self.Develop.Values.Each(fn(name String, value f64) void capture(&fresh) {
+            if text.StartsWith(name, "transform.") || text.StartsWith(name, "lens.") { fresh.Set(name, value) }
+        })
+        fresh.SetText("upright", self.Develop.GetText("upright", ""))
+        self.Develop = fresh
+        self.Locals.Clear()
+        self.Spots.Clear()
+    }
+
+    /// Copies the edit without its snapshots and history.
+    fn Copy(self) EditParams {
+        var copy = NewEditParams()
+        copy.Assign(self)
+        copy
+    }
+
+    fn Clone(self) EditParams {
+        var copy = NewEditParams()
+        copy.AssignAll(self)
+        copy
+    }
+
+    fn Assign(&self, other EditParams) void {
+        self.Values = other.Values.Copy()
+        self.QuarterTurns = other.QuarterTurns
+        self.Flip = other.Flip
+        self.Straighten = other.Straighten
+        self.CropX = other.CropX
+        self.CropY = other.CropY
+        self.CropW = other.CropW
+        self.CropH = other.CropH
+        self.BlackPoint = other.BlackPoint
+        self.WhitePoint = other.WhitePoint
+        self.Filter = text.Copy(other.Filter)
+        self.Develop = other.Develop.Copy()
+        self.Locals = col.CloneVec(other.Locals)
+        self.Spots = col.CloneVec(other.Spots)
+    }
+
+    fn AssignAll(&self, other EditParams) void {
+        self.Assign(other)
+        self.Snapshots = col.CloneVec(other.Snapshots)
+        self.History = col.CloneVec(other.History)
+    }
+
+    fn localsJson(self) String {
+        var out = jsons.NewWriter(false)
+        out.BeginArray()
+        writeLocals(&out, self.Locals)
+        writeSpots(&out, self.Spots)
+        out.EndArray()
+        out.Text()
+    }
+
+    fn Equals(self, other EditParams) bool {
+        var i = 0
+        while i < self.Values.Len() {
+            if !near(self.Values.At(i), other.Values.At(i)) return false
+            i += 1
+        }
+        self.QuarterTurns == other.QuarterTurns && self.Flip == other.Flip && near(self.Straighten, other.Straighten) &&
+            near(self.CropX, other.CropX) && near(self.CropY, other.CropY) && near(self.CropW, other.CropW) && near(self.CropH, other.CropH) &&
+            near(self.BlackPoint, other.BlackPoint) && near(self.WhitePoint, other.WhitePoint) && self.Filter == other.Filter &&
+            self.Develop.Equals(other.Develop) && self.Locals.Len() == other.Locals.Len() && self.Spots.Len() == other.Spots.Len() &&
+            self.localsJson() == other.localsJson()
+    }
+
+    /// Writes the edit as JSON, with snapshots and history when asked.
+    fn ToJson(self, withStore bool) String {
+        var out = jsons.NewWriter(true)
+        out.BeginObject()
+        writeInt(&out, "version", formatVersion())
+        writeInt(&out, "rotation", wide(self.QuarterTurns * 90))
+        writeFlag(&out, "flip", self.Flip)
+        writeReal(&out, "straighten", self.Straighten)
+        out.SetMemberName("crop")
+        out.BeginArray()
+        out.AddDoubleValue(self.CropX)
+        out.AddDoubleValue(self.CropY)
+        out.AddDoubleValue(self.CropW)
+        out.AddDoubleValue(self.CropH)
+        out.EndArray()
+        out.SetMemberName("levels")
+        out.BeginArray()
+        out.AddDoubleValue(self.BlackPoint)
+        out.AddDoubleValue(self.WhitePoint)
+        out.EndArray()
+        writeText(&out, "filter", self.Filter)
+        out.SetMemberName("adjust")
+        out.BeginObject()
+        var i = 0
+        for name in adjustmentKeys() {
+            if num.Abs(self.Values.At(i)) >= 0.000000001 { writeReal(&out, name, self.Values.At(i)) }
+            i += 1
+        }
+        out.EndObject()
+        if !self.Develop.IsDefault() {
+            out.SetMemberName("develop")
+            self.Develop.Write(&out)
+        }
+        if self.Locals.Len() > 0 {
+            out.SetMemberName("locals")
+            out.BeginArray()
+            writeLocals(&out, self.Locals)
+            out.EndArray()
+        }
+        if self.Spots.Len() > 0 {
+            out.SetMemberName("spots")
+            out.BeginArray()
+            writeSpots(&out, self.Spots)
+            out.EndArray()
+        }
+        if withStore {
+            writeSnapshots(&out, "snapshots", self.Snapshots)
+            writeSnapshots(&out, "history", self.History)
+        }
+        out.EndObject()
+        out.Text()
+    }
+}
+
+fn formatVersion() i64 { 2 }
+
+fn near(a f64, b f64) bool {
+    num.Abs(a - b) < 0.000000001
+}
+
+fn quarter(turns i32) i32 {
+    ((turns % 4) + 4) % 4
+}
+
+fn noValues() num.Numbers {
+    var values = num.NewNumbers()
+    var i = 0
+    while i < AdjustmentCount() {
+        values.Push(0.0)
+        i += 1
+    }
+    values
+}
+
+fn writeLocals(&out jsons.Writer, list col.Vec<LocalAdjustment>) void {
+    list.Each(fn(index i32, local LocalAdjustment) void capture(&out) {
+        discard index
+        local.Write(&out)
+    })
+}
+
+fn writeSpots(&out jsons.Writer, list col.Vec<SpotEdit>) void {
+    list.Each(fn(index i32, spot SpotEdit) void capture(&out) {
+        discard index
+        spot.Write(&out)
+    })
+}
+
+fn writeSnapshots(&out jsons.Writer, name String, list col.Vec<EditSnapshot>) void {
+    if list.Len() == 0 return
+    out.SetMemberName(name)
+    out.BeginArray()
+    list.Each(fn(index i32, snapshot EditSnapshot) void capture(&out) {
+        discard index
+        out.BeginObject()
+        writeText(&out, "name", snapshot.Name)
+        writeInt(&out, "time", snapshot.Time)
+        writeText(&out, "params", snapshot.ParamsJson)
+        out.EndObject()
+    })
+    out.EndArray()
+}
+
+fn takeSnapshots(&object tree.Object, name String) col.Vec<EditSnapshot> {
+    var list = col.NewVec<EditSnapshot>()
+    eachObject(&object, name, fn($member own tree.Object) void capture(&list) {
+        var rest = member
+        list.Push(EditSnapshot {
+            Name = jsons.TakeText(&rest, "name", "")
+            Time = jsons.TakeInt(&rest, "time", 0)
+            ParamsJson = jsons.TakeText(&rest, "params", "")
+        })
+    })
+    list
+}
+
+/// Makes an edit that changes nothing.
+fn NewEditParams() EditParams {
+    EditParams {
+        Values = noValues()
+        QuarterTurns = 0
+        Flip = false
+        Straighten = 0.0
+        CropX = 0.0
+        CropY = 0.0
+        CropW = 1.0
+        CropH = 1.0
+        BlackPoint = 0.0
+        WhitePoint = 1.0
+        Filter = "none"
+        Develop = NewDevelopSettings()
+        Locals = col.NewVec<LocalAdjustment>()
+        Spots = col.NewVec<SpotEdit>()
+        Snapshots = col.NewVec<EditSnapshot>()
+        History = col.NewVec<EditSnapshot>()
+    }
+}
+
+/// Reads a JSON text whose root is an object.
+fn parseObject(source String) Option<own tree.Object> {
+    const value = tree.Parse(source) else error {
+        discard error
+        return .None
+    }
+    match value {
+        Object(found): .Some(found)
+        _: .None
+    }
+}
+
+/// Reads an edit written by ToJson, also by an older version.
+fn ParseEditParams(source String) Result<EditParams, PhotoError> {
+    const root = parseObject(source) else { return .Err(.Invalid("Not an edit file")) }
+    var o = root
+    if jsons.TakeInt(&o, "version", 0) > formatVersion() {
+        return .Err(.Unsupported("Edit file is from a newer version"))
+    }
+    var p = NewEditParams()
+    p.QuarterTurns = quarter(num.IntOf((jsons.TakeInt(&o, "rotation", 0) / 90) % 4))
+    p.Flip = jsons.TakeBool(&o, "flip", false)
+    p.Straighten = num.Clamp(takeReal(&o, "straighten", 0.0), 0.0 - MaxStraighten(), MaxStraighten())
+    match jsons.TakeArray(&o, "crop") {
+        Some(found): {
+            const crop = readReals($found)
+            if crop.Len() == 4 { p.SetCrop(crop.At(0), crop.At(1), crop.At(2), crop.At(3)) }
+        }
+        None: {}
+    }
+    match jsons.TakeArray(&o, "levels") {
+        Some(found): {
+            const levels = readReals($found)
+            if levels.Len() == 2 {
+                p.BlackPoint = num.Clamp(levels.At(0), 0.0, 0.9)
+                p.WhitePoint = num.Clamp(levels.At(1), p.BlackPoint + 0.05, 1.0)
+            }
+        }
+        None: {}
+    }
+    const filter = jsons.TakeText(&o, "filter", "none")
+    match FindFilterPreset(filter) {
+        Some(found): { p.Filter = text.Copy(found.Id) }
+        None: {}
+    }
+    const adjust = takeRealMap(&o, "adjust")
+    adjust.Each(fn(name String, value f64) void capture(&p) {
+        match AdjustmentFromKey(name) {
+            Some(a): { p.Set(a, value) }
+            None: {}
+        }
+    })
+    match jsons.TakeObject(&o, "develop") {
+        Some(found): { p.Develop = ReadDevelopSettings($found) }
+        None: {}
+    }
+    eachObject(&o, "locals", fn($member own tree.Object) void capture(&p) { p.Locals.Push(readLocal($member)) })
+    eachObject(&o, "spots", fn($member own tree.Object) void capture(&p) { p.Spots.Push(readSpot($member)) })
+    p.Snapshots = takeSnapshots(&o, "snapshots")
+    p.History = takeSnapshots(&o, "history")
+    .Ok(p)
+}
+
+/// What a filter does with colour.
+enum FilterMode {
+    Color
+    Mono
+    Sepia
+}
+
+/// A ready made look: a colour mode and offsets of the adjustments.
+struct FilterPreset {
+    Id String
+    Name String
+    Mode FilterMode
+    Offsets num.Numbers
+
+    fn offset(&self, a Adjustment, value f64) void {
+        self.Offsets.Set(a.Index(), value)
+    }
+}
+
+/// Counts the filters.
+fn FilterPresetCount() i32 { 9 }
+
+fn filterIds() [9]String {
+    ["none", "vivid", "warm", "cool", "fade", "dramatic", "mono", "noir", "sepia"]
+}
+
+/// Returns a filter by its place.
+fn FilterPresetAt(index i32) FilterPreset {
+    const ids = filterIds()
+    const names = ["Original", "Vivid", "Warm", "Cool", "Fade", "Dramatic", "Mono", "Noir", "Sepia"]
+    var f = FilterPreset {
+        Id = text.Copy(ids[slot(index)])
+        Name = gio.Gettext(names[slot(index)])
+        Mode = .Color
+        Offsets = noValues()
+    }
+    if index == 1 {
+        f.offset(.Saturation, 0.25)
+        f.offset(.Contrast, 0.15)
+        f.offset(.Vibrance, 0.2)
+    }
+    if index == 2 {
+        f.offset(.Warmth, 0.45)
+        f.offset(.Vibrance, 0.1)
+    }
+    if index == 3 {
+        f.offset(.Warmth, -0.45)
+        f.offset(.Contrast, 0.05)
+    }
+    if index == 4 {
+        f.offset(.Contrast, -0.3)
+        f.offset(.Brightness, 0.12)
+        f.offset(.Saturation, -0.25)
+    }
+    if index == 5 {
+        f.offset(.Contrast, 0.35)
+        f.offset(.Highlights, -0.3)
+        f.offset(.Shadows, -0.2)
+        f.offset(.Vignette, 0.4)
+    }
+    if index == 6 || index == 7 { f.Mode = .Mono }
+    if index == 7 {
+        f.offset(.Contrast, 0.45)
+        f.offset(.Vignette, 0.3)
+    }
+    if index == 8 { f.Mode = .Sepia }
+    f
+}
+
+/// Finds a filter by its id.
+fn FindFilterPreset(id String) Option<FilterPreset> {
+    var i = 0
+    for known in filterIds() {
+        if known == id return .Some(FilterPresetAt(i))
+        i += 1
+    }
+    .None
+}

@@ -1,0 +1,26 @@
+format foundation.package/v1
+name photos.engine
+version 0.1.0
+language 1
+fcs standard
+target linux
+source src
+test_source tests
+dependency sinty.numeric 0.1.4 path ../../libsinty-own/repo/numeric
+dependency sinty.imaging 0.1.2 path ../../libsinty-own/repo/imaging
+dependency sinty.json 0.1.4 path ../../libsinty-own/repo/json
+dependency sinty.xmldoc 0.1.0 path ../../libsinty-own/repo/xmldoc
+dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
+dependency sinty.collections ^0.1.0 registry foundation
+dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit
+dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
+dependency texts ^0.1.15 registry foundation
+native_source native/support.c target linux
+native_source native/libraw_shim.c target linux
+native_source native/output_codecs.c target linux
+native_link z target linux
+native_link webp target linux
+native_link webpmux target linux
+native_link tiff target linux
+native_link m target linux
+foreign c photos-engine 0.1.0 path native abi c/v1

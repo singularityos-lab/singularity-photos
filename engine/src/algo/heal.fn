@@ -1,0 +1,894 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+fn patchRadius() i32 { 3 }
+
+/// Part of an image and how strongly each of its pixels is changed.
+struct maskBox {
+    Box PixelRect
+    Data num.Floats
+}
+
+fn spotWeight(d f64, r f64, feather f64) f64 {
+    const inner = r * (1.0 - num.Clamp(feather, 0.0, 1.0))
+    if d <= inner return 1.0
+    if d >= r return 0.0
+    const t = 1.0 - (d - inner) / num.Max(r - inner, 0.000001)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn spotMask(spot SpotEdit, iw i32, ih i32) maskBox {
+    const r = num.Max(1.0, spot.Radius * num.Real(num.MaxInt(iw, ih)))
+    const cx = spot.X * num.Real(iw)
+    const cy = spot.Y * num.Real(ih)
+    const x0 = num.ClampInt(num.FloorInt(cx - r - 1.0), 0, iw - 1)
+    const y0 = num.ClampInt(num.FloorInt(cy - r - 1.0), 0, ih - 1)
+    const x1 = num.ClampInt(num.CeilInt(cx + r + 1.0), x0 + 1, iw)
+    const y1 = num.ClampInt(num.CeilInt(cy + r + 1.0), y0 + 1, ih)
+    const box = PixelRect { X = x0 Y = y0 W = x1 - x0 H = y1 - y0 }
+    var data = num.NewFloats(box.W * box.H)
+    const opacity = num.Clamp(spot.Opacity, 0.0, 1.0)
+    var y = 0
+    while y < box.H {
+        var x = 0
+        while x < box.W {
+            const d = num.Hypot(num.Real(box.X + x) + 0.5 - cx, num.Real(box.Y + y) + 0.5 - cy)
+            data.Set(y * box.W + x, spotWeight(d, r, spot.Feather) * opacity)
+            x += 1
+        }
+        y += 1
+    }
+    maskBox { Box = box Data = data }
+}
+
+/// Finds the rectangle around the marked pixels of a mask.
+fn MaskBounds(mask num.Floats, w i32, h i32) Option<PixelRect> {
+    var x0 = w
+    var y0 = h
+    var x1 = -1
+    var y1 = -1
+    var y = 0
+    while y < h {
+        var x = 0
+        while x < w {
+            if mask.At(y * w + x) > 0.001 {
+                x0 = num.MinInt(x0, x)
+                x1 = num.MaxInt(x1, x)
+                y0 = num.MinInt(y0, y)
+                y1 = num.MaxInt(y1, y)
+            }
+            x += 1
+        }
+        y += 1
+    }
+    if x1 < 0 return .None
+    .Some(PixelRect { X = x0 Y = y0 W = x1 - x0 + 1 H = y1 - y0 + 1 })
+}
+
+fn cropMask(mask num.Floats, w i32, box PixelRect) maskBox {
+    var data = num.NewFloats(box.W * box.H)
+    var y = 0
+    while y < box.H {
+        data.CopyFrom(y * box.W, mask, (box.Y + y) * w + box.X, box.W)
+        y += 1
+    }
+    maskBox { Box = box Data = data }
+}
+
+/// Fills the unknown places of a grid as a sheet stretched over the known
+/// ones would.
+fn Membrane(&values num.Floats, channels i32, unknown num.Ints, w i32, h i32) void {
+    var amount = 0
+    var i = 0
+    while i < unknown.Len() {
+        if unknown.At(i) != 0 { amount += 1 }
+        i += 1
+    }
+    if amount == 0 return
+    if w >= 24 && h >= 24 && amount > 256 && coarseMembrane(&values, channels, unknown, w, h) {
+        relax(&values, channels, unknown, w, h, 60)
+        return
+    }
+    var c = 0
+    while c < channels {
+        var total = 0.0
+        i = 0
+        while i < w * h {
+            if unknown.At(i) == 0 { total += values.At(i * channels + c) }
+            i += 1
+        }
+        const known = w * h - amount
+        const mean = if known > 0 { total / num.Real(known) } else { 0.0 }
+        i = 0
+        while i < w * h {
+            if unknown.At(i) != 0 { values.Set(i * channels + c, mean) }
+            i += 1
+        }
+        c += 1
+    }
+    relax(&values, channels, unknown, w, h, num.MaxInt(80, num.MinInt(3000, 3 * num.MaxInt(w, h))))
+}
+
+fn coarseMembrane(&values num.Floats, channels i32, unknown num.Ints, w i32, h i32) bool {
+    const cw = (w + 1) / 2
+    const ch = (h + 1) / 2
+    var small = num.NewFloats(cw * ch * channels)
+    var holes = num.NewInts(cw * ch)
+    var bordered = false
+    var i = 0
+    while i < cw * ch {
+        const x = i % cw
+        const y = i / cw
+        var known = 0
+        var k = 0
+        while k < 4 {
+            const f = num.MinInt(y * 2 + k / 2, h - 1) * w + num.MinInt(x * 2 + k % 2, w - 1)
+            if unknown.At(f) == 0 {
+                known += 1
+                var c = 0
+                while c < channels {
+                    small.Set(i * channels + c, small.At(i * channels + c) + values.At(f * channels + c))
+                    c += 1
+                }
+            }
+            k += 1
+        }
+        var c = 0
+        while known > 0 && c < channels {
+            small.Set(i * channels + c, small.At(i * channels + c) / num.Real(known))
+            c += 1
+        }
+        if known < 4 { holes.Set(i, 1) } else { bordered = true }
+        i += 1
+    }
+    if !bordered return false
+    Membrane(&small, channels, holes, cw, ch)
+    raiseUnknown(&values, small, channels, unknown, w, h)
+    true
+}
+
+/// Sets the unknown places of a grid from one of half its size.
+fn raiseUnknown(&values num.Floats, small num.Floats, channels i32, unknown num.Ints, w i32, h i32) void {
+    const cw = (w + 1) / 2
+    const ch = (h + 1) / 2
+    var i = 0
+    while i < w * h {
+        if unknown.At(i) != 0 {
+            const fx = num.Clamp((num.Real(i % w) + 0.5) / 2.0 - 0.5, 0.0, num.Real(cw - 1))
+            const fy = num.Clamp((num.Real(i / w) + 0.5) / 2.0 - 0.5, 0.0, num.Real(ch - 1))
+            const x0 = num.Int(fx)
+            const y0 = num.Int(fy)
+            const x1 = num.MinInt(x0 + 1, cw - 1)
+            const y1 = num.MinInt(y0 + 1, ch - 1)
+            const tx = fx - num.Real(x0)
+            const ty = fy - num.Real(y0)
+            var c = 0
+            while c < channels {
+                const top = small.At((y0 * cw + x0) * channels + c) * (1.0 - tx) + small.At((y0 * cw + x1) * channels + c) * tx
+                const low = small.At((y1 * cw + x0) * channels + c) * (1.0 - tx) + small.At((y1 * cw + x1) * channels + c) * tx
+                values.Set(i * channels + c, top * (1.0 - ty) + low * ty)
+                c += 1
+            }
+        }
+        i += 1
+    }
+}
+
+struct relaxGrid {
+    Values num.FloatsView
+    Channels i32
+    W i32
+    H i32
+}
+
+fn relaxCell(grid relaxGrid, x i32, y i32) f64 {
+    const i = y * grid.W + x
+    var change = 0.0
+    var c = 0
+    while c < grid.Channels {
+        var total = 0.0
+        var amount = 0.0
+        if x > 0 {
+            total += grid.Values.At((i - 1) * grid.Channels + c)
+            amount += 1.0
+        }
+        if x < grid.W - 1 {
+            total += grid.Values.At((i + 1) * grid.Channels + c)
+            amount += 1.0
+        }
+        if y > 0 {
+            total += grid.Values.At((i - grid.W) * grid.Channels + c)
+            amount += 1.0
+        }
+        if y < grid.H - 1 {
+            total += grid.Values.At((i + grid.W) * grid.Channels + c)
+            amount += 1.0
+        }
+        if amount > 0.0 {
+            const old = grid.Values.At(i * grid.Channels + c)
+            const step = 1.85 * (total / amount - old)
+            change = num.Max(change, num.Abs(step))
+            grid.Values.Set(i * grid.Channels + c, old + step)
+        }
+        c += 1
+    }
+    change
+}
+
+fn relax(&values num.Floats, channels i32, unknown num.Ints, w i32, h i32, rounds i32) void {
+    const grid = relaxGrid { Values = values.View() Channels = channels W = w H = h }
+    var round = 0
+    while round < rounds {
+        var change = 0.0
+        var color = 0
+        while color < 2 {
+            var y = 0
+            while y < h {
+                var x = (y + color) & 1
+                while x < w {
+                    if unknown.At(y * w + x) != 0 { change = num.Max(change, relaxCell(grid, x, y)) }
+                    x += 2
+                }
+                y += 1
+            }
+            color += 1
+        }
+        if change < 0.00001 return
+        round += 1
+    }
+}
+
+fn encodedAt(image imaging.FloatImage, x i32, y i32) imaging.Rgba {
+    const p = image.Pixel(x, y)
+    imaging.Rgba { R = imaging.LinearToSrgb(p.R) G = imaging.LinearToSrgb(p.G) B = imaging.LinearToSrgb(p.B) A = p.A }
+}
+
+fn healBox(&image imaging.FloatImage, source imaging.FloatImage, mask maskBox, by Shift) void {
+    const b = mask.Box
+    const bx = num.MaxInt(0, b.X - 2)
+    const top = num.MaxInt(0, b.Y - 2)
+    const w = num.MinInt(image.Width, b.X + b.W + 2) - bx
+    const h = num.MinInt(image.Height, b.Y + b.H + 2) - top
+    var values = num.NewFloats(w * h * 3)
+    var unknown = num.NewInts(w * h)
+    var soft = num.NewFloats(w * h)
+    var i = 0
+    while i < w * h {
+        const ix = bx + i % w
+        const iy = top + i / w
+        const mx = ix - b.X
+        const my = iy - b.Y
+        const inside = mx >= 0 && my >= 0 && mx < b.W && my < b.H
+        const weight = if inside { mask.Data.At(my * b.W + mx) } else { 0.0 }
+        soft.Set(i, weight)
+        if weight > 0.001 { unknown.Set(i, 1) }
+        const here = encodedAt(image, ix, iy)
+        const there = encodedAt(source, ix + by.X, iy + by.Y)
+        values.Set(i * 3, here.R - there.R)
+        values.Set(i * 3 + 1, here.G - there.G)
+        values.Set(i * 3 + 2, here.B - there.B)
+        i += 1
+    }
+    Membrane(&values, 3, unknown, w, h)
+    i = 0
+    while i < w * h {
+        const weight = soft.At(i)
+        if weight > 0.001 {
+            const ix = bx + i % w
+            const iy = top + i / w
+            const there = encodedAt(source, ix + by.X, iy + by.Y)
+            const e = liftNegative(there.R + values.At(i * 3), there.G + values.At(i * 3 + 1), there.B + values.At(i * 3 + 2))
+            const old = image.Pixel(ix, iy)
+            image.SetPixel(ix, iy, imaging.Rgba {
+                R = old.R * (1.0 - weight) + imaging.SrgbToLinear(e.R) * weight
+                G = old.G * (1.0 - weight) + imaging.SrgbToLinear(e.G) * weight
+                B = old.B * (1.0 - weight) + imaging.SrgbToLinear(e.B) * weight
+                A = old.A
+            })
+        }
+        i += 1
+    }
+}
+
+/// Moves a colour towards its mean until no part is below zero.
+fn liftNegative(r f64, g f64, b f64) imaging.Rgba {
+    const low = min3(r, g, b)
+    if low >= 0.0 return imaging.Rgba { R = r G = g B = b A = 1.0 }
+    const mean = num.Max(0.0, (r + g + b) / 3.0)
+    const t = if mean > low { num.Clamp((0.0 - low) / (mean - low), 0.0, 1.0) } else { 1.0 }
+    imaging.Rgba {
+        R = num.Max(0.0, r + t * (mean - r))
+        G = num.Max(0.0, g + t * (mean - g))
+        B = num.Max(0.0, b + t * (mean - b))
+        A = 1.0
+    }
+}
+
+fn cloneBox(&target imaging.FloatImage, source imaging.FloatImage, mask maskBox, by Shift) void {
+    var i = 0
+    while i < mask.Data.Len() {
+        const weight = mask.Data.At(i)
+        if weight > 0.0 {
+            const x = mask.Box.X + i % mask.Box.W
+            const y = mask.Box.Y + i / mask.Box.W
+            target.SetPixel(x, y, mixed(target.Pixel(x, y), source.Pixel(x + by.X, y + by.Y), weight))
+        }
+        i += 1
+    }
+}
+
+fn mixed(a imaging.Rgba, b imaging.Rgba, weight f64) imaging.Rgba {
+    const rest = 1.0 - weight
+    imaging.Rgba {
+        R = a.R * rest + b.R * weight
+        G = a.G * rest + b.G * weight
+        B = a.B * rest + b.B * weight
+        A = a.A * rest + b.A * weight
+    }
+}
+
+fn ringPlace(centre Place, r f64, k i32) Place {
+    const angle = 2.0 * num.Pi() * num.Real(k % 48) / 48.0
+    const reach = r * if k < 48 { 1.15 } else { 1.45 }
+    Place { X = centre.X + num.Cos(angle) * reach Y = centre.Y + num.Sin(angle) * reach }
+}
+
+fn encodedSample(image imaging.FloatImage, place Place) imaging.Rgba {
+    const p = image.Sample(place.X, place.Y)
+    imaging.Rgba { R = imaging.LinearToSrgb(p.R) G = imaging.LinearToSrgb(p.G) B = imaging.LinearToSrgb(p.B) A = p.A }
+}
+
+fn sourceScore(image imaging.FloatImage, ring num.Numbers, place Place, r f64) f64 {
+    var score = 0.0
+    var k = 0
+    while k < 96 {
+        const p = encodedSample(image, ringPlace(place, r, k))
+        const d0 = p.R - ring.At(k * 3)
+        const d1 = p.G - ring.At(k * 3 + 1)
+        const d2 = p.B - ring.At(k * 3 + 2)
+        score += d0 * d0 + d1 * d1 + d2 * d2
+        k += 1
+    }
+    const middle = encodedSample(image, place)
+    var interior = 0.0
+    k = 0
+    while k < 12 {
+        const angle = 2.0 * num.Pi() * num.Real(k) / 12.0
+        const p = encodedSample(image, Place { X = place.X + num.Cos(angle) * r * 0.6 Y = place.Y + num.Sin(angle) * r * 0.6 })
+        const d = p.R - middle.R + p.G - middle.G
+        interior += d * d
+        k += 1
+    }
+    score / 96.0 + interior / 12.0 * 0.5
+}
+
+/// Picks the place around a spot that hides it best.
+fn FindSpotSource(image imaging.FloatImage, &spot SpotEdit) void {
+    const iw = num.Real(image.Width)
+    const ih = num.Real(image.Height)
+    const r = num.Max(1.0, spot.Radius * num.Max(iw, ih))
+    const centre = Place { X = spot.X * iw Y = spot.Y * ih }
+    var ring = num.NewNumbers()
+    var k = 0
+    while k < 96 {
+        const p = encodedSample(image, ringPlace(centre, r, k))
+        ring.Push(p.R)
+        ring.Push(p.G)
+        ring.Push(p.B)
+        k += 1
+    }
+    var best = num.MaxReal()
+    var found = Place { X = centre.X + 2.5 * r Y = centre.Y }
+    for factor in [2.2, 3.0, 4.0, 5.5] {
+        var a = 0
+        while a < 32 {
+            const angle = 2.0 * num.Pi() * num.Real(a) / 32.0
+            const place = Place { X = centre.X + num.Cos(angle) * r * factor Y = centre.Y + num.Sin(angle) * r * factor }
+            const reach = r * 1.5
+            if place.X >= reach && place.Y >= reach && place.X + reach <= iw && place.Y + reach <= ih {
+                const score = sourceScore(image, ring, place, r) + 0.0005 * factor
+                if score < best {
+                    best = score
+                    found = place
+                }
+            }
+            a += 1
+        }
+    }
+    spot.SourceX = num.Clamp(found.X / iw, 0.0, 1.0)
+    spot.SourceY = num.Clamp(found.Y / ih, 0.0, 1.0)
+}
+
+/// Repairs one spot of an image, choosing its source when it has none.
+fn RepairSpot(&image imaging.FloatImage, &spot SpotEdit) void {
+    if spot.AutoSource && num.Abs(spot.SourceX - spot.X) < 0.000000001 && num.Abs(spot.SourceY - spot.Y) < 0.000000001 {
+        FindSpotSource(image, &spot)
+    }
+    const mask = spotMask(spot, image.Width, image.Height)
+    const by = Shift {
+        X = num.RoundInt((spot.SourceX - spot.X) * num.Real(image.Width))
+        Y = num.RoundInt((spot.SourceY - spot.Y) * num.Real(image.Height))
+    }
+    if spot.Mode == "fill" {
+        var full = num.NewFloats(image.PixelCount())
+        var y = 0
+        while y < mask.Box.H {
+            full.CopyFrom((mask.Box.Y + y) * image.Width + mask.Box.X, mask.Data, y * mask.Box.W, mask.Box.W)
+            y += 1
+        }
+        FillRegion(&image, full)
+        return
+    }
+    const source = image.Copy()
+    if spot.Mode == "clone" {
+        cloneBox(&image, source, mask, by)
+        return
+    }
+    healBox(&image, source, mask, by)
+}
+
+/// Copies the marked pixels from somewhere else in a source.
+fn CloneRegion(&target imaging.FloatImage, source imaging.FloatImage, mask num.Floats, by Shift) void {
+    const box = MaskBounds(mask, target.Width, target.Height) else { return }
+    const marks = cropMask(mask, target.Width, box)
+    cloneBox(&target, source, marks, by)
+}
+
+/// Repairs the marked pixels with the texture found elsewhere, blended in.
+fn HealRegion(&image imaging.FloatImage, mask num.Floats, by Shift) void {
+    const box = MaskBounds(mask, image.Width, image.Height) else { return }
+    const source = image.Copy()
+    const marks = cropMask(mask, image.Width, box)
+    healBox(&image, source, marks, by)
+}
+
+/// A photo with a hole, at one of its sizes.
+struct fillLevel {
+    W i32
+    H i32
+    Px num.Floats
+    Hole num.Ints
+    Valid num.Ints
+    Choices num.Ints
+
+    fn Share(self) fillLevel {
+        fillLevel { W = self.W H = self.H Px = self.Px.Share() Hole = self.Hole.Share() Valid = self.Valid.Share() Choices = self.Choices.Share() }
+    }
+
+    fn Size(self) i32 { self.W * self.H }
+}
+
+fn makeLevel(w i32, h i32, px num.Floats, hole num.Ints) fillLevel {
+    const wide = w + 1
+    var sums = num.NewInts(wide * (h + 1))
+    var y = 0
+    while y < h {
+        var row = 0
+        var x = 0
+        while x < w {
+            row += hole.At(y * w + x)
+            sums.Set((y + 1) * wide + x + 1, sums.At(y * wide + x + 1) + row)
+            x += 1
+        }
+        y += 1
+    }
+    var valid = num.NewInts(w * h)
+    var amount = 0
+    const pr = patchRadius()
+    y = pr
+    while y < h - pr {
+        var x = pr
+        while x < w - pr {
+            const low = (y + pr + 1) * wide
+            const up = (y - pr) * wide
+            if sums.At(low + x + pr + 1) - sums.At(up + x + pr + 1) - sums.At(low + x - pr) + sums.At(up + x - pr) == 0 {
+                valid.Set(y * w + x, 1)
+                amount += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+    fillLevel { W = w H = h Px = px.Share() Hole = hole.Share() Valid = valid.Share() Choices = placesOf(valid, amount) }
+}
+
+/// Lists the positions of a run that are not zero.
+fn placesOf(flags num.Ints, amount i32) num.Ints {
+    var list = num.NewInts(amount)
+    var used = 0
+    var i = 0
+    while i < flags.Len() && used < amount {
+        if flags.At(i) != 0 {
+            list.Set(used, i)
+            used += 1
+        }
+        i += 1
+    }
+    list
+}
+
+/// What the workers of a patch search share.
+struct patchJob {
+    W i32
+    H i32
+    Px num.FloatsView
+    Out num.FloatsView
+    Hole num.IntsView
+    Valid num.IntsView
+    Choices num.IntsView
+    Best num.IntsView
+    Gap num.FloatsView
+    Targets num.IntsView
+    Round i32
+    Seed i64
+}
+
+fn patchGap(job patchJob, t i32, s i32, limit f64) f64 {
+    const w = job.W
+    const tx = t % w
+    const ty = t / w
+    const sx = s % w
+    const sy = s / w
+    const pr = patchRadius()
+    var d = 0.0
+    var j = 0 - pr
+    while j <= pr {
+        const yt = ty + j
+        if yt >= 0 && yt < job.H {
+            var i = 0 - pr
+            while i <= pr {
+                const xt = tx + i
+                if xt >= 0 && xt < w {
+                    const a = (yt * w + xt) * 3
+                    const b = ((sy + j) * w + sx + i) * 3
+                    const d0 = job.Px.At(a) - job.Px.At(b)
+                    const d1 = job.Px.At(a + 1) - job.Px.At(b + 1)
+                    const d2 = job.Px.At(a + 2) - job.Px.At(b + 2)
+                    d += d0 * d0 + d1 * d1 + d2 * d2
+                }
+                i += 1
+            }
+            if d > limit return d
+        }
+        j += 1
+    }
+    d
+}
+
+/// The best source found for a place so far.
+struct patchChoice {
+    Place i32
+    Gap f64
+}
+
+fn better(job patchJob, t i32, candidate i32, now patchChoice) patchChoice {
+    if candidate == now.Place || job.Valid.At(candidate) == 0 return now
+    const gap = patchGap(job, t, candidate, now.Gap)
+    if gap < now.Gap return patchChoice { Place = candidate Gap = gap }
+    now
+}
+
+fn askNeighbours(job patchJob, t i32, step i32, from patchChoice) patchChoice {
+    const w = job.W
+    const tx = t % w
+    const ty = t / w
+    var now = from
+    if tx + step >= 0 && tx + step < w {
+        const known = job.Best.At(t + step)
+        const candidate = known - step
+        const near = candidate >= 0 && candidate < w * job.H && num.Abs(num.Real(candidate % w - known % w)) <= 1.0
+        if known >= 0 && near { now = better(job, t, candidate, now) }
+    }
+    if ty + step >= 0 && ty + step < job.H {
+        const known = job.Best.At(t + step * w)
+        const candidate = known - step * w
+        if known >= 0 && candidate >= 0 && candidate < w * job.H { now = better(job, t, candidate, now) }
+    }
+    now
+}
+
+fn spin(value i64, by i64) i64 {
+    HashNumber((value + by) % 4294967296)
+}
+
+fn below(value i64, limit i32) i32 {
+    num.IntOf(value % wide(limit))
+}
+
+fn patchRuns(job patchJob, start i32, end i32) void {
+    const w = job.W
+    const forward = job.Round % 2 == 0
+    const step = if forward { -1 } else { 1 }
+    var rng = HashNumber((wide(start) * 7919 + wide(job.Round) * 104729 + job.Seed * 1000003) % 4294967296)
+    var k = 0
+    while k < end - start {
+        const t = job.Targets.At(if forward { start + k } else { end - 1 - k })
+        var now = askNeighbours(job, t, step, patchChoice { Place = job.Best.At(t) Gap = job.Gap.At(t) })
+        var bx = now.Place % w
+        var by = now.Place / w
+        var radius = num.MaxInt(w, job.H)
+        while radius >= 1 {
+            rng = spin(rng, 2654435769)
+            const rx = bx + below(rng, 2 * radius + 1) - radius
+            rng = spin(rng, 2246822507)
+            const ry = by + below(rng, 2 * radius + 1) - radius
+            if rx >= 0 && ry >= 0 && rx < w && ry < job.H {
+                now = better(job, t, ry * w + rx, now)
+                if now.Place == ry * w + rx {
+                    bx = rx
+                    by = ry
+                }
+            }
+            radius = radius / 2
+        }
+        rng = spin(rng, 3266489909)
+        now = better(job, t, job.Choices.At(below(rng, job.Choices.Len())), now)
+        job.Best.Set(t, now.Place)
+        job.Gap.Set(t, now.Gap)
+        k += 1
+    }
+}
+
+fn voteRows(job patchJob, start i32, end i32) void {
+    const w = job.W
+    const pr = patchRadius()
+    var p = start * w
+    while p < end * w {
+        if job.Hole.At(p) != 0 {
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var total = 0.0
+            var k = 0
+            while k < (2 * pr + 1) * (2 * pr + 1) {
+                const i = k % (2 * pr + 1) - pr
+                const j = k / (2 * pr + 1) - pr
+                const tx = p % w - i
+                const ty = p / w - j
+                if tx >= 0 && ty >= 0 && tx < w && ty < job.H {
+                    const s = job.Best.At(ty * w + tx)
+                    if s >= 0 {
+                        const at = (s + j * w + i) * 3
+                        r += job.Px.At(at)
+                        g += job.Px.At(at + 1)
+                        b += job.Px.At(at + 2)
+                        total += 1.0
+                    }
+                }
+                k += 1
+            }
+            if total > 0.0 {
+                job.Out.Set(p * 3, r / total)
+                job.Out.Set(p * 3 + 1, g / total)
+                job.Out.Set(p * 3 + 2, b / total)
+            }
+        }
+        p += 1
+    }
+}
+
+/// Lists the places whose patch touches the hole.
+fn fillTargets(level fillLevel) num.Ints {
+    const pr = patchRadius()
+    var near = num.NewInts(level.Size())
+    var amount = 0
+    var p = 0
+    while p < level.Size() {
+        var k = 0
+        while level.Hole.At(p) != 0 && k < (2 * pr + 1) * (2 * pr + 1) {
+            const x = p % level.W + k % (2 * pr + 1) - pr
+            const y = p / level.W + k / (2 * pr + 1) - pr
+            if x >= 0 && y >= 0 && x < level.W && y < level.H && near.At(y * level.W + x) == 0 {
+                near.Set(y * level.W + x, 1)
+                amount += 1
+            }
+            k += 1
+        }
+        p += 1
+    }
+    placesOf(near, amount)
+}
+
+fn nextLevel(top fillLevel) fillLevel {
+    const w = (top.W + 1) / 2
+    const h = (top.H + 1) / 2
+    var px = num.NewFloats(w * h * 3)
+    var hole = num.NewInts(w * h)
+    var i = 0
+    while i < w * h {
+        var k = 0
+        while k < 4 {
+            const f = num.MinInt(i / w * 2 + k / 2, top.H - 1) * top.W + num.MinInt(i % w * 2 + k % 2, top.W - 1)
+            if top.Hole.At(f) != 0 { hole.Set(i, 1) }
+            var c = 0
+            while c < 3 {
+                px.Set(i * 3 + c, px.At(i * 3 + c) + top.Px.At(f * 3 + c) / 4.0)
+                c += 1
+            }
+            k += 1
+        }
+        i += 1
+    }
+    makeLevel(w, h, px, hole)
+}
+
+fn holeBounds(level fillLevel) Option<PixelRect> {
+    var plane = num.NewFloats(level.Size())
+    var i = 0
+    while i < level.Size() {
+        plane.Set(i, num.Real(level.Hole.At(i)))
+        i += 1
+    }
+    MaskBounds(plane, level.W, level.H)
+}
+
+fn fillLevels($first fillLevel) col.Vec<fillLevel> {
+    var levels = col.NewVec<fillLevel>()
+    var top = first.Share()
+    levels.Push($first)
+    while true {
+        const box = holeBounds(top) else { break }
+        if num.MaxInt(box.W, box.H) <= 14 || top.W < 40 || top.H < 40 { break }
+        top = nextLevel(top)
+        levels.Push(top.Share())
+    }
+    levels
+}
+
+fn emptyLevel() fillLevel {
+    fillLevel { W = 0 H = 0 Px = num.NewFloats(0) Hole = num.NewInts(0) Valid = num.NewInts(0) Choices = num.NewInts(0) }
+}
+
+fn levelAt(levels col.Vec<fillLevel>, index i32) fillLevel {
+    var found = emptyLevel()
+    levels.Visit(index, fn(level fillLevel) void capture(&found) { found = level.Share() })
+    found
+}
+
+/// Carries a source found at the smaller size over to this one, or -1.
+fn inherited(level fillLevel, small fillLevel, best num.Ints, t i32) i32 {
+    const tx = t % level.W
+    const ty = t / level.W
+    const cx = num.MinInt(tx / 2, small.W - 1)
+    const cy = num.MinInt(ty / 2, small.H - 1)
+    const from = best.At(cy * small.W + cx)
+    if from < 0 return -1
+    const sx = from % small.W * 2 + tx - cx * 2
+    const sy = from / small.W * 2 + ty - cy * 2
+    if sx < 0 || sy < 0 || sx >= level.W || sy >= level.H return -1
+    if level.Valid.At(sy * level.W + sx) == 0 return -1
+    sy * level.W + sx
+}
+
+fn firstGuesses(level fillLevel, small fillLevel, best num.Ints, targets num.Ints, index i32) num.Ints {
+    var guesses = num.NewInts(level.Size())
+    guesses.Fill(-1)
+    var rng i64 = 12345 + wide(index)
+    var k = 0
+    while k < targets.Len() {
+        const t = targets.At(k)
+        var candidate = if best.Len() > 0 { inherited(level, small, best, t) } else { -1 }
+        if candidate < 0 && level.Valid.At(t) != 0 { candidate = t }
+        if candidate < 0 {
+            rng = spin(rng, wide(t))
+            candidate = level.Choices.At(below(rng, level.Choices.Len()))
+        }
+        guesses.Set(t, candidate)
+        k += 1
+    }
+    guesses
+}
+
+fn refineFill(&level fillLevel, &best num.Ints, targets num.Ints, index i32, rounds i32) void {
+    var gaps = num.NewFloats(level.Size())
+    var round = 0
+    while round < rounds {
+        var next = level.Px.Copy()
+        var pass = 0
+        while pass < 3 {
+            const job = patchJob {
+                W = level.W
+                H = level.H
+                Px = level.Px.View()
+                Out = next.View()
+                Hole = level.Hole.View()
+                Valid = level.Valid.View()
+                Choices = level.Choices.View()
+                Best = best.View()
+                Gap = gaps.View()
+                Targets = targets.View()
+                Round = pass
+                Seed = wide(index * 31 + round)
+            }
+            if pass == 0 {
+                var k = 0
+                while k < targets.Len() {
+                    const t = targets.At(k)
+                    gaps.Set(t, patchGap(job, t, best.At(t), num.MaxReal()))
+                    k += 1
+                }
+            }
+            imaging.Range(targets.Len(), fn() transferable fn(i32, i32) void capture(job) {
+                fn(start i32, end i32) void capture(job) { patchRuns(job, start, end) }
+            }, 16)
+            if pass == 2 {
+                imaging.Range(level.H, fn() transferable fn(i32, i32) void capture(job) {
+                    fn(start i32, end i32) void capture(job) { voteRows(job, start, end) }
+                }, 8)
+            }
+            pass += 1
+        }
+        level.Px = next.Share()
+        round += 1
+    }
+}
+
+/// Fills the marked pixels with what the rest of the photo suggests.
+fn FillRegion(&image imaging.FloatImage, mask num.Floats) void {
+    const box = MaskBounds(mask, image.Width, image.Height) else { return }
+    const margin = num.MaxInt(patchRadius() * 6, num.MaxInt(box.W, box.H))
+    const wx = num.MaxInt(0, box.X - margin)
+    const wy = num.MaxInt(0, box.Y - margin)
+    const w = num.MinInt(image.Width, box.X + box.W + margin) - wx
+    const h = num.MinInt(image.Height, box.Y + box.H + margin) - wy
+    var px = num.NewFloats(w * h * 3)
+    var hole = num.NewInts(w * h)
+    var i = 0
+    while i < w * h {
+        const p = encodedAt(image, wx + i % w, wy + i / w)
+        px.Set(i * 3, p.R)
+        px.Set(i * 3 + 1, p.G)
+        px.Set(i * 3 + 2, p.B)
+        if mask.At((wy + i / w) * image.Width + wx + i % w) > 0.02 { hole.Set(i, 1) }
+        i += 1
+    }
+    const filled = solveFill(fillLevels(makeLevel(w, h, px, hole)))
+    i = 0
+    while i < w * h {
+        const x = wx + i % w
+        const y = wy + i / w
+        const weight = num.Clamp(mask.At(y * image.Width + x), 0.0, 1.0)
+        if weight > 0.001 {
+            const old = image.Pixel(x, y)
+            image.SetPixel(x, y, imaging.Rgba {
+                R = old.R * (1.0 - weight) + imaging.SrgbToLinear(filled.At(i * 3)) * weight
+                G = old.G * (1.0 - weight) + imaging.SrgbToLinear(filled.At(i * 3 + 1)) * weight
+                B = old.B * (1.0 - weight) + imaging.SrgbToLinear(filled.At(i * 3 + 2)) * weight
+                A = old.A
+            })
+        }
+        i += 1
+    }
+}
+
+fn solveFill(levels col.Vec<fillLevel>) num.Floats {
+    var small = emptyLevel()
+    var best = num.NewInts(0)
+    var index = levels.Len() - 1
+    while index >= 0 {
+        var level = levelAt(levels, index)
+        const holes = level.Hole.Share()
+        const w = level.W
+        const h = level.H
+        if small.W == 0 {
+            Membrane(&level.Px, 3, holes, w, h)
+        } else {
+            raiseUnknown(&level.Px, small.Px, 3, holes, w, h)
+        }
+        if level.Choices.Len() == 0 {
+            best = num.NewInts(0)
+        } else {
+            const targets = fillTargets(level)
+            var guesses = firstGuesses(level, small, best, targets, index)
+            const rounds = if index == levels.Len() - 1 { 8 } else { if index == 0 { 3 } else { 5 } }
+            refineFill(&level, &guesses, targets, index, rounds)
+            best = guesses.Share()
+        }
+        small = level.Share()
+        index -= 1
+    }
+    small.Px.Share()
+}

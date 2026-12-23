@@ -1,0 +1,568 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sit.gio as gio
+import std.bytes
+import std.fs
+import std.text
+import texts
+
+extern c fn nativeInflate(data *const u8, length u64, window i32) u64 as photos_inflate
+extern c fn nativeDeflate(data *const u8, length u64, window i32, level i32) u64 as photos_deflate
+extern c fn nativeCrc32(data *const u8, length u64) u32 as photos_crc32
+extern c fn floatOfBits(value u32) f64 as photos_float_of_bits
+extern c fn doubleOfBits(value u64) f64 as photos_double_of_bits
+extern c fn bitsOfFloat(value f64) u32 as photos_bits_of_float
+extern c fn bitsOfDouble(value f64) u64 as photos_bits_of_double
+extern c fn notesGet(key *const u8) u64 as photos_notes_get
+extern c fn notesPut(key *const u8, value u64) void as photos_notes_put
+extern c fn notesDrop(prefix *const u8) void as photos_notes_drop
+
+/// Why reading, processing or writing a photo stopped.
+enum PhotoError {
+    Invalid(String)
+    Unsupported(String)
+    Failed(String)
+    NotFound(String)
+    Exists(String)
+    Cancelled
+}
+
+methods PhotoError {
+    /// Returns the sentence shown to the person.
+    fn Message(self) String {
+        match self {
+            Invalid(message): text.Copy(message)
+            Unsupported(message): text.Copy(message)
+            Failed(message): text.Copy(message)
+            NotFound(message): text.Copy(message)
+            Exists(message): text.Copy(message)
+            Cancelled: gio.Gettext("Operation was cancelled")
+        }
+    }
+
+    fn IsCancelled(self) bool {
+        match self {
+            Cancelled: true
+            _: false
+        }
+    }
+
+    fn IsUnsupported(self) bool {
+        match self {
+            Unsupported(message): {
+                discard message
+                true
+            }
+            _: false
+        }
+    }
+
+    fn IsNotFound(self) bool {
+        match self {
+            NotFound(message): {
+                discard message
+                true
+            }
+            _: false
+        }
+    }
+
+    fn Copy(self) PhotoError {
+        match self {
+            Invalid(message): .Invalid(text.Copy(message))
+            Unsupported(message): .Unsupported(text.Copy(message))
+            Failed(message): .Failed(text.Copy(message))
+            NotFound(message): .NotFound(text.Copy(message))
+            Exists(message): .Exists(text.Copy(message))
+            Cancelled: .Cancelled
+        }
+    }
+}
+
+fn at64(value i32) u64 {
+    const result = u64.From(value) else { return 0 }
+    result
+}
+
+fn wide(value i32) i64 {
+    i64.From(value)
+}
+
+/// Returns a position in a fixed list.
+fn slot(value i32) usize {
+    const out = usize.From(value) else { panic("negative position") }
+    out
+}
+
+/// Counts the bytes of a text.
+fn Size(value String) i32 {
+    num.IntOfWide(text.ByteLen(value))
+}
+
+/// Returns the bytes of a text from one position up to another.
+fn Sub(value String, from i32, to i32) String {
+    const size = Size(value)
+    const start = num.ClampInt(from, 0, size)
+    const end = num.ClampInt(to, start, size)
+    texts.Slice(value, at64(start), at64(end))
+}
+
+/// Returns the text from a position to its end.
+fn From(value String, start i32) String {
+    Sub(value, start, Size(value))
+}
+
+/// Returns the byte at a position, or 0 past the end.
+fn ByteAt(value String, position i32) i32 {
+    if position < 0 return 0
+    num.IntOfWide(texts.ByteAt(value, at64(position)))
+}
+
+/// Returns where a part first occurs at or after a position, or -1.
+fn IndexFrom(value String, part String, from i32) i32 {
+    const rest = From(value, from)
+    match text.Find(rest, part) {
+        Some(found): from + num.IntOfWide(found)
+        None: -1
+    }
+}
+
+/// Returns where a part first occurs, or -1.
+fn IndexOf(value String, part String) i32 {
+    IndexFrom(value, part, 0)
+}
+
+/// Returns where a part last occurs, or -1.
+fn LastIndexOf(value String, part String) i32 {
+    var i = Size(value) - Size(part)
+    while i >= 0 {
+        if startsAt(value, part, i) return i
+        i -= 1
+    }
+    -1
+}
+
+fn startsAt(value String, part String, at i32) bool {
+    var i = 0
+    while i < Size(part) {
+        if ByteAt(value, at + i) != ByteAt(part, i) return false
+        i += 1
+    }
+    true
+}
+
+/// Lowers every letter of a text.
+fn Down(value String) String {
+    gio.Utf8Strdown(value)
+}
+
+/// Raises every letter of a text.
+fn Up(value String) String {
+    gio.Utf8Strup(value)
+}
+
+/// Splits a text at every occurrence of a separator.
+fn SplitText(value String, separator String) texts.List {
+    var list = texts.NewList()
+    if value == "" return list
+    const pieces = gio.StrSplit(value, separator)
+    var i = 0
+    while i < pieces.Len() {
+        list.Append(col.TextAt(pieces, i))
+        i += 1
+    }
+    list
+}
+
+/// Reads the number a text starts with, or 0.
+fn ParseDouble(value String) f64 {
+    gio.AsciiStrtod(value).Value
+}
+
+/// Writes a whole number.
+fn IntText(value i32) String {
+    gio.StrdupPrintf("%d", [gio.PrintfD(wide(value))])
+}
+
+/// Fills one text into a printf template.
+fn Printf1(template String, a String) String {
+    gio.StrdupPrintf(template, [gio.PrintfS(a)])
+}
+
+/// Fills two texts into a printf template.
+fn Printf2(template String, a String, b String) String {
+    gio.StrdupPrintf(template, [gio.PrintfS(a), gio.PrintfS(b)])
+}
+
+/// Fills one whole number into a printf template.
+fn PrintfInt(template String, a i32) String {
+    gio.StrdupPrintf(template, [gio.PrintfD(wide(a))])
+}
+
+/// Fills two whole numbers into a printf template.
+fn PrintfInts(template String, a i32, b i32) String {
+    gio.StrdupPrintf(template, [gio.PrintfD(wide(a)), gio.PrintfD(wide(b))])
+}
+
+/// Fills one real number into a printf template.
+fn PrintfReal(template String, a f64) String {
+    gio.StrdupPrintf(template, [gio.PrintfF(a)])
+}
+
+fn listOf(values [String]) texts.List {
+    var list = texts.NewList()
+    for value in values {
+        list.Append(text.Copy(value))
+    }
+    list
+}
+
+fn oneOf(value String, choices [String]) bool {
+    for choice in choices {
+        if value == choice return true
+    }
+    false
+}
+
+/// Returns the file name with its last extension cut off.
+fn Stem(name String) String {
+    const dot = LastIndexOf(name, ".")
+    if dot > 0 return Sub(name, 0, dot)
+    text.Copy(name)
+}
+
+fn matches(data num.Octets, at i32, word String) bool {
+    var i = 0
+    while i < Size(word) {
+        if data.At(at + i) != ByteAt(word, i) return false
+        i += 1
+    }
+    true
+}
+
+fn be16(data num.Octets, at i32) i32 {
+    data.At(at) * 256 + data.At(at + 1)
+}
+
+fn le16(data num.Octets, at i32) i32 {
+    data.At(at + 1) * 256 + data.At(at)
+}
+
+fn be32(data num.Octets, at i32) i64 {
+    wide(be16(data, at)) * 65536 + wide(be16(data, at + 2))
+}
+
+fn le32(data num.Octets, at i32) i64 {
+    wide(le16(data, at + 2)) * 65536 + wide(le16(data, at))
+}
+
+fn pushBe16(&out num.Octets, value i32) void {
+    out.Push(value >> 8)
+    out.Push(value)
+}
+
+fn pushLe16(&out num.Octets, value i32) void {
+    out.Push(value)
+    out.Push(value >> 8)
+}
+
+fn lowByte(value i64, shift i64) i32 {
+    num.IntOf((value >> shift) & 255)
+}
+
+fn pushBe32(&out num.Octets, value i64) void {
+    out.Push(lowByte(value, 24))
+    out.Push(lowByte(value, 16))
+    out.Push(lowByte(value, 8))
+    out.Push(lowByte(value, 0))
+}
+
+fn pushLe32(&out num.Octets, value i64) void {
+    out.Push(lowByte(value, 0))
+    out.Push(lowByte(value, 8))
+    out.Push(lowByte(value, 16))
+    out.Push(lowByte(value, 24))
+}
+
+fn appendOctets(&out num.Octets, other num.Octets) void {
+    out.AppendRange(other, 0, other.Len())
+}
+
+fn octetsOfInts(values [i32]) num.Octets {
+    var out = num.NewOctets(0)
+    for value in values {
+        out.Push(value)
+    }
+    out
+}
+
+fn octetsOfText(value String) num.Octets {
+    var out = num.NewOctets(0)
+    out.AppendText(value)
+    out
+}
+
+/// Reads part of a run as text up to its first zero byte, replacing bytes
+/// that are not UTF-8.
+fn OctetsText(data num.Octets, from i32, to i32) String {
+    var end = from
+    const limit = num.MinInt(to, data.Len())
+    while end < limit && data.At(end) != 0 {
+        end += 1
+    }
+    const part = data.Slice(from, num.MaxInt(0, end - from))
+    const raw = part.ToBytes() else { return "" }
+    texts.MadeValid(raw)
+}
+
+fn floatFromBits(bits i64) f64 {
+    floatOfBits(num.UnsignedOf(bits))
+}
+
+fn doubleFromBits(bits u64) f64 {
+    doubleOfBits(bits)
+}
+
+fn bitsFromFloat(value f64) i64 {
+    i64.From(bitsOfFloat(value))
+}
+
+/// Reads up to a number of bytes from the start of a file.
+fn ReadHead(path String, limit i32) num.Octets {
+    const data = gio.FileReadPrefix(path, at64(limit)) else { return num.NewOctets(0) }
+    const run = num.OctetsOf(data) else { return num.NewOctets(0) }
+    run
+}
+
+/// Reads a whole file.
+fn ReadFile(path String) Result<num.Octets, PhotoError> {
+    const data = gio.FileGetContents(path) else error {
+        return .Err(.Failed(text.Copy(error.Message)))
+    }
+    const run = num.OctetsOf(data) else error {
+        discard error
+        return .Err(.Failed("out of memory"))
+    }
+    .Ok(run)
+}
+
+/// Reads a whole file as text.
+fn ReadFileText(path String) Result<String, PhotoError> {
+    match ReadFile(path) {
+        Ok(data): .Ok(OctetsText(data, 0, data.Len()))
+        Err(error): .Err(error)
+    }
+}
+
+/// Replaces a file with the bytes of a run.
+fn WriteFile(path String, data num.Octets) Result<void, PhotoError> {
+    const raw = data.ToBytes() else error {
+        discard error
+        return .Err(.Failed("out of memory"))
+    }
+    gio.FileSetContents(path, raw) else error {
+        return .Err(.Failed(text.Copy(error.Message)))
+    }
+    .Ok
+}
+
+/// Replaces a file with a text.
+fn WriteFileText(path String, value String) Result<void, PhotoError> {
+    gio.FileSetContents(path, bytes.FromText(value)) else error {
+        return .Err(.Failed(text.Copy(error.Message)))
+    }
+    .Ok
+}
+
+fn Exists(path String) bool {
+    gio.FileTest(path, gio.FileTestExists())
+}
+
+fn IsDirectory(path String) bool {
+    gio.FileTest(path, gio.FileTestIsDir())
+}
+
+/// Lists the names inside a directory, or nothing when it cannot be read.
+fn DirectoryNames(path String) texts.List {
+    var list = texts.NewList()
+    const opened = fs.OpenDir(path) else { return list }
+    var reader = opened
+    while true {
+        const next = reader.Next() else { break }
+        match next {
+            Some(name): {
+                if name != "." && name != ".." { list.Append(text.Copy(name)) }
+            }
+            None: { break }
+        }
+    }
+    discard reader.Close()
+    list
+}
+
+/// Unpacks deflated bytes; the window is 15 for zlib, 31 for gzip and -15
+/// for bare streams.
+fn Inflate(data num.Octets, window i32) Option<num.Octets> {
+    var handle u64 = 0
+    // SAFETY: the run holds Len bytes for the whole call.
+    unsafe {
+        handle = nativeInflate(data.Data(), at64(data.Len()), window)
+    }
+    num.ClaimOctets(handle)
+}
+
+/// Packs bytes with deflate, with the same windows as Inflate.
+fn Deflate(data num.Octets, window i32, level i32) num.Octets {
+    var handle u64 = 0
+    // SAFETY: the run holds Len bytes for the whole call.
+    unsafe {
+        handle = nativeDeflate(data.Data(), at64(data.Len()), window, level)
+    }
+    match num.ClaimOctets(handle) {
+        Some(found): found
+        None: num.NewOctets(0)
+    }
+}
+
+/// Returns the CRC-32 checksum of a run.
+fn Crc32(data num.Octets) i64 {
+    // SAFETY: the run holds Len bytes for the whole call.
+    unsafe {
+        return i64.From(nativeCrc32(data.Data(), at64(data.Len())))
+    }
+}
+
+/// Returns a text every thread of the program can read, stored with
+/// ShareText.
+fn SharedText(key String) Option<String> {
+    const name = texts.NewCText(key)
+    var handle u64 = 0
+    // SAFETY: the key is a NUL terminated text alive for the call.
+    unsafe {
+        handle = notesGet(name.Pointer())
+    }
+    match num.ClaimOctets(handle) {
+        Some(found): .Some(OctetsText(found, 0, found.Len()))
+        None: .None
+    }
+}
+
+/// Keeps a text under a key for every thread of the program.
+fn ShareText(key String, value String) void {
+    const name = texts.NewCText(key)
+    const run = octetsOfText(value)
+    // SAFETY: the key and the run are alive for the call, which copies them.
+    unsafe {
+        notesPut(name.Pointer(), run.Handle())
+    }
+}
+
+/// Forgets the shared texts whose key starts with a prefix.
+fn ForgetShared(prefix String) void {
+    const name = texts.NewCText(prefix)
+    // SAFETY: the prefix is a NUL terminated text alive for the call.
+    unsafe {
+        notesDrop(name.Pointer())
+    }
+}
+
+fn warn(message String) void {
+    gio.Warning("singularity-photos", message)
+}
+
+fn copyNumbers(values [f64]) num.Numbers {
+    num.NumbersOf(values)
+}
+
+fn copyList(list texts.List) texts.List {
+    list.Copy()
+}
+
+/// Reports whether two lists hold the same texts in the same order.
+fn SameTexts(first texts.List, second texts.List) bool {
+    if first.Len() != second.Len() return false
+    var i = 0
+    while i < first.Len() {
+        if !first.Is(i, second.At(i)) return false
+        i += 1
+    }
+    true
+}
+
+/// Takes the first numbers of a list, or none when it is too short.
+fn firstNumbers(list num.Numbers, amount i32) num.Numbers {
+    var out = num.NewNumbers()
+    if list.Len() < amount return out
+    var i = 0
+    while i < amount {
+        out.Push(list.At(i))
+        i += 1
+    }
+    out
+}
+
+/// Multiplies every number of a list.
+fn scaled(list num.Numbers, factor f64) num.Numbers {
+    var out = num.NewNumbers()
+    var i = 0
+    while i < list.Len() {
+        out.Push(list.At(i) * factor)
+        i += 1
+    }
+    out
+}
+
+fn max3(a f64, b f64, c f64) f64 {
+    num.Max(a, num.Max(b, c))
+}
+
+fn min3(a f64, b f64, c f64) f64 {
+    num.Min(a, num.Min(b, c))
+}
+
+/// Reads a plane between its values, blending the four nearest.
+fn samplePlane(plane num.FloatsView, w i32, h i32, x f64, y f64) f64 {
+    const fx = num.Clamp(x - 0.5, 0.0, num.Real(w - 1))
+    const fy = num.Clamp(y - 0.5, 0.0, num.Real(h - 1))
+    const x0 = num.Int(fx)
+    const y0 = num.Int(fy)
+    const x1 = num.MinInt(x0 + 1, w - 1)
+    const y1 = num.MinInt(y0 + 1, h - 1)
+    const tx = fx - num.Real(x0)
+    const ty = fy - num.Real(y0)
+    const top = plane.At(y0 * w + x0) * (1.0 - tx) + plane.At(y0 * w + x1) * tx
+    const bottom = plane.At(y1 * w + x0) * (1.0 - tx) + plane.At(y1 * w + x1) * tx
+    top * (1.0 - ty) + bottom * ty
+}
+
+/// Copies what is inside an optional value.
+fn copyOptional<T>(value Option<T>, copy fn(T) T) Option<T> {
+    match value {
+        Some(found): .Some(copy(found))
+        None: .None
+    }
+}
+
+fn LongText(value i64) String {
+    gio.StrdupPrintf("%lld", [gio.PrintfD(value)])
+}
+
+/// Shows an optional value in place when there is one.
+fn peek<T>(held Option<T>, visit fn(T) void) void {
+    match held {
+        Some(value): { visit(value) }
+        None: {}
+    }
+}
+
+/// Makes something out of an optional value when there is one.
+fn mapped<T, U>(held Option<T>, make fn(T) U) Option<U> {
+    match held {
+        Some(value): .Some(make(value))
+        None: .None
+    }
+}
+
+fn lesserOf(a i64, b i64) i64 { if a < b { a } else { b } }

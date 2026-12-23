@@ -1,0 +1,658 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.json as jsons
+import sinty.numeric as num
+import std.text
+
+/// What a rendering includes; a MaxSide of 0 keeps the full size.
+struct RenderOptions {
+    MaxSide i32
+    Crop bool
+    Color bool
+    Locals bool
+    Spots bool
+    Detail bool
+    HighlightMode String
+
+    fn Copy(self) RenderOptions {
+        RenderOptions {
+            MaxSide = self.MaxSide
+            Crop = self.Crop
+            Color = self.Color
+            Locals = self.Locals
+            Spots = self.Spots
+            Detail = self.Detail
+            HighlightMode = text.Copy(self.HighlightMode)
+        }
+    }
+}
+
+fn NewRenderOptions() RenderOptions {
+    RenderOptions { MaxSide = 0 Crop = true Color = true Locals = true Spots = true Detail = true HighlightMode = "reconstruct" }
+}
+
+fn PreviewOptions(maxSide i32) RenderOptions {
+    var options = NewRenderOptions()
+    options.MaxSide = maxSide
+    options
+}
+
+fn identity3() num.Numbers {
+    num.NumbersOf([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+}
+
+fn IsIdentity3(m num.Numbers) bool {
+    const same = identity3()
+    var i = 0
+    while i < 9 {
+        if num.Abs(m.At(i) - same.At(i)) > 0.000000001 return false
+        i += 1
+    }
+    true
+}
+
+/// The numbers of a geometry in a form other threads can hold.
+struct GeometryMap {
+    SourceWidth i32
+    SourceHeight i32
+    OrientedWidth i32
+    OrientedHeight i32
+    OutWidth i32
+    OutHeight i32
+    Scale f64
+    CropX f64
+    CropY f64
+    CropW f64
+    CropH f64
+    QuarterTurns i32
+    Flip bool
+    Straighten f64
+    StraightenScale f64
+    Homography Mat3
+    Inverse Mat3
+    HasHomography bool
+
+    fn IsIdentity(self) bool {
+        if self.QuarterTurns != 0 || self.Flip || self.HasHomography || num.Abs(self.Straighten) >= 0.000000001 return false
+        if self.CropX >= 0.000000001 || self.CropY >= 0.000000001 || self.CropW <= 1.0 - 0.000000001 || self.CropH <= 1.0 - 0.000000001 return false
+        self.OutWidth == self.SourceWidth && self.OutHeight == self.SourceHeight
+    }
+
+    /// Turns a point about the centre of the oriented photo.
+    fn turned(self, p Place, degrees f64, before f64, after f64) Place {
+        const a = degrees * num.Pi() / 180.0
+        const cx = num.Real(self.OrientedWidth) / 2.0
+        const cy = num.Real(self.OrientedHeight) / 2.0
+        const dx = (p.X - cx) * before
+        const dy = (p.Y - cy) * before
+        Place { X = cx + (dx * num.Cos(a) - dy * num.Sin(a)) / after Y = cy + (dx * num.Sin(a) + dy * num.Cos(a)) / after }
+    }
+
+    /// Takes an output point to the turned, uncropped photo.
+    fn ToOriented(self, ox f64, oy f64) Place {
+        var p = Place { X = self.CropX * num.Real(self.OrientedWidth) + ox / self.Scale Y = self.CropY * num.Real(self.OrientedHeight) + oy / self.Scale }
+        if num.Abs(self.Straighten) > 0.000000001 { p = self.turned(p, 0.0 - self.Straighten, 1.0, self.StraightenScale) }
+        if self.HasHomography return self.Homography.Apply(p.X, p.Y)
+        p
+    }
+
+    fn OrientedToSource(self, p Place) Place {
+        unturn(self.QuarterTurns, if self.Flip { num.Real(self.OrientedWidth) - p.X } else { p.X }, p.Y, self.SourceWidth, self.SourceHeight)
+    }
+
+    /// Returns the source point an output point comes from.
+    fn Map(self, ox f64, oy f64) Place {
+        self.OrientedToSource(self.ToOriented(ox, oy))
+    }
+
+    fn SourceToOriented(self, sx f64, sy f64) Place {
+        var p = Place { X = sx Y = sy }
+        if self.QuarterTurns == 1 { p = Place { X = num.Real(self.SourceHeight) - sy Y = sx } }
+        if self.QuarterTurns == 2 { p = Place { X = num.Real(self.SourceWidth) - sx Y = num.Real(self.SourceHeight) - sy } }
+        if self.QuarterTurns == 3 { p = Place { X = sy Y = num.Real(self.SourceWidth) - sx } }
+        if self.Flip { p.X = num.Real(self.OrientedWidth) - p.X }
+        p
+    }
+
+    /// Returns the output point a source point ends on.
+    fn SourceToOutput(self, sx f64, sy f64) Place {
+        var p = self.SourceToOriented(sx, sy)
+        if self.HasHomography { p = self.Inverse.Apply(p.X, p.Y) }
+        if num.Abs(self.Straighten) > 0.000000001 { p = self.turned(p, self.Straighten, self.StraightenScale, 1.0) }
+        Place { X = (p.X - self.CropX * num.Real(self.OrientedWidth)) * self.Scale Y = (p.Y - self.CropY * num.Real(self.OrientedHeight)) * self.Scale }
+    }
+
+    /// Returns a text that changes whenever the geometry does.
+    fn Signature(self) String {
+        var out = ""
+        for value in [self.SourceWidth, self.SourceHeight, self.OutWidth, self.OutHeight, self.QuarterTurns, if self.Flip { 1 } else { 0 }] {
+            out = out + IntText(value) + ":"
+        }
+        for value in [self.CropX, self.CropY, self.CropW, self.CropH, self.Straighten] {
+            out = out + num.Fixed(value, 6) + ":"
+        }
+        for value in self.Homography.M {
+            out = out + num.Fixed(value, 6) + ","
+        }
+        out
+    }
+}
+
+/// Works out the geometry of the edits for a source of a given size.
+fn NewGeometryMap(p EditParams, sw i32, sh i32, maxSide i32, crop bool) GeometryMap {
+    const swap = p.QuarterTurns % 2 == 1
+    const ow = if swap { sh } else { sw }
+    const oh = if swap { sw } else { sh }
+    const homography = TransformHomography(p.Develop, ow, oh)
+    var g = GeometryMap {
+        SourceWidth = sw
+        SourceHeight = sh
+        OrientedWidth = ow
+        OrientedHeight = oh
+        OutWidth = 1
+        OutHeight = 1
+        Scale = 1.0
+        CropX = if crop { p.CropX } else { 0.0 }
+        CropY = if crop { p.CropY } else { 0.0 }
+        CropW = if crop { p.CropW } else { 1.0 }
+        CropH = if crop { p.CropH } else { 1.0 }
+        QuarterTurns = p.QuarterTurns
+        Flip = p.Flip
+        Straighten = p.Straighten
+        StraightenScale = StraightenScale(num.Real(ow), num.Real(oh), p.Straighten)
+        Homography = mat3(homography)
+        Inverse = mat3(imaging.Matrix3Invert(homography))
+        HasHomography = !IsIdentity3(homography)
+    }
+    const cw = g.CropW * num.Real(ow)
+    const ch = g.CropH * num.Real(oh)
+    if maxSide > 0 && num.Max(cw, ch) > num.Real(maxSide) { g.Scale = num.Real(maxSide) / num.Max(cw, ch) }
+    fitOutput(&g)
+    g
+}
+
+fn fitOutput(&g GeometryMap) void {
+    g.OutWidth = num.MaxInt(1, num.RoundInt(g.CropW * num.Real(g.OrientedWidth) * g.Scale))
+    g.OutHeight = num.MaxInt(1, num.RoundInt(g.CropH * num.Real(g.OrientedHeight) * g.Scale))
+}
+
+/// The steps of the last rendering, kept so that a small change does not
+/// run them all again.
+struct DevelopCache {
+    RawKey String
+    RawBase Option<imaging.FloatImage>
+    LensKey String
+    LensBase Option<imaging.FloatImage>
+    SpotKey String
+    SpotBase Option<imaging.FloatImage>
+    GeoKey String
+    GeoBase Option<imaging.FloatImage>
+    GeoCoords Option<num.Floats>
+    NrKey String
+    NrBase Option<imaging.FloatImage>
+    LocalKey String
+    LocalBase Option<imaging.FloatImage>
+    planes col.Map<MaskPlane>
+
+    fn Clear(&self) void { self = NewDevelopCache() }
+
+    fn Plane(self, key String) Option<MaskPlane> {
+        var found Option<MaskPlane> = .None
+        discard self.planes.Visit(key, fn(plane MaskPlane) void capture(&found) { found = .Some(plane.Share()) })
+        found
+    }
+
+    fn KeepPlane(&self, key String, plane MaskPlane) void {
+        self.planes.Set(key, plane.Share())
+    }
+
+    /// Returns the cache with the same images, for another holder.
+    fn Share(self) DevelopCache {
+        var planes = col.NewMap<MaskPlane>()
+        self.planes.Each(fn(key String, plane MaskPlane) void capture(&planes) { planes.Set(key, plane.Share()) })
+        DevelopCache {
+            RawKey = text.Copy(self.RawKey)
+            RawBase = copyOptional<imaging.FloatImage>(self.RawBase, shareImage)
+            LensKey = text.Copy(self.LensKey)
+            LensBase = copyOptional<imaging.FloatImage>(self.LensBase, shareImage)
+            SpotKey = text.Copy(self.SpotKey)
+            SpotBase = copyOptional<imaging.FloatImage>(self.SpotBase, shareImage)
+            GeoKey = text.Copy(self.GeoKey)
+            GeoBase = copyOptional<imaging.FloatImage>(self.GeoBase, shareImage)
+            GeoCoords = copyOptional<num.Floats>(self.GeoCoords, sharePlane)
+            NrKey = text.Copy(self.NrKey)
+            NrBase = copyOptional<imaging.FloatImage>(self.NrBase, shareImage)
+            LocalKey = text.Copy(self.LocalKey)
+            LocalBase = copyOptional<imaging.FloatImage>(self.LocalBase, shareImage)
+            planes = planes
+        }
+    }
+}
+
+fn shareImage(image imaging.FloatImage) imaging.FloatImage { image.Share() }
+
+fn NewDevelopCache() DevelopCache {
+    DevelopCache {
+        RawKey = ""
+        RawBase = .None
+        LensKey = ""
+        LensBase = .None
+        SpotKey = ""
+        SpotBase = .None
+        GeoKey = ""
+        GeoBase = .None
+        GeoCoords = .None
+        NrKey = ""
+        NrBase = .None
+        LocalKey = ""
+        LocalBase = .None
+        planes = col.NewMap<MaskPlane>()
+    }
+}
+
+/// Returns the kept image when it was made for the same key.
+fn keptFor(kept Option<imaging.FloatImage>, known String, key String) Option<imaging.FloatImage> {
+    if known != key return .None
+    copyOptional<imaging.FloatImage>(kept, shareImage)
+}
+
+/// A rendered photo, its geometry and where each pixel comes from.
+struct RenderResult {
+    Image imaging.FloatImage
+    Geometry GeometryMap
+    Coords num.Floats
+}
+
+/// Returns the perspective matrix of the transform settings.
+fn TransformHomography(d DevelopSettings, w i32, h i32) num.Numbers {
+    const p = Perspective {
+        Vertical = d.Get("transform.vertical")
+        Horizontal = d.Get("transform.horizontal")
+        Rotate = d.Get("transform.rotate")
+        Aspect = d.Get("transform.aspect")
+        Scale = d.Get("transform.scale")
+        X = d.Get("transform.x")
+        Y = d.Get("transform.y")
+    }
+    const still = num.Abs(p.Vertical) + num.Abs(p.Horizontal) + num.Abs(p.Rotate) + num.Abs(p.Aspect) + num.Abs(p.Scale - 1.0) + num.Abs(p.X) + num.Abs(p.Y)
+    if still < 0.000000001 return identity3()
+    PerspectiveHomography(p, w, h)
+}
+
+/// Reads guide lines written as four numbers each, split by semicolons.
+fn ParseGuides(value String) num.Numbers {
+    var out = num.NewNumbers()
+    const lines = SplitText(value, ";")
+    var i = 0
+    while i < lines.Len() {
+        const parts = SplitText(lines.At(i), ",")
+        var k = 0
+        while parts.Len() == 4 && k < 4 {
+            out.Push(ParseDouble(parts.At(k)))
+            k += 1
+        }
+        i += 1
+    }
+    out
+}
+
+fn FormatGuides(values num.Numbers) String {
+    var out = ""
+    var i = 0
+    while i + 3 < values.Len() {
+        var k = 0
+        while k < 4 {
+            var lead = if k > 0 { "," } else { ";" }
+            if i + k == 0 { lead = "" }
+            out = out + lead + num.Fixed(values.At(i + k), 5)
+            k += 1
+        }
+        i += 4
+    }
+    out
+}
+
+fn guideCost(lines num.Numbers, p Perspective, w i32, h i32) f64 {
+    const f = mat3(PerspectiveForward(p, w, h))
+    var cost = 0.0
+    var i = 0
+    while i + 3 < lines.Len() {
+        const from = f.Apply(lines.At(i), lines.At(i + 1))
+        const to = f.Apply(lines.At(i + 2), lines.At(i + 3))
+        const dx = to.X - from.X
+        const dy = to.Y - from.Y
+        const length = num.Hypot(dx, dy)
+        if length >= 0.000000001 {
+            const off = num.Min(num.Abs(dx), num.Abs(dy)) / length
+            cost += off * off
+        }
+        i += 4
+    }
+    cost
+}
+
+fn guidedTry(p Perspective, axis i32, by f64) Perspective {
+    var next = p
+    if axis == 0 { next.Vertical = num.Clamp(p.Vertical + by, -1.0, 1.0) }
+    if axis == 1 { next.Horizontal = num.Clamp(p.Horizontal + by, -1.0, 1.0) }
+    if axis == 2 { next.Rotate = num.Clamp(p.Rotate + by * 10.0, -10.0, 10.0) }
+    next
+}
+
+/// Finds the perspective that makes the guide lines level or upright.
+fn SolveGuided(lines num.Numbers, w i32, h i32) Perspective {
+    var found = tilted(0.0, 0.0, 0.0)
+    var best = guideCost(lines, found, w, h)
+    for step in [0.2, 0.05, 0.01, 0.002] {
+        var improved = true
+        var rounds = 0
+        while improved && rounds < 200 {
+            rounds += 1
+            improved = false
+            var turn = 0
+            while turn < 6 {
+                const next = guidedTry(found, turn / 2, if turn % 2 == 0 { 0.0 - step } else { step })
+                const cost = guideCost(lines, next, w, h)
+                if cost < best - 0.000000000001 {
+                    best = cost
+                    found = next
+                    improved = true
+                }
+                turn += 1
+            }
+        }
+    }
+    found
+}
+
+/// Returns the white balance of the edits as gains of the camera channels.
+fn WhiteBalanceMultipliers(photo DecodedPhoto, p EditParams) Multipliers {
+    var out = evenMultipliers()
+    const mode = p.Develop.GetText("wb.mode", "as-shot")
+    discard withRaw(photo.Raw, fn(raw RawData) void capture(&out, p, mode) {
+        if mode == "as-shot" {
+            out = raw.AsShotMultipliers
+            return
+        }
+        if mode == "auto" {
+            out = AutoWhiteBalance(raw)
+            return
+        }
+        out = MultipliersFor(raw, mode, p.Develop.Get("wb.temperature"), p.Develop.Get("wb.tint"))
+    })
+    out
+}
+
+/// Balances the mean of the pixels that are neither clipped nor black.
+fn AutoWhiteBalance(raw RawData) Multipliers {
+    const small = raw.Camera.ScaledToFit(256)
+    var sum = imaging.Rgba { R = 0.0 G = 0.0 B = 0.0 A = 0.0 }
+    var i = 0
+    while i < small.PixelCount() {
+        const r = small.Data.At(i * 4)
+        const g = small.Data.At(i * 4 + 1)
+        const b = small.Data.At(i * 4 + 2)
+        const high = max3(r, g, b)
+        if high <= 0.95 && high >= 0.02 {
+            sum.R += r
+            sum.G += g
+            sum.B += b
+        }
+        i += 1
+    }
+    if sum.R <= 0.0 || sum.B <= 0.0 return raw.AsShotMultipliers
+    Multipliers { R = sum.G / sum.R G = 1.0 B = sum.G / sum.B }
+}
+
+fn withRaw(raw Option<RawData>, visit fn(RawData) void) bool {
+    match raw {
+        Some(value): {
+            visit(value)
+            true
+        }
+        None: false
+    }
+}
+
+fn joinedKey(values [f64], rest [String]) String {
+    var out = ""
+    for value in values {
+        out = out + num.Fixed(value, 6) + ":"
+    }
+    for value in rest {
+        out = out + value + ":"
+    }
+    out
+}
+
+fn baseImage(photo DecodedPhoto, p EditParams, o RenderOptions, &cache DevelopCache) imaging.FloatImage {
+    if !photo.IsRaw() return photo.Image.Share()
+    const m = WhiteBalanceMultipliers(photo, p)
+    const profile = p.Develop.GetText("camera.profile", "")
+    const mode = text.Copy(o.HighlightMode)
+    const key = joinedKey([m.R, m.G, m.B], [mode, profile])
+    match keptFor(cache.RawBase, cache.RawKey, key) {
+        Some(kept): { return kept }
+        None: {}
+    }
+    var image = photo.Image.Share()
+    discard withRaw(photo.Raw, fn(source RawData) void capture(&image, o, profile, m) {
+        var raw = source.Copy()
+        raw.CameraProfileName = text.Copy(profile)
+        image = DevelopRaw(raw, m, o.HighlightMode)
+        if far(raw.BaselineExposure) { ScaleImage(&image, num.Pow(2.0, raw.BaselineExposure)) }
+    })
+    cache.RawBase = .Some(image.Share())
+    cache.RawKey = key
+    cache.LensKey = ""
+    cache.SpotKey = ""
+    cache.GeoKey = ""
+    image
+}
+
+fn lensSignature(d DevelopSettings) String {
+    var out = ""
+    d.Values.Each(fn(name String, value f64) void capture(&out) {
+        if text.StartsWith(name, "lens.") { out = out + name + "=" + num.Fixed(value, 6) + ";" }
+    })
+    out + d.GetText("lens.profile.id", "")
+}
+
+fn lensImage($base imaging.FloatImage, photo DecodedPhoto, p EditParams, &cache DevelopCache) imaging.FloatImage {
+    if !LensNeeded(p.Develop) return base
+    const key = lensSignature(p.Develop) + "@" + cache.RawKey
+    match keptFor(cache.LensBase, cache.LensKey, key) {
+        Some(kept): { return kept }
+        None: {}
+    }
+    const image = ApplyLens(base, p.Develop, photo.Meta)
+    cache.LensBase = .Some(image.Share())
+    cache.LensKey = key
+    cache.SpotKey = ""
+    cache.GeoKey = ""
+    image
+}
+
+/// Returns a text that changes whenever the spots do.
+fn SpotsSignature(p EditParams) String {
+    var out = jsons.NewWriter(false)
+    out.BeginArray()
+    p.Spots.Each(fn(_index i32, spot SpotEdit) void capture(&out) { spot.Write(&out) })
+    out.EndArray()
+    out.Text()
+}
+
+fn spotImage($lens imaging.FloatImage, p EditParams, o RenderOptions, &cache DevelopCache) imaging.FloatImage {
+    if !o.Spots || p.Spots.Len() == 0 return lens
+    const key = SpotsSignature(p) + "@" + cache.LensKey + cache.RawKey
+    match keptFor(cache.SpotBase, cache.SpotKey, key) {
+        Some(kept): { return kept }
+        None: {}
+    }
+    var image = lens.Copy()
+    p.Spots.Each(fn(_index i32, spot SpotEdit) void capture(&image) {
+        var one = spot.Clone()
+        RepairSpot(&image, &one)
+    })
+    cache.SpotBase = .Some(image.Share())
+    cache.SpotKey = key
+    cache.GeoKey = ""
+    image
+}
+
+struct resampleJob {
+    Source imaging.ImageView
+    Target imaging.ImageView
+    Coords num.FloatsView
+    Map GeometryMap
+    Ratio f64
+}
+
+fn resampleRows(job resampleJob, start i32, end i32) void {
+    const g = job.Map
+    const sw = num.Real(g.SourceWidth)
+    const sh = num.Real(g.SourceHeight)
+    var y = start
+    while y < end {
+        var x = 0
+        while x < g.OutWidth {
+            const from = g.Map(num.Real(x) + 0.5, num.Real(y) + 0.5)
+            const at = y * g.OutWidth + x
+            job.Coords.Set(at * 2, from.X / sw)
+            job.Coords.Set(at * 2 + 1, from.Y / sh)
+            const inside = from.X >= -0.5 && from.Y >= -0.5 && from.X <= sw + 0.5 && from.Y <= sh + 0.5
+            if inside {
+                const c = job.Source.Sample(from.X * job.Ratio, from.Y * job.Ratio)
+                job.Target.Data.Set(at * 4, c.R)
+                job.Target.Data.Set(at * 4 + 1, c.G)
+                job.Target.Data.Set(at * 4 + 2, c.B)
+                job.Target.Data.Set(at * 4 + 3, c.A)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Runs a geometry on an image.
+fn ResampleImage(source imaging.FloatImage, g GeometryMap) RenderResult {
+    var out = imaging.NewFloatImage(g.OutWidth, g.OutHeight)
+    var coords = num.NewFloats(g.OutWidth * g.OutHeight * 2)
+    var sampler = source.Share()
+    if g.Scale * g.StraightenScale < 0.75 {
+        const f = g.Scale * 1.5
+        const sw = num.MaxInt(1, num.Int(num.Real(source.Width) * f))
+        const sh = num.MaxInt(1, num.Int(num.Real(source.Height) * f))
+        if sw < source.Width && sh < source.Height { sampler = source.Resized(sw, sh) }
+    }
+    const job = resampleJob {
+        Source = sampler.View()
+        Target = out.View()
+        Coords = coords.View()
+        Map = g
+        Ratio = num.Real(sampler.Width) / num.Real(g.SourceWidth)
+    }
+    imaging.Range(g.OutHeight, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { resampleRows(job, start, end) }
+    }, 8)
+    RenderResult { Image = out Geometry = g Coords = coords }
+}
+
+fn geometryImage(spots imaging.FloatImage, photo DecodedPhoto, p EditParams, o RenderOptions, &cache DevelopCache) RenderResult {
+    const sw = if photo.FullWidth > 0 { photo.FullWidth } else { spots.Width }
+    const sh = if photo.FullHeight > 0 { photo.FullHeight } else { spots.Height }
+    var g = NewGeometryMap(p, sw, sh, 0, o.Crop)
+    const longest = num.Max(g.CropW * num.Real(g.OrientedWidth), g.CropH * num.Real(g.OrientedHeight))
+    const wanted = if o.MaxSide > 0 { num.Min(1.0, num.Real(o.MaxSide) / longest) } else { 1.0 }
+    g.Scale = num.Min(wanted, num.Real(spots.Width) / num.Real(sw))
+    fitOutput(&g)
+    const made = cache.SpotKey + cache.LensKey + cache.RawKey
+    const origin = "#" + LongText(num.LongOf(spots.Data.Handle()))
+    const key = g.Signature() + "@" + made + origin
+    match keptFor(cache.GeoBase, cache.GeoKey, key) {
+        Some(kept): {
+            match copyOptional<num.Floats>(cache.GeoCoords, sharePlane) {
+                Some(coords): { return RenderResult { Image = kept Geometry = g Coords = coords } }
+                None: {}
+            }
+        }
+        None: {}
+    }
+    const out = ResampleImage(spots, g)
+    cache.GeoBase = .Some(out.Image.Share())
+    cache.GeoCoords = .Some(out.Coords.Share())
+    cache.GeoKey = key
+    cache.NrKey = ""
+    out
+}
+
+fn noiseImage(geo imaging.FloatImage, p EditParams, o RenderOptions, &cache DevelopCache, res f64) imaging.FloatImage {
+    const d = p.Develop.Copy()
+    const light = d.Get("detail.noise.amount")
+    const color = d.Get("detail.color.amount")
+    if !o.Color || !o.Detail || (light < 0.000001 && color < 0.000001) return geo.Share()
+    const lightDetail = d.Get("detail.noise.detail")
+    const contrast = d.Get("detail.noise.contrast")
+    const colorDetail = d.Get("detail.color.detail")
+    const smoothness = d.Get("detail.color.smoothness")
+    const placed = text.Copy(cache.GeoKey)
+    const key = joinedKey([light, lightDetail, contrast, color, colorDetail, smoothness], [placed])
+    match keptFor(cache.NrBase, cache.NrKey, key) {
+        Some(kept): { return kept }
+        None: {}
+    }
+    var image = geo.Copy()
+    if light > 0.000001 { DenoiseLuminance(&image, light, lightDetail, contrast) }
+    if color > 0.000001 { SmoothColorNoise(&image, color, colorDetail, smoothness, res) }
+    cache.NrBase = .Some(image.Share())
+    cache.NrKey = key
+    image
+}
+
+fn neighbourhoodImage(clean imaging.FloatImage, t ToneValues, &cache DevelopCache, res f64) imaging.FloatImage {
+    const key = joinedKey([t.Dehaze, t.Highlights, t.Shadows, t.Texture, t.Clarity, t.Exposure], [text.Copy(cache.NrKey), text.Copy(cache.GeoKey)])
+    match keptFor(cache.LocalBase, cache.LocalKey, key) {
+        Some(kept): {
+            if kept.Width == clean.Width && kept.Height == clean.Height return kept.Copy()
+        }
+        None: {}
+    }
+    var image = clean.Copy()
+    ToneNeighbourhood(&image, t, res)
+    cache.LocalBase = .Some(image.Copy())
+    cache.LocalKey = key
+    image
+}
+
+/// Renders a photo with its edits and tells where each pixel comes from.
+fn RenderPhotoFull(photo DecodedPhoto, p EditParams, o RenderOptions, &cache DevelopCache) RenderResult {
+    const base = baseImage(photo, p, o, &cache)
+    const lens = lensImage($base, photo, p, &cache)
+    const spots = spotImage($lens, p, o, &cache)
+    const geo = geometryImage(spots, photo, p, o, &cache)
+    const res = geo.Geometry.Scale
+    const clean = noiseImage(geo.Image, p, o, &cache, res)
+    if !o.Color return RenderResult { Image = clean.Copy() Geometry = geo.Geometry Coords = geo.Coords.Share() }
+    var t = ToneSettingsOf(p)
+    if photo.IsRaw() && p.Develop.GetText("raw.base", "") != "linear" { t.SetBaseCurve(RawBaseCurve()) }
+    var image = neighbourhoodImage(clean, t.Values, &cache, res)
+    TonePixels(&image, t)
+    if o.Locals { ApplyLocals(&image, p, geo.Coords, geo.Geometry, &cache, res) }
+    if o.Detail { SharpenFinal(&image, p, res) }
+    ApplyEffects(&image, p, res)
+    RenderResult { Image = image Geometry = geo.Geometry Coords = geo.Coords.Share() }
+}
+
+/// Renders a photo with its edits.
+fn RenderPhoto(photo DecodedPhoto, p EditParams, o RenderOptions) imaging.FloatImage {
+    var cache = NewDevelopCache()
+    RenderPhotoCached(photo, p, o, &cache)
+}
+
+/// Renders a photo with its edits and keeps the steps for the next time.
+fn RenderPhotoCached(photo DecodedPhoto, p EditParams, o RenderOptions, &cache DevelopCache) imaging.FloatImage {
+    const result = RenderPhotoFull(photo, p, o, &cache)
+    result.Image.Share()
+}

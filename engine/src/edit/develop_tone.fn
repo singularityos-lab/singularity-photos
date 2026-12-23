@@ -1,0 +1,717 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+
+/// A curve the pixel workers read; Master and the like stay off when the
+/// curve changes nothing.
+struct curveView {
+    On bool
+    Points num.FloatsView
+}
+
+fn noCurve() curveView {
+    const empty = num.NewFloats(0)
+    curveView { On = false Points = empty.View() }
+}
+
+/// Everything the colour stage does to one pixel, in numbers that can be
+/// handed to other threads.
+struct ToneValues {
+    Exposure f64
+    WbR f64
+    WbG f64
+    WbB f64
+    Highlights f64
+    Shadows f64
+    Whites f64
+    Blacks f64
+    Contrast f64
+    Brightness f64
+    BlackPoint f64
+    WhitePoint f64
+    Saturation f64
+    Vibrance f64
+    Texture f64
+    Clarity f64
+    Dehaze f64
+    HslHue [8]f64
+    HslSat [8]f64
+    HslLum [8]f64
+    HasHsl bool
+    BwMix [8]f64
+    Bw bool
+    Sepia bool
+    GradeHue [4]f64
+    GradeSat [4]f64
+    GradeLum [4]f64
+    HasGrading bool
+    GradeBlending f64
+    GradeBalance f64
+    CalShadowTint f64
+    CalHue [3]f64
+    CalSat [3]f64
+    HasCalibration bool
+    LutAmount f64
+    ProfileAmount f64
+    master curveView
+    red curveView
+    green curveView
+    blue curveView
+    base curveView
+    lutOn bool
+    lut lutView
+}
+
+/// The settings of the colour stage and the tables they read.
+struct ToneSettings {
+    Values ToneValues
+    Profile String
+    kept col.Vec<num.Floats>
+
+    /// Reports whether some setting looks at the pixels around each one.
+    fn NeedsNeighbourhood(self) bool {
+        const v = self.Values
+        far(v.Highlights) || far(v.Shadows) || far(v.Texture) || far(v.Clarity) || far(v.Dehaze)
+    }
+
+    fn keep(&self, table num.Floats) curveView {
+        self.kept.Push(table.Share())
+        curveView { On = true Points = table.View() }
+    }
+
+    fn SetMaster(&self, table num.Floats) void { self.Values.master = self.keep(table) }
+
+    fn SetRed(&self, table num.Floats) void { self.Values.red = self.keep(table) }
+
+    fn SetGreen(&self, table num.Floats) void { self.Values.green = self.keep(table) }
+
+    fn SetBlue(&self, table num.Floats) void { self.Values.blue = self.keep(table) }
+
+    fn SetBaseCurve(&self, table num.Floats) void { self.Values.base = self.keep(table) }
+
+    fn SetLut(&self, lut Lut3D) void {
+        self.kept.Push(lut.Table.Share())
+        self.Values.lut = lut.onWorkers()
+        self.Values.lutOn = true
+    }
+}
+
+fn far(value f64) bool {
+    num.Abs(value) > 0.000001
+}
+
+fn eightZeros() [8]f64 {
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+}
+
+/// Settings that leave every pixel as it is.
+fn NewToneSettings() ToneSettings {
+    ToneSettings {
+        Values = ToneValues {
+            Exposure = 1.0
+            WbR = 1.0
+            WbG = 1.0
+            WbB = 1.0
+            Highlights = 0.0
+            Shadows = 0.0
+            Whites = 0.0
+            Blacks = 0.0
+            Contrast = 0.0
+            Brightness = 0.0
+            BlackPoint = 0.0
+            WhitePoint = 1.0
+            Saturation = 0.0
+            Vibrance = 0.0
+            Texture = 0.0
+            Clarity = 0.0
+            Dehaze = 0.0
+            HslHue = eightZeros()
+            HslSat = eightZeros()
+            HslLum = eightZeros()
+            HasHsl = false
+            BwMix = eightZeros()
+            Bw = false
+            Sepia = false
+            GradeHue = [0.0, 0.0, 0.0, 0.0]
+            GradeSat = [0.0, 0.0, 0.0, 0.0]
+            GradeLum = [0.0, 0.0, 0.0, 0.0]
+            HasGrading = false
+            GradeBlending = 0.5
+            GradeBalance = 0.0
+            CalShadowTint = 0.0
+            CalHue = [0.0, 0.0, 0.0]
+            CalSat = [0.0, 0.0, 0.0]
+            HasCalibration = false
+            LutAmount = 1.0
+            ProfileAmount = 1.0
+            master = noCurve()
+            red = noCurve()
+            green = noCurve()
+            blue = noCurve()
+            base = noCurve()
+            lutOn = false
+            lut = noLut()
+        }
+        Profile = ""
+        kept = col.NewVec<num.Floats>()
+    }
+}
+
+/// Returns the curve raw photos start from.
+fn RawBaseCurve() num.Floats {
+    CurveOf([0.06, 0.2, 0.45, 0.75], [0.035, 0.2, 0.55, 0.86]).Lut(1024)
+}
+
+/// Goes from 0 to 1 between two edges without corners.
+fn Smooth(e0 f64, e1 f64, x f64) f64 {
+    const t = num.Clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn scaleRows(image imaging.ImageView, k f64, start i32, end i32) void {
+    const w = image.Width
+    var i = start * w * 4
+    while i < end * w * 4 {
+        if (i & 3) != 3 { image.Data.Set(i, image.Data.At(i) * k) }
+        i += 1
+    }
+}
+
+/// Multiplies the colours of an image.
+fn ScaleImage(&image imaging.FloatImage, k f64) void {
+    const job = image.View()
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job, k) {
+        fn(start i32, end i32) void capture(job, k) { scaleRows(job, k, start, end) }
+    }, 8)
+}
+
+/// Turns the four sliders of the tone regions into a curve.
+fn ParametricLut(d DevelopSettings) num.Floats {
+    const amounts = [d.Get("tone.shadows"), d.Get("tone.darks"), d.Get("tone.lights"), d.Get("tone.highlights")]
+    const edges = [0.0, d.Get("tone.split1"), d.Get("tone.split2"), d.Get("tone.split3"), 1.0]
+    var table = num.NewFloats(1024)
+    var i = 0
+    while i < 1024 {
+        const x = num.Real(i) / 1023.0
+        var y = x
+        var r = 0
+        while r < 4 {
+            const amount = amounts[slot(r)]
+            const low = edges[slot(r)]
+            const high = edges[slot(r + 1)]
+            const half = (high - low) * 0.9 + 0.05
+            const gap = num.Abs(x - (low + high) / 2.0) / half
+            if num.Abs(amount) >= 0.000000001 && gap < 1.0 {
+                const bump = 0.5 + 0.5 * num.Cos(num.Pi() * gap)
+                const room = if r < 2 { 1.0 - x } else { x }
+                y += amount * 0.22 * bump * num.Clamp(num.Sqrt(num.Max(0.0, room * x * 4.0)), 0.0, 1.0)
+            }
+            r += 1
+        }
+        table.Set(i, num.Clamp(y, 0.0, 1.0))
+        i += 1
+    }
+    i = 1
+    while i < 1024 {
+        if table.At(i) < table.At(i - 1) { table.Set(i, table.At(i - 1)) }
+        i += 1
+    }
+    table
+}
+
+fn lookup(lut num.FloatsView, v f64) f64 {
+    const last = lut.Len() - 1
+    if v <= 0.0 return lut.At(0) + v
+    if v >= 1.0 return lut.At(last) + (v - 1.0)
+    const f = v * num.Real(last)
+    const i = num.Int(f)
+    if i >= last return lut.At(last)
+    const t = f - num.Real(i)
+    lut.At(i) * (1.0 - t) + lut.At(i + 1) * t
+}
+
+/// Reads a curve at a value; past the ends it goes on in a straight line.
+fn LookupCurve(lut num.Floats, v f64) f64 {
+    lookup(lut.View(), v)
+}
+
+fn isIdentityLut(lut num.Floats) bool {
+    var i = 0
+    while i < lut.Len() {
+        if num.Abs(lut.At(i) - num.Real(i) / num.Real(lut.Len() - 1)) > 0.00001 return false
+        i += 1
+    }
+    true
+}
+
+fn setBands(d DevelopSettings, &t ToneValues) void {
+    var i usize = 0
+    for band in HslBands() {
+        t.HslHue[i] = d.Get("hsl.hue." + band)
+        t.HslSat[i] = d.Get("hsl.sat." + band)
+        t.HslLum[i] = d.Get("hsl.lum." + band)
+        t.BwMix[i] = d.Get("bw." + band)
+        if t.HslHue[i] != 0.0 || t.HslSat[i] != 0.0 || t.HslLum[i] != 0.0 { t.HasHsl = true }
+        i += 1
+    }
+}
+
+fn groupKey(group String, member String, value String) String {
+    group + member + value
+}
+
+fn setGrading(d DevelopSettings, &t ToneValues) void {
+    var i usize = 0
+    for zone in ["shadows", "midtones", "highlights", "global"] {
+        t.GradeHue[i] = d.Get(groupKey("grading.", zone, ".hue"))
+        t.GradeSat[i] = d.Get(groupKey("grading.", zone, ".sat"))
+        t.GradeLum[i] = d.Get(groupKey("grading.", zone, ".lum"))
+        if t.GradeSat[i] != 0.0 || t.GradeLum[i] != 0.0 { t.HasGrading = true }
+        i += 1
+    }
+    t.GradeBlending = d.Get("grading.blending")
+    t.GradeBalance = d.Get("grading.balance")
+}
+
+fn setCalibration(d DevelopSettings, &t ToneValues) void {
+    t.CalShadowTint = d.Get("calibration.shadows.tint")
+    var i usize = 0
+    for primary in ["red", "green", "blue"] {
+        t.CalHue[i] = d.Get(groupKey("calibration.", primary, ".hue"))
+        t.CalSat[i] = d.Get(groupKey("calibration.", primary, ".sat"))
+        if t.CalHue[i] != 0.0 || t.CalSat[i] != 0.0 { t.HasCalibration = true }
+        i += 1
+    }
+    if t.CalShadowTint != 0.0 { t.HasCalibration = true }
+}
+
+fn setSliders(p EditParams, &t ToneValues) void {
+    const eff = EffectiveValues(p)
+    t.Exposure = num.Pow(2.0, eff.At(Adjustment.Exposure.Index()) * 2.0)
+    const warmth = eff.At(Adjustment.Warmth.Index())
+    const tint = eff.At(Adjustment.Tint.Index())
+    t.WbR = num.Pow(2.0, warmth * 0.35 + tint * 0.08)
+    t.WbG = num.Pow(2.0, 0.0 - tint * 0.3)
+    t.WbB = num.Pow(2.0, tint * 0.08 - warmth * 0.35)
+    t.Highlights = eff.At(Adjustment.Highlights.Index())
+    t.Shadows = eff.At(Adjustment.Shadows.Index())
+    t.Whites = eff.At(Adjustment.Whites.Index())
+    t.Blacks = eff.At(Adjustment.Blacks.Index())
+    t.Contrast = eff.At(Adjustment.Contrast.Index())
+    t.Brightness = eff.At(Adjustment.Brightness.Index())
+    t.Saturation = eff.At(Adjustment.Saturation.Index())
+    t.Vibrance = eff.At(Adjustment.Vibrance.Index())
+    t.Texture = eff.At(Adjustment.Texture.Index())
+    t.Clarity = eff.At(Adjustment.Clarity.Index())
+    t.Dehaze = eff.At(Adjustment.Dehaze.Index())
+    t.BlackPoint = p.BlackPoint
+    t.WhitePoint = p.WhitePoint
+}
+
+/// Reads the settings of the colour stage out of the edits of a photo.
+fn ToneSettingsOf(p EditParams) ToneSettings {
+    var t = NewToneSettings()
+    const d = p.Develop.Copy()
+    setSliders(p, &t.Values)
+    const steps = ParametricLut(d)
+    const master = d.Curve("master").Lut(1024)
+    var composed = num.NewFloats(1024)
+    var i = 0
+    while i < 1024 {
+        composed.Set(i, LookupCurve(master, steps.At(i)))
+        i += 1
+    }
+    if !isIdentityLut(composed) { t.SetMaster(composed) }
+    if d.HasCurve("red") { t.SetRed(d.Curve("red").Lut(1024)) }
+    if d.HasCurve("green") { t.SetGreen(d.Curve("green").Lut(1024)) }
+    if d.HasCurve("blue") { t.SetBlue(d.Curve("blue").Lut(1024)) }
+    setBands(d, &t.Values)
+    var mono = false
+    match FindFilterPreset(p.Filter) {
+        Some(preset): match preset.Mode {
+            Mono: { mono = true }
+            Sepia: { t.Values.Sepia = true }
+            Color: {}
+        }
+        None: {}
+    }
+    t.Values.Bw = mono || d.GetText("treatment", "") == "bw"
+    setGrading(d, &t.Values)
+    setCalibration(d, &t.Values)
+    const lutPath = d.GetText("lut", "")
+    if lutPath != "" {
+        match CachedLut(lutPath) {
+            Some(lut): { t.SetLut(lut) }
+            None: {}
+        }
+        t.Values.LutAmount = d.Get("lut.amount")
+    }
+    t.Profile = d.GetText("profile", "")
+    t.Values.ProfileAmount = d.Get("profile.amount")
+    ApplyCreativeProfile(&t)
+    t
+}
+
+/// A colour as hue in degrees, saturation and lightness.
+struct Hsl {
+    H f64
+    S f64
+    L f64
+}
+
+fn RgbToHsl(r f64, g f64, b f64) Hsl {
+    const high = max3(r, g, b)
+    const low = min3(r, g, b)
+    const l = (high + low) / 2.0
+    const range = high - low
+    if range < 0.000001 return Hsl { H = 0.0 S = 0.0 L = l }
+    const s = num.Clamp(if l > 0.5 { range / (2.0 - high - low) } else { range / (high + low) }, 0.0, 1.0)
+    if high == r return Hsl { H = 60.0 * ((g - b) / range + if g < b { 6.0 } else { 0.0 }) S = s L = l }
+    if high == g return Hsl { H = 60.0 * ((b - r) / range + 2.0) S = s L = l }
+    Hsl { H = 60.0 * ((r - g) / range + 4.0) S = s L = l }
+}
+
+fn hueChannel(p f64, q f64, turn f64) f64 {
+    var t = turn
+    if t < 0.0 { t += 1.0 }
+    if t > 1.0 { t -= 1.0 }
+    if t < 1.0 / 6.0 return p + (q - p) * 6.0 * t
+    if t < 0.5 return q
+    if t < 2.0 / 3.0 return p + (q - p) * (2.0 / 3.0 - t) * 6.0
+    p
+}
+
+fn HslToRgb(h f64, s f64, l f64) imaging.Rgba {
+    if s <= 0.0 return gray(l)
+    const q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s }
+    const p = 2.0 * l - q
+    const turn = num.Mod(num.Mod(h, 360.0) + 360.0, 360.0) / 360.0
+    imaging.Rgba { R = hueChannel(p, q, turn + 1.0 / 3.0) G = hueChannel(p, q, turn) B = hueChannel(p, q, turn - 1.0 / 3.0) A = 1.0 }
+}
+
+fn gray(v f64) imaging.Rgba {
+    imaging.Rgba { R = v G = v B = v A = 1.0 }
+}
+
+fn unit(v f64) f64 {
+    num.Clamp(v, 0.0, 1.0)
+}
+
+fn hslOf(c imaging.Rgba) Hsl {
+    RgbToHsl(unit(c.R), unit(c.G), unit(c.B))
+}
+
+/// Adds back what a colour had outside of 0 and 1.
+fn withOver(c imaging.Rgba, before imaging.Rgba) imaging.Rgba {
+    imaging.Rgba {
+        R = c.R + (before.R - unit(before.R))
+        G = c.G + (before.G - unit(before.G))
+        B = c.B + (before.B - unit(before.B))
+        A = before.A
+    }
+}
+
+/// The hue closest to zero that points the same way.
+fn nearTurn(degrees f64) f64 {
+    var d = degrees
+    while d > 180.0 { d -= 360.0 }
+    while d < -180.0 { d += 360.0 }
+    d
+}
+
+/// Tells how much each of the eight colour bands has to say on a hue.
+fn BandWeights(hue f64) [8]f64 {
+    const hues = HslBandHues()
+    var weights = eightZeros()
+    var total = 0.0
+    var i usize = 0
+    while i < 8 {
+        const c = hues[i]
+        const d = nearTurn(hue - c)
+        const span = if d >= 0.0 { num.Mod(hues[(i + 1) % 8] - c + 360.0, 360.0) } else { num.Mod(c - hues[(i + 7) % 8] + 360.0, 360.0) }
+        const x = num.Abs(d) / span
+        const w = if x >= 1.0 { 0.0 } else { 0.5 + 0.5 * num.Cos(num.Pi() * x) }
+        weights[i] = w
+        total += w
+        i += 1
+    }
+    if total <= 0.000001 return weights
+    i = 0
+    while i < 8 {
+        weights[i] = weights[i] / total
+        i += 1
+    }
+    weights
+}
+
+fn throughCurve(curve curveView, c imaging.Rgba) imaging.Rgba {
+    if !curve.On return c
+    imaging.Rgba { R = lookup(curve.Points, c.R) G = lookup(curve.Points, c.G) B = lookup(curve.Points, c.B) A = c.A }
+}
+
+fn eachChannel(c imaging.Rgba, amount f64, change fn(f64, f64) f64) imaging.Rgba {
+    imaging.Rgba { R = change(c.R, amount) G = change(c.G, amount) B = change(c.B, amount) A = c.A }
+}
+
+fn liftWhites(v f64, amount f64) f64 {
+    v + amount * 0.2 * v * Smooth(0.5, 1.0, v)
+}
+
+fn liftBlacks(v f64, amount f64) f64 {
+    v + amount * 0.2 * (1.0 - Smooth(0.0, 0.5, v)) * (1.0 - unit(v))
+}
+
+/// Steepens, or with a negative amount flattens, the middle of the range.
+fn ContrastCurve(e f64, c f64) f64 {
+    if e <= 0.0 || e >= 1.0 return e
+    if c > 0.0 return e + (e * e * (3.0 - 2.0 * e) - e) * c
+    const inverse = 0.5 - num.Sin(num.Asin(1.0 - 2.0 * e) / 3.0)
+    e + (inverse - e) * (0.0 - c)
+}
+
+fn brighten(v f64, amount f64) f64 {
+    Brighten(unit(v), amount)
+}
+
+/// Moves a colour away from its own gray.
+fn spreadColor(c imaging.Rgba, factor f64) imaging.Rgba {
+    const l = lumaOf(c.R, c.G, c.B)
+    imaging.Rgba { R = l + (c.R - l) * factor G = l + (c.G - l) * factor B = l + (c.B - l) * factor A = c.A }
+}
+
+fn colorStages(t ToneValues, encoded imaging.Rgba) imaging.Rgba {
+    var c = encoded
+    if t.HasCalibration { c = calibrate(t, c) }
+    if t.HasHsl { c = moveBands(t, c) }
+    if t.Vibrance != 0.0 {
+        const spread = unit(max3(c.R, c.G, c.B)) - unit(min3(c.R, c.G, c.B))
+        c = spreadColor(c, 1.0 + t.Vibrance * (1.0 - spread))
+    }
+    if t.Saturation != 0.0 { c = spreadColor(c, 1.0 + t.Saturation) }
+    if t.HasGrading { c = grade(t, c) }
+    if t.Bw { return withoutColor(t, c) }
+    if t.Sepia { return sepia(c) }
+    c
+}
+
+fn withoutColor(t ToneValues, c imaging.Rgba) imaging.Rgba {
+    const tone = hslOf(c)
+    const weights = BandWeights(tone.H)
+    var k = 0.0
+    var i usize = 0
+    while i < 8 {
+        k += weights[i] * t.BwMix[i]
+        i += 1
+    }
+    var out = gray(lumaOf(c.R, c.G, c.B) * (1.0 + k * tone.S))
+    out.A = c.A
+    out
+}
+
+fn sepia(c imaging.Rgba) imaging.Rgba {
+    const r = unit(c.R)
+    const g = unit(c.G)
+    const b = unit(c.B)
+    imaging.Rgba {
+        R = 0.393 * r + 0.769 * g + 0.189 * b
+        G = 0.349 * r + 0.686 * g + 0.168 * b
+        B = 0.272 * r + 0.534 * g + 0.131 * b
+        A = c.A
+    }
+}
+
+/// Takes one linear pixel through every colour setting.
+fn TonePixel(t ToneValues, linear imaging.Rgba) imaging.Rgba {
+    var c = imaging.Rgba {
+        R = imaging.LinearToSrgb(linear.R * t.Exposure * t.WbR)
+        G = imaging.LinearToSrgb(linear.G * t.Exposure * t.WbG)
+        B = imaging.LinearToSrgb(linear.B * t.Exposure * t.WbB)
+        A = linear.A
+    }
+    if t.BlackPoint > 0.000001 || t.WhitePoint < 0.999999 {
+        const range = t.WhitePoint - t.BlackPoint
+        c = imaging.Rgba { R = (c.R - t.BlackPoint) / range G = (c.G - t.BlackPoint) / range B = (c.B - t.BlackPoint) / range A = c.A }
+    }
+    c = throughCurve(t.base, c)
+    if t.Whites != 0.0 { c = eachChannel(c, t.Whites, liftWhites) }
+    if t.Blacks != 0.0 { c = eachChannel(c, t.Blacks, liftBlacks) }
+    if t.Contrast != 0.0 { c = eachChannel(c, t.Contrast, ContrastCurve) }
+    if t.Brightness != 0.0 { c = eachChannel(c, t.Brightness, brighten) }
+    c = throughCurve(t.master, c)
+    if t.red.On { c.R = lookup(t.red.Points, c.R) }
+    if t.green.On { c.G = lookup(t.green.Points, c.G) }
+    if t.blue.On { c.B = lookup(t.blue.Points, c.B) }
+    c = colorStages(t, c)
+    if t.lutOn && t.LutAmount > 0.0 {
+        const l = t.lut.Apply(unit(c.R), unit(c.G), unit(c.B))
+        const mix = t.LutAmount
+        const red = c.R
+        const green = c.G
+        const blue = c.B
+        c = imaging.Rgba { R = red + (l.R - red) * mix G = green + (l.G - green) * mix B = blue + (l.B - blue) * mix A = c.A }
+    }
+    imaging.Rgba { R = imaging.SrgbToLinear(c.R) G = imaging.SrgbToLinear(c.G) B = imaging.SrgbToLinear(c.B) A = c.A }
+}
+
+fn moveBands(t ToneValues, c imaging.Rgba) imaging.Rgba {
+    const tone = hslOf(c)
+    if tone.S < 0.0001 return c
+    const weights = BandWeights(tone.H)
+    var dh = 0.0
+    var ds = 0.0
+    var dl = 0.0
+    var i usize = 0
+    while i < 8 {
+        dh += weights[i] * t.HslHue[i]
+        ds += weights[i] * t.HslSat[i]
+        dl += weights[i] * t.HslLum[i]
+        i += 1
+    }
+    const l = unit(tone.L + dl * 0.3 * tone.S * (1.0 - num.Abs(2.0 * tone.L - 1.0)))
+    withOver(HslToRgb(tone.H + dh * 30.0, unit(tone.S * (1.0 + ds)), l), c)
+}
+
+fn tintVector(hue f64) imaging.Rgba {
+    const c = HslToRgb(hue, 1.0, 0.5)
+    const mean = (c.R + c.G + c.B) / 3.0
+    imaging.Rgba { R = c.R - mean G = c.G - mean B = c.B - mean A = 1.0 }
+}
+
+fn grade(t ToneValues, before imaging.Rgba) imaging.Rgba {
+    var c = before
+    const lum = unit(lumaOf(c.R, c.G, c.B))
+    const pivot = 0.5 - t.GradeBalance * 0.3
+    const power = 1.0 / (0.35 + t.GradeBlending)
+    const dark = num.Pow(unit(1.0 - lum / pivot), power)
+    const light = num.Pow(unit((lum - pivot) / (1.0 - pivot)), power)
+    const share = [dark, unit(1.0 - dark - light), light, 1.0]
+    var i usize = 0
+    while i < 4 {
+        if t.GradeSat[i] != 0.0 || t.GradeLum[i] != 0.0 {
+            const tint = tintVector(t.GradeHue[i])
+            const k = t.GradeSat[i] * 0.35 * share[i]
+            const lift = t.GradeLum[i] * 0.25 * share[i]
+            c.R += tint.R * k + lift
+            c.G += tint.G * k + lift
+            c.B += tint.B * k + lift
+        }
+        i += 1
+    }
+    c
+}
+
+fn calibrate(t ToneValues, before imaging.Rgba) imaging.Rgba {
+    var c = before
+    if t.CalShadowTint != 0.0 {
+        const lum = unit(lumaOf(c.R, c.G, c.B))
+        const k = t.CalShadowTint * 0.06 * (1.0 - lum) * (1.0 - lum)
+        c.G -= k
+        c.R += k * 0.5
+        c.B += k * 0.5
+    }
+    const tone = hslOf(c)
+    if tone.S < 0.0001 return c
+    const centres = [0.0, 120.0, 240.0]
+    var dh = 0.0
+    var ds = 0.0
+    var i usize = 0
+    while i < 3 {
+        const x = num.Abs(nearTurn(tone.H - centres[i])) / 120.0
+        const weight = if x >= 1.0 { 0.0 } else { 0.5 + 0.5 * num.Cos(num.Pi() * x) }
+        dh += weight * t.CalHue[i] * 20.0
+        ds += weight * t.CalSat[i] * 0.5
+        i += 1
+    }
+    withOver(HslToRgb(tone.H + dh, unit(tone.S * (1.0 + ds)), tone.L), c)
+}
+
+/// Runs the settings that look at the pixels around each one.
+fn ToneNeighbourhood(&image imaging.FloatImage, t ToneValues, res f64) void {
+    if far(t.Dehaze) { DehazeImage(&image, t.Dehaze) }
+    if far(t.Highlights) || far(t.Shadows) || far(t.Texture) || far(t.Clarity) {
+        LocalTone(&image, localToneOf(t), res)
+    }
+}
+
+fn toneRows(image imaging.ImageView, t ToneValues, start i32, end i32) void {
+    const w = image.Width
+    var i = start * w * 4
+    while i < end * w * 4 {
+        const c = TonePixel(t, imaging.Rgba { R = image.Data.At(i) G = image.Data.At(i + 1) B = image.Data.At(i + 2) A = 1.0 })
+        image.Data.Set(i, c.R)
+        image.Data.Set(i + 1, c.G)
+        image.Data.Set(i + 2, c.B)
+        i += 4
+    }
+}
+
+/// Runs the settings that change each pixel by itself.
+fn TonePixels(&image imaging.FloatImage, settings ToneSettings) void {
+    const job = image.View()
+    const t = settings.Values
+    imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job, t) {
+        fn(start i32, end i32) void capture(job, t) { toneRows(job, t, start, end) }
+    }, 8)
+}
+
+/// Runs the whole colour stage on an image.
+fn RenderTone(&image imaging.FloatImage, p EditParams, res f64) void {
+    const t = ToneSettingsOf(p)
+    ToneNeighbourhood(&image, t.Values, res)
+    TonePixels(&image, t)
+}
+
+fn CreativeProfileIds() [7]String {
+    ["", "vivid", "landscape", "portrait", "neutral", "monochrome", "matte"]
+}
+
+fn CreativeProfileLabel(id String) String {
+    if id == "vivid" return gio.Gettext("Vivid")
+    if id == "landscape" return gio.Gettext("Landscape")
+    if id == "portrait" return gio.Gettext("Portrait")
+    if id == "neutral" return gio.Gettext("Neutral")
+    if id == "monochrome" return gio.Gettext("Monochrome")
+    if id == "matte" return gio.Gettext("Matte")
+    gio.Gettext("Standard")
+}
+
+/// Adds what the chosen creative profile does to the settings.
+fn ApplyCreativeProfile(&settings ToneSettings) void {
+    const id = text.Copy(settings.Profile)
+    var t = settings.Values
+    const k = t.ProfileAmount
+    if id == "vivid" {
+        t.Saturation += 0.2 * k
+        t.Contrast += 0.15 * k
+        t.Vibrance += 0.15 * k
+    }
+    if id == "landscape" {
+        t.HslSat[3] += 0.25 * k
+        t.HslSat[4] += 0.2 * k
+        t.HslSat[5] += 0.25 * k
+        t.HasHsl = true
+        t.Contrast += 0.1 * k
+        t.Clarity += 0.1 * k
+    }
+    if id == "portrait" {
+        t.Contrast -= 0.08 * k
+        t.HslSat[1] -= 0.1 * k
+        t.HslLum[1] += 0.1 * k
+        t.HasHsl = true
+    }
+    if id == "neutral" {
+        t.Contrast -= 0.2 * k
+        t.Saturation -= 0.1 * k
+    }
+    if id == "monochrome" { t.Bw = k >= 0.5 }
+    if id == "matte" {
+        t.Contrast -= 0.1 * k
+        t.Blacks += 0.35 * k
+        t.Saturation -= 0.15 * k
+    }
+    settings.Values = t
+}

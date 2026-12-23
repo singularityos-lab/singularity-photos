@@ -1,0 +1,1027 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+import texts
+
+fn truncatedPsd() PhotoError { .Invalid("Truncated PSD file") }
+
+/// A place in the bytes of a file; reading past the end is remembered and
+/// gives zeros.
+struct psdReader {
+    data num.Octets
+    pos i32
+    broken bool
+
+    fn left(self) i32 { self.data.Len() - self.pos }
+
+    fn need(&self, amount i32) bool {
+        if amount < 0 || amount > self.left() { self.broken = true }
+        !self.broken
+    }
+
+    fn skip(&self, amount i64) void {
+        if amount < 0 || amount > wide(self.left()) {
+            self.broken = true
+            return
+        }
+        self.pos += num.IntOf(amount)
+    }
+
+    /// Returns where a run of bytes starting here ends.
+    fn span(&self, length i64) i32 {
+        if length < 0 || length > wide(self.left()) {
+            self.broken = true
+            return self.pos
+        }
+        self.pos + num.IntOf(length)
+    }
+
+    fn seek(&self, place i32) void {
+        if place < 0 || place > self.data.Len() {
+            self.broken = true
+            return
+        }
+        self.pos = place
+    }
+
+    fn u8(&self) i32 {
+        if !self.need(1) return 0
+        self.pos += 1
+        self.data.At(self.pos - 1)
+    }
+
+    fn u16(&self) i32 {
+        if !self.need(2) return 0
+        self.pos += 2
+        be16(self.data, self.pos - 2)
+    }
+
+    fn i16(&self) i32 {
+        const v = self.u16()
+        if v >= 32768 { v - 65536 } else { v }
+    }
+
+    fn u32(&self) i64 {
+        if !self.need(4) return 0
+        self.pos += 4
+        be32(self.data, self.pos - 4)
+    }
+
+    fn i32At(&self) i32 { num.IntOfWrapping(self.u32()) }
+
+    fn mark(&self) String {
+        if !self.need(4) return ""
+        self.pos += 4
+        OctetsText(self.data, self.pos - 4, self.pos)
+    }
+}
+
+struct psdChannel implements col.Cloner<psdChannel> {
+    Id i32
+    Length i64
+    Plane Option<num.Floats>
+
+    fn Clone(self) psdChannel {
+        psdChannel { Id = self.Id Length = self.Length Plane = copyOptional<num.Floats>(self.Plane, sharePlane) }
+    }
+}
+
+/// What the file says of one layer.
+struct psdRecord implements col.Cloner<psdRecord> {
+    Top i32
+    Left i32
+    Bottom i32
+    Right i32
+    Channels col.Vec<psdChannel>
+    Blend String
+    Opacity i32
+    Flags i32
+    Name String
+    MaskTop i32
+    MaskLeft i32
+    MaskBottom i32
+    MaskRight i32
+    MaskDefault i32
+    MaskFlags i32
+    Section i32
+    SectionBlend String
+
+    fn Clone(self) psdRecord {
+        psdRecord {
+            Top = self.Top
+            Left = self.Left
+            Bottom = self.Bottom
+            Right = self.Right
+            Channels = col.CloneVec(self.Channels)
+            Blend = text.Copy(self.Blend)
+            Opacity = self.Opacity
+            Flags = self.Flags
+            Name = text.Copy(self.Name)
+            MaskTop = self.MaskTop
+            MaskLeft = self.MaskLeft
+            MaskBottom = self.MaskBottom
+            MaskRight = self.MaskRight
+            MaskDefault = self.MaskDefault
+            MaskFlags = self.MaskFlags
+            Section = self.Section
+            SectionBlend = text.Copy(self.SectionBlend)
+        }
+    }
+
+    fn mode(self) String {
+        if self.Section > 0 && self.SectionBlend != "" return text.Copy(self.SectionBlend)
+        text.Copy(self.Blend)
+    }
+}
+
+fn newPsdRecord() psdRecord {
+    psdRecord {
+        Top = 0
+        Left = 0
+        Bottom = 0
+        Right = 0
+        Channels = col.NewVec<psdChannel>()
+        Blend = "norm"
+        Opacity = 255
+        Flags = 0
+        Name = ""
+        MaskTop = 0
+        MaskLeft = 0
+        MaskBottom = 0
+        MaskRight = 0
+        MaskDefault = 0
+        MaskFlags = 0
+        Section = 0
+        SectionBlend = ""
+    }
+}
+
+fn psdSizeOk(w i64, h i64) bool {
+    w <= 300000 && h <= 300000 && w * h <= 268435456
+}
+
+fn psdTooLarge() PhotoError { .Unsupported("The PSD image is too large") }
+
+fn rowBytes(w i32, depth i32) i32 {
+    num.IntOf((wide(w) * wide(depth) + 7) / 8)
+}
+
+/// Unpacks one run length encoded row.
+fn unpackBits(&r psdReader, &row num.Octets, end i32) void {
+    var o = 0
+    while o < row.Len() && r.pos < end && !r.broken {
+        const n = r.u8()
+        if n < 128 {
+            if !r.need(n + 1) return
+            var i = 0
+            while i <= n && o < row.Len() {
+                row.Set(o, r.data.At(r.pos + i))
+                o += 1
+                i += 1
+            }
+            r.pos += n + 1
+        }
+        if n > 128 {
+            const v = r.u8()
+            var i = 0
+            while i < 257 - n && o < row.Len() {
+                row.Set(o, v)
+                o += 1
+                i += 1
+            }
+        }
+    }
+}
+
+fn psdSample(row num.Octets, from i32, x i32, depth i32) f64 {
+    if depth == 8 { return num.Real(row.At(from + x)) / 255.0 }
+    if depth == 16 { return num.Real(be16(row, from + x * 2)) / 65535.0 }
+    if depth == 32 { return floatFromBits(be32(row, from + x * 4)) }
+    const bit = row.At(from + x / 8) >> (7 - x % 8)
+    if bit % 2 != 0 { 0.0 } else { 1.0 }
+}
+
+fn putPsdRow(&plane num.Floats, row num.Octets, from i32, y i32, w i32, depth i32) void {
+    var x = 0
+    while x < w {
+        plane.Set(y * w + x, psdSample(row, from, x, depth))
+        x += 1
+    }
+}
+
+fn undoRowDifferences(&raw num.Octets, h i32, bytes i32, w i32, depth i32) void {
+    var y = 0
+    while y < h {
+        const from = y * bytes
+        var x = 1
+        while depth == 16 && x < w {
+            const v = (be16(raw, from + x * 2) + be16(raw, from + x * 2 - 2)) & 65535
+            raw.Set(from + x * 2, v / 256)
+            raw.Set(from + x * 2 + 1, v % 256)
+            x += 1
+        }
+        while depth != 16 && x < bytes {
+            raw.Set(from + x, (raw.At(from + x) + raw.At(from + x - 1)) & 255)
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn readPlane(&r psdReader, w i32, h i32, depth i32, compression i32, end i32) Result<num.Floats, PhotoError> {
+    if w <= 0 || h <= 0 return .Ok(num.NewFloats(0))
+    if !psdSizeOk(wide(w), wide(h)) return .Err(psdTooLarge())
+    if end < r.pos || end > r.data.Len() return .Err(truncatedPsd())
+    const bytes = rowBytes(w, depth)
+    var plane = num.NewFloats(w * h)
+    if compression == 0 {
+        if wide(bytes) * wide(h) > wide(r.left()) return .Err(truncatedPsd())
+        var y = 0
+        while y < h {
+            putPsdRow(&plane, r.data, r.pos, y, w, depth)
+            r.pos += bytes
+            y += 1
+        }
+        return .Ok(plane)
+    }
+    if compression == 1 {
+        r.skip(wide(h) * 2)
+        var row = num.NewOctets(bytes)
+        var y = 0
+        while y < h {
+            unpackBits(&r, &row, end)
+            putPsdRow(&plane, row, 0, y, w, depth)
+            y += 1
+        }
+        if r.broken return .Err(truncatedPsd())
+        return .Ok(plane)
+    }
+    if compression != 2 && compression != 3 return .Err(.Unsupported("Unsupported PSD compression"))
+    const found = Inflate(r.data.Slice(r.pos, end - r.pos), 15) else { return .Err(truncatedPsd()) }
+    var raw = found
+    raw.Resize(bytes * h)
+    if compression == 3 { undoRowDifferences(&raw, h, bytes, w, depth) }
+    var y = 0
+    while y < h {
+        putPsdRow(&plane, raw, y * bytes, y, w, depth)
+        y += 1
+    }
+    r.seek(end)
+    .Ok(plane)
+}
+
+fn readPascal(&r psdReader, align i32) String {
+    const length = r.u8()
+    if !r.need(length) return ""
+    const value = OctetsText(r.data, r.pos, r.pos + length)
+    r.pos += length
+    var total = length + 1
+    while total % align != 0 {
+        r.skip(1)
+        total += 1
+    }
+    value
+}
+
+/// The colour planes of an image as a file holds them.
+struct psdPlanes {
+    Items [4]num.FloatsView
+    Has [4]bool
+    kept col.Vec<num.Floats>
+
+    fn put(&self, index i32, plane num.Floats) void {
+        self.kept.Push(plane.Share())
+        self.Items[slot(index)] = plane.View()
+        self.Has[slot(index)] = true
+    }
+
+    fn at(self, index usize, i i32, fallback f64) f64 {
+        if self.Has[index] { self.Items[index].At(i) } else { fallback }
+    }
+}
+
+fn newPsdPlanes() psdPlanes {
+    const empty = num.NewFloats(0)
+    const none = empty.View()
+    psdPlanes { Items = [none, none, none, none] Has = [false, false, false, false] kept = col.NewVec<num.Floats>() }
+}
+
+fn isGrayMode(mode i32) bool { mode == 1 || mode == 8 || mode == 0 }
+
+fn composePsd(planes psdPlanes, w i32, h i32, mode i32, linear bool) imaging.FloatImage {
+    var image = imaging.NewFloatImage(w, h)
+    const flat = isGrayMode(mode)
+    var i = 0
+    while i < w * h {
+        const r = planes.at(0, i, 0.0)
+        image.Data.Set(i * 4, r)
+        image.Data.Set(i * 4 + 1, if flat { r } else { planes.at(1, i, 0.0) })
+        image.Data.Set(i * 4 + 2, if flat { r } else { planes.at(2, i, 0.0) })
+        image.Data.Set(i * 4 + 3, planes.at(3, i, 1.0))
+        i += 1
+    }
+    if linear { FromLinearSrgb(&image) } else { EncodedToWorking(&image) }
+    image
+}
+
+fn colorIndex(id i32, mode i32) i32 {
+    if id == -1 return 3
+    if id < 0 || id > 2 return -1
+    if (mode == 1 || mode == 8) && id != 0 return -1
+    id
+}
+
+struct psdHeader {
+    Channels i32
+    Width i32
+    Height i32
+    Depth i32
+    Mode i32
+}
+
+fn readPsdHeader(&r psdReader) Result<psdHeader, PhotoError> {
+    if r.mark() != "8BPS" return .Err(if r.broken { truncatedPsd() } else { .Invalid("Not a PSD file") })
+    if r.u16() != 1 return .Err(.Unsupported("Large document (PSB) files are not supported"))
+    r.skip(6)
+    const channels = r.u16()
+    const height = r.u32()
+    const width = r.u32()
+    const depth = r.u16()
+    const mode = r.u16()
+    if r.broken return .Err(truncatedPsd())
+    if mode != 3 && mode != 1 && mode != 8 return .Err(.Unsupported("Only RGB and grayscale PSD files are supported"))
+    if depth != 8 && depth != 16 && depth != 32 && depth != 1 return .Err(.Unsupported("Unsupported PSD bit depth"))
+    if width <= 0 || height <= 0 || width > 2147483647 || height > 2147483647 || channels < 1 || channels > 56 return .Err(.Invalid("Broken PSD header"))
+    if !psdSizeOk(width, height) return .Err(psdTooLarge())
+    .Ok(psdHeader { Channels = channels Width = num.IntOf(width) Height = num.IntOf(height) Depth = depth Mode = mode })
+}
+
+fn mergedIndex(channel i32, header psdHeader) i32 {
+    if header.Mode == 3 {
+        if channel < 4 return channel
+        return -1
+    }
+    if channel == 0 { return 0 }
+    if channel == 1 { 3 } else { -1 }
+}
+
+fn readMergedSection(&r psdReader, header psdHeader) Result<imaging.FloatImage, PhotoError> {
+    const compression = r.u16()
+    const w = header.Width
+    const h = header.Height
+    var planes = newPsdPlanes()
+    const counts = r.pos
+    if compression == 1 { r.skip(wide(header.Channels) * wide(h) * 2) }
+    if r.broken return .Err(truncatedPsd())
+    var c = 0
+    while c < header.Channels {
+        const index = mergedIndex(c, header)
+        if compression != 1 {
+            const limit = r.data.Len()
+            const plane = readPlane(&r, w, h, header.Depth, compression, limit) else error { return .Err(error) }
+            if index >= 0 { planes.put(index, plane) }
+        } else {
+            var total i64 = 0
+            var y = 0
+            while y < h {
+                total += wide(be16(r.data, counts + (c * h + y) * 2))
+                y += 1
+            }
+            const end = r.span(total)
+            var plane = num.NewFloats(w * h)
+            var row = num.NewOctets(rowBytes(w, header.Depth))
+            y = 0
+            while y < h {
+                unpackBits(&r, &row, end)
+                putPsdRow(&plane, row, 0, y, w, header.Depth)
+                y += 1
+            }
+            r.seek(end)
+            if r.broken return .Err(truncatedPsd())
+            if index >= 0 { planes.put(index, plane) }
+        }
+        c += 1
+    }
+    if header.Mode == 3 && header.Channels < 4 { planes.Has[3] = false }
+    .Ok(composePsd(planes, w, h, header.Mode, header.Depth == 32))
+}
+
+/// Reads only the merged picture of a PSD file.
+fn ReadPsdMerged(data num.Octets) Result<imaging.FloatImage, PhotoError> {
+    var r = psdReader { data = data.Share() pos = 0 broken = false }
+    const header = readPsdHeader(&r) else error { return .Err(error) }
+    var i = 0
+    while i < 3 {
+        const length = r.u32()
+        r.skip(length)
+        i += 1
+    }
+    if r.broken return .Err(truncatedPsd())
+    readMergedSection(&r, header)
+}
+
+fn readLayerBlocks(&r psdReader, &record psdRecord, end i32) void {
+    while r.pos + 12 <= end && !r.broken {
+        const mark = r.mark()
+        if mark != "8BIM" && mark != "8B64" return
+        const key = r.mark()
+        const length = r.u32()
+        const blockEnd = r.span(length)
+        if key == "luni" && length >= 4 {
+            const count = r.u32()
+            var name = text.NewBuilder()
+            var i i64 = 0
+            while i < count && r.pos + 2 <= blockEnd {
+                const code = r.u16()
+                if code != 0 { put(&name, letterOf(code)) }
+                i += 1
+            }
+            record.Name = finishText(&name)
+        }
+        if (key == "lsct" || key == "lsdk") && length >= 4 {
+            record.Section = num.IntOfWrapping(r.u32())
+            if length >= 12 {
+                discard r.mark()
+                record.SectionBlend = r.mark()
+            }
+        }
+        r.seek(blockEnd)
+    }
+}
+
+fn letterOf(code i32) String {
+    texts.FromCode(at64(code))
+}
+
+fn readPsdRecord(&r psdReader) Result<psdRecord, PhotoError> {
+    var out = newPsdRecord()
+    out.Top = r.i32At()
+    out.Left = r.i32At()
+    out.Bottom = r.i32At()
+    out.Right = r.i32At()
+    const count = r.u16()
+    var c = 0
+    while c < count && !r.broken {
+        const id = r.i16()
+        out.Channels.Push(psdChannel { Id = id Length = r.u32() Plane = .None })
+        c += 1
+    }
+    if r.mark() != "8BIM" return .Err(if r.broken { truncatedPsd() } else { .Invalid("Broken PSD layer record") })
+    out.Blend = r.mark()
+    out.Opacity = r.u8()
+    r.skip(1)
+    out.Flags = r.u8()
+    r.skip(1)
+    const extra = r.u32()
+    const end = r.span(extra)
+    const maskLength = r.u32()
+    const maskEnd = r.span(maskLength)
+    if maskLength >= 20 {
+        out.MaskTop = r.i32At()
+        out.MaskLeft = r.i32At()
+        out.MaskBottom = r.i32At()
+        out.MaskRight = r.i32At()
+        out.MaskDefault = r.u8()
+        out.MaskFlags = r.u8()
+    }
+    r.seek(maskEnd)
+    const ranges = r.u32()
+    r.skip(ranges)
+    out.Name = readPascal(&r, 4)
+    readLayerBlocks(&r, &out, end)
+    r.seek(end)
+    if r.broken return .Err(truncatedPsd())
+    .Ok(out)
+}
+
+fn readChannelPlanes(&r psdReader, &record psdRecord, depth i32) Result<void, PhotoError> {
+    var c = 0
+    while c < record.Channels.Len() {
+        var id = 0
+        var length i64 = 0
+        record.Channels.Visit(c, fn(channel psdChannel) void capture(&id, &length) {
+            id = channel.Id
+            length = channel.Length
+        })
+        const end = r.span(length)
+        if length >= 2 && !r.broken {
+            const compression = r.u16()
+            const masked = id == -2 || id == -3
+            const w = if masked { wide(record.MaskRight) - wide(record.MaskLeft) } else { wide(record.Right) - wide(record.Left) }
+            const h = if masked { wide(record.MaskBottom) - wide(record.MaskTop) } else { wide(record.Bottom) - wide(record.Top) }
+            if w > 0 && h > 0 {
+                if !psdSizeOk(w, h) return .Err(psdTooLarge())
+                const plane = readPlane(&r, num.IntOf(w), num.IntOf(h), depth, compression, end) else error { return .Err(error) }
+                record.Channels.Edit(c, fn(&channel psdChannel) void capture(plane) { channel.Plane = .Some(plane.Share()) })
+            }
+        }
+        r.seek(end)
+        if r.broken return .Err(truncatedPsd())
+        c += 1
+    }
+    .Ok
+}
+
+/// Reads a PSD file with its layers, groups and masks.
+fn ReadPsd(data num.Octets) Result<RetouchDocument, PhotoError> {
+    var r = psdReader { data = data.Share() pos = 0 broken = false }
+    const header = readPsdHeader(&r) else error { return .Err(error) }
+    const palette = r.u32()
+    r.skip(palette)
+    const resources = r.u32()
+    r.skip(resources)
+    const sectionLength = r.u32()
+    const sectionEnd = r.span(sectionLength)
+    if r.broken return .Err(truncatedPsd())
+    var out = NewRetouchDocument(header.Width, header.Height)
+    var records = col.NewVec<psdRecord>()
+    if sectionLength > 0 {
+        const infoLength = r.u32()
+        const infoEnd = r.span(infoLength)
+        if infoLength > 0 {
+            const count = r.i16()
+            var i = 0
+            while i < num.MaxInt(count, 0 - count) {
+                const record = readPsdRecord(&r) else error { return .Err(error) }
+                records.Push($record)
+                i += 1
+            }
+            i = 0
+            while i < records.Len() {
+                var problem Option<PhotoError> = .None
+                records.Edit(i, fn(&record psdRecord) void capture(&r, &problem, header) {
+                    match readChannelPlanes(&r, &record, header.Depth) {
+                        Ok: {}
+                        Err(error): { problem = .Some(error.Copy()) }
+                    }
+                })
+                match problem {
+                    Some(error): { return .Err(error) }
+                    None: {}
+                }
+                i += 1
+            }
+        }
+        r.seek(infoEnd)
+    }
+    out.Layers = psdTree(out, records, header)
+    r.seek(sectionEnd)
+    if r.broken return .Err(truncatedPsd())
+    if records.Len() == 0 {
+        const merged = readMergedSection(&r, header) else error { return .Err(error) }
+        out.Layers.Push(NewRasterLayer(gio.Gettext("Background"), merged))
+    }
+    out.Recomposite()
+    .Ok(out)
+}
+
+fn psdMode(key String) imaging.BlendMode {
+    if key == "pass" return .Normal
+    imaging.BlendModeFromKey(key)
+}
+
+fn psdMask(record psdRecord, document RetouchDocument, plane num.Floats) Option<num.Floats> {
+    const w = record.MaskRight - record.MaskLeft
+    const h = record.MaskBottom - record.MaskTop
+    if wide(w) * wide(h) > wide(plane.Len()) return .None
+    var mask = document.FullPlane(num.Real(record.MaskDefault) / 255.0)
+    var y = 0
+    while y < h {
+        const dy = y + record.MaskTop
+        var x = 0
+        while x < w && dy >= 0 && dy < document.Height {
+            const dx = x + record.MaskLeft
+            if dx >= 0 && dx < document.Width { mask.Set(dy * document.Width + dx, plane.At(y * w + x)) }
+            x += 1
+        }
+        y += 1
+    }
+    .Some(mask)
+}
+
+fn layerFromRecord(record psdRecord, header psdHeader, document RetouchDocument) RetouchLayer {
+    var layer = NewRetouchLayer(record.Name, .Raster)
+    layer.Opacity = num.Real(record.Opacity) / 255.0
+    layer.Visible = (record.Flags & 2) == 0
+    layer.Locked = (record.Flags & 1) != 0
+    layer.Mode = psdMode(record.Blend)
+    const w = wide(record.Right) - wide(record.Left)
+    const h = wide(record.Bottom) - wide(record.Top)
+    const fits = w > 0 && h > 0 && psdSizeOk(w, h)
+    var planes = newPsdPlanes()
+    record.Channels.Each(fn(_index i32, channel psdChannel) void capture(&planes, &layer, record, document, header) {
+        const plane = copyOptional<num.Floats>(channel.Plane, sharePlane) else { return }
+        const index = colorIndex(channel.Id, header.Mode)
+        if index >= 0 { planes.put(index, plane) }
+        if channel.Id != -2 return
+        match psdMask(record, document, plane) {
+            Some(mask): {
+                layer.Mask = .Some(mask)
+                layer.MaskEnabled = (record.MaskFlags & 2) == 0
+            }
+            None: {}
+        }
+    })
+    if fits {
+        layer.Pixels = .Some(composePsd(planes, num.IntOf(w), num.IntOf(h), header.Mode, header.Depth == 32))
+        layer.X = record.Left
+        layer.Y = record.Top
+        return layer
+    }
+    layer.Pixels = .Some(imaging.NewFloatImage(1, 1))
+    layer
+}
+
+fn groupFromRecord(record psdRecord, header psdHeader, document RetouchDocument) RetouchLayer {
+    var group = NewRetouchLayer(record.Name, .Group)
+    group.Opacity = num.Real(record.Opacity) / 255.0
+    group.Visible = (record.Flags & 2) == 0
+    group.Mode = psdMode(record.mode())
+    group.Expanded = record.Section == 1
+    const masked = layerFromRecord(record, header, document)
+    group.Mask = copyOptional<num.Floats>(masked.Mask, sharePlane)
+    group
+}
+
+/// Puts the flat list of records together into groups; the lists still
+/// open are on a stack, the innermost last.
+fn psdTree(document RetouchDocument, records col.Vec<psdRecord>, header psdHeader) col.Vec<RetouchLayer> {
+    var stack = col.NewVec<col.Vec<RetouchLayer>>()
+    stack.Push(col.NewVec<RetouchLayer>())
+    records.Each(fn(_index i32, record psdRecord) void capture(&stack, document, header) {
+        if record.Section == 3 {
+            stack.Push(col.NewVec<RetouchLayer>())
+            return
+        }
+        if record.Section != 1 && record.Section != 2 {
+            pushOn(&stack, layerFromRecord(record, header, document))
+            return
+        }
+        var group = groupFromRecord(record, header, document)
+        if stack.Len() > 1 { group.Children = stack.RemoveAt(stack.Len() - 1) }
+        pushOn(&stack, $group)
+    })
+    while stack.Len() > 1 {
+        var orphan = stack.RemoveAt(stack.Len() - 1)
+        while orphan.Len() > 0 {
+            pushOn(&stack, orphan.RemoveAt(0))
+        }
+    }
+    stack.RemoveAt(0)
+}
+
+fn pushOn(&stack col.Vec<col.Vec<RetouchLayer>>, $layer RetouchLayer) void {
+    var pending Option<RetouchLayer> = .Some(layer)
+    stack.Edit(stack.Len() - 1, fn(&list col.Vec<RetouchLayer>) void capture(&pending) {
+        const taken = replace pending with .None
+        match taken {
+            Some(value): { list.Push($value) }
+            None: {}
+        }
+    })
+}
+
+/// Packs bytes as runs and literals.
+fn PackBits(row num.Octets, from i32, length i32) num.Octets {
+    var out = num.NewOctets(0)
+    const n = from + length
+    var i = from
+    while i < n {
+        var run = 1
+        while i + run < n && run < 128 && row.At(i + run) == row.At(i) {
+            run += 1
+        }
+        if run >= 2 {
+            out.Push(257 - run)
+            out.Push(row.At(i))
+            i += run
+        } else {
+            const start = i
+            while i < n && i - start < 128 && !(i + 1 < n && row.At(i) == row.At(i + 1) && (i + 2 >= n || row.At(i + 1) == row.At(i + 2))) {
+                i += 1
+            }
+            if i == start { i += 1 }
+            out.Push(i - start - 1)
+            out.AppendRange(row, start, i - start)
+        }
+    }
+    out
+}
+
+fn rleChannel(plane num.Floats, w i32, h i32, depth i32, &counts num.Octets, &body num.Octets) void {
+    const bytes = w * depth / 8
+    var row = num.NewOctets(bytes)
+    var y = 0
+    while y < h {
+        var x = 0
+        while x < w {
+            const v = unit(plane.At(y * w + x))
+            if depth == 16 {
+                const q = num.Int(v * 65535.0 + 0.5)
+                row.Set(x * 2, q / 256)
+                row.Set(x * 2 + 1, q % 256)
+            } else {
+                row.Set(x, num.Int(v * 255.0 + 0.5))
+            }
+            x += 1
+        }
+        const packed = PackBits(row, 0, bytes)
+        pushBe16(&counts, packed.Len())
+        appendOctets(&body, packed)
+        y += 1
+    }
+}
+
+fn layerChannel(plane num.Floats, w i32, h i32, depth i32) num.Octets {
+    var out = octetsOfInts([0, 1])
+    var body = num.NewOctets(0)
+    rleChannel(plane, w, h, depth, &out, &body)
+    appendOctets(&out, body)
+    out
+}
+
+/// One record to write: a layer, a group or the end of a group.
+struct outLayer implements col.Cloner<outLayer> {
+    Name String
+    Top i32
+    Left i32
+    Bottom i32
+    Right i32
+    Pixels Option<imaging.FloatImage>
+    Mask Option<num.Floats>
+    MaskEnabled bool
+    Blend String
+    Opacity f64
+    Visible bool
+    Locked bool
+    Section i32
+
+    fn Clone(self) outLayer {
+        outLayer {
+            Name = text.Copy(self.Name)
+            Top = self.Top
+            Left = self.Left
+            Bottom = self.Bottom
+            Right = self.Right
+            Pixels = copyOptional<imaging.FloatImage>(self.Pixels, shareImage)
+            Mask = copyOptional<num.Floats>(self.Mask, sharePlane)
+            MaskEnabled = self.MaskEnabled
+            Blend = text.Copy(self.Blend)
+            Opacity = self.Opacity
+            Visible = self.Visible
+            Locked = self.Locked
+            Section = self.Section
+        }
+    }
+}
+
+fn outLayerOf(layer RetouchLayer) outLayer {
+    outLayer {
+        Name = text.Copy(layer.Name)
+        Top = 0
+        Left = 0
+        Bottom = 0
+        Right = 0
+        Pixels = .None
+        Mask = copyOptional<num.Floats>(layer.Mask, sharePlane)
+        MaskEnabled = layer.MaskEnabled
+        Blend = imaging.BlendModePsdKey(layer.Mode)
+        Opacity = layer.Opacity
+        Visible = layer.Visible
+        Locked = layer.Locked
+        Section = 0
+    }
+}
+
+fn collectOut(document RetouchDocument, list col.Vec<RetouchLayer>, &out col.Vec<outLayer>) void {
+    list.Each(fn(_index i32, layer RetouchLayer) void capture(document, &out) {
+        if layer.Kind.IsAdjustment() return
+        var record = outLayerOf(layer)
+        if layer.Kind.IsGroup() {
+            var divider = outLayerOf(NewRetouchLayer("</Layer group>", .Raster))
+            divider.Section = 3
+            out.Push($divider)
+            collectOut(document, layer.Children, &out)
+            if imaging.BlendModeKey(layer.Mode) == imaging.BlendModeKey(.Normal) { record.Blend = "pass" }
+            record.Section = if layer.Expanded { 1 } else { 2 }
+            out.Push($record)
+            return
+        }
+        const plain = layer.IsPixelLayer()
+        const image = if plain { layer.Image() } else { document.DrawLayerPixels(layer.Id) }
+        record.Left = if plain { layer.X } else { 0 }
+        record.Top = if plain { layer.Y } else { 0 }
+        record.Right = record.Left + image.Width
+        record.Bottom = record.Top + image.Height
+        record.Pixels = .Some(image)
+        out.Push($record)
+    })
+}
+
+/// The channels of a record: their ids and their packed bytes.
+struct outChannels implements col.Cloner<outChannels> {
+    Ids num.Ints
+    Count i32
+    Data col.Vec<num.Octets>
+
+    fn Clone(self) outChannels {
+        var data = col.NewVec<num.Octets>()
+        self.Data.Each(fn(_index i32, block num.Octets) void capture(&data) { data.Push(block.Share()) })
+        outChannels { Ids = self.Ids.Share() Count = self.Count Data = data }
+    }
+
+    fn add(&self, id i32, $data num.Octets) void {
+        self.Ids.Set(self.Count, id)
+        self.Count += 1
+        self.Data.Push($data)
+    }
+}
+
+fn channelsOf(record outLayer, document RetouchDocument, depth i32) outChannels {
+    var out = outChannels { Ids = num.NewInts(5) Count = 0 Data = col.NewVec<num.Octets>() }
+    match copyOptional<imaging.FloatImage>(record.Pixels, copyImage) {
+        Some(image): {
+            var encoded = image
+            WorkingToEncoded(&encoded)
+            out.add(-1, layerChannel(encoded.Channel(3), encoded.Width, encoded.Height, depth))
+            var c = 0
+            while c < 3 {
+                out.add(c, layerChannel(encoded.Channel(c), encoded.Width, encoded.Height, depth))
+                c += 1
+            }
+        }
+        None: {
+            var c = -1
+            while c < 3 {
+                out.add(c, octetsOfInts([0, 0]))
+                c += 1
+            }
+        }
+    }
+    peek(record.Mask, fn(mask num.Floats) void capture(&out, document, depth) { out.add(-2, layerChannel(mask, document.Width, document.Height, depth)) })
+    out
+}
+
+fn utf16Name(name String) num.Octets {
+    var units = num.NewOctets(0)
+    var count = 0
+    var at u64 = 0
+    while at < text.ByteLen(name) {
+        const rune = texts.RuneAt(name, at)
+        pushBe16(&units, num.IntOfWide(rune.Code & 65535))
+        count += 1
+        at += rune.Width
+    }
+    var out = num.NewOctets(0)
+    pushBe32(&out, wide(count))
+    appendOctets(&out, units)
+    if out.Len() % 4 != 0 { pushBe16(&out, 0) }
+    out
+}
+
+fn extraOf(record outLayer, document RetouchDocument) num.Octets {
+    var out = num.NewOctets(0)
+    const masked = record.Mask.IsSome()
+    pushBe32(&out, if masked { 20 } else { 0 })
+    if masked {
+        pushBe32(&out, 0)
+        pushBe32(&out, 0)
+        pushBe32(&out, wide(document.Height))
+        pushBe32(&out, wide(document.Width))
+        out.Push(0)
+        out.Push(if record.MaskEnabled { 0 } else { 2 })
+        pushBe16(&out, 0)
+    }
+    pushBe32(&out, 0)
+    const name = octetsOfText(record.Name)
+    const length = num.MinInt(255, name.Len())
+    out.Push(length)
+    out.AppendRange(name, 0, length)
+    var total = length + 1
+    while total % 4 != 0 {
+        out.Push(0)
+        total += 1
+    }
+    out.AppendText("8BIMluni")
+    const units = utf16Name(record.Name)
+    pushBe32(&out, wide(units.Len()))
+    appendOctets(&out, units)
+    if record.Section != 0 {
+        out.AppendText("8BIMlsct")
+        pushBe32(&out, 12)
+        pushBe32(&out, wide(record.Section))
+        out.AppendText("8BIM")
+        out.AppendText(record.Blend)
+    }
+    out
+}
+
+fn writeRecord(&out num.Octets, record outLayer, channels outChannels, document RetouchDocument) void {
+    for side in [record.Top, record.Left, record.Bottom, record.Right] {
+        pushBe32(&out, wide(side) & 4294967295)
+    }
+    pushBe16(&out, channels.Count)
+    channels.Data.Each(fn(index i32, block num.Octets) void capture(&out, channels) {
+        pushBe16(&out, channels.Ids.At(index) & 65535)
+        pushBe32(&out, wide(block.Len()))
+    })
+    out.AppendText("8BIM")
+    out.AppendText(record.Blend)
+    out.Push(num.Int(record.Opacity * 255.0 + 0.5))
+    out.Push(0)
+    out.Push(8 + if record.Visible { 0 } else { 2 } + if record.Locked { 1 } else { 0 })
+    out.Push(0)
+    const extra = extraOf(record, document)
+    pushBe32(&out, wide(extra.Len()))
+    appendOctets(&out, extra)
+}
+
+/// Returns the bytes of a PSD file with all the layers.
+fn WritePsd(document RetouchDocument, depth i32) num.Octets {
+    var composite = document.Composite.Copy()
+    WorkingToEncoded(&composite)
+    const alpha = !composite.IsOpaque()
+    const channels = if alpha { 4 } else { 3 }
+    var out = num.NewOctets(0)
+    out.AppendText("8BPS")
+    pushBe16(&out, 1)
+    pushBe32(&out, 0)
+    pushBe16(&out, 0)
+    pushBe16(&out, channels)
+    pushBe32(&out, wide(document.Height))
+    pushBe32(&out, wide(document.Width))
+    pushBe16(&out, depth)
+    pushBe16(&out, 3)
+    pushBe32(&out, 0)
+    const profile = srgbProfileData()
+    const odd = profile.Len() % 2
+    pushBe32(&out, wide(12 + profile.Len() + odd))
+    out.AppendText("8BIM")
+    pushBe16(&out, 1039)
+    pushBe16(&out, 0)
+    pushBe32(&out, wide(profile.Len()))
+    appendOctets(&out, profile)
+    if odd == 1 { out.Push(0) }
+    const layers = psdLayerInfo(document, depth, alpha)
+    pushBe32(&out, wide(layers.Len() + 8))
+    pushBe32(&out, wide(layers.Len()))
+    appendOctets(&out, layers)
+    pushBe32(&out, 0)
+    pushBe16(&out, 1)
+    var body = num.NewOctets(0)
+    var c = 0
+    while c < channels {
+        rleChannel(composite.Channel(c), document.Width, document.Height, depth, &out, &body)
+        c += 1
+    }
+    appendOctets(&out, body)
+    out
+}
+
+fn psdLayerInfo(document RetouchDocument, depth i32, alpha bool) num.Octets {
+    var records = col.NewVec<outLayer>()
+    collectOut(document, document.Layers, &records)
+    var out = num.NewOctets(0)
+    var data = num.NewOctets(0)
+    pushBe16(&out, if alpha { (0 - records.Len()) & 65535 } else { records.Len() })
+    records.Each(fn(_index i32, record outLayer) void capture(&out, &data, document, depth) {
+        const channels = channelsOf(record, document, depth)
+        writeRecord(&out, record, channels, document)
+        channels.Data.Each(fn(_at i32, block num.Octets) void capture(&data) { appendOctets(&data, block) })
+    })
+    appendOctets(&out, data)
+    if out.Len() % 2 == 1 { out.Push(0) }
+    out
+}
+
+fn srgbProfileData() num.Octets {
+    const profile = imaging.SrgbProfile()
+    const data = profile.ToData() else { return num.NewOctets(0) }
+    const out = num.OctetsOf(data) else { return num.NewOctets(0) }
+    out
+}
+
+fn psdHandles(name String, head num.Octets) bool {
+    matches(head, 0, "8BPS") || text.EndsWith(name, ".psd")
+}
+
+fn decodePsdPhoto(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    const data = ReadFile(path) else error { return .Err(error) }
+    const document = ReadPsd(data) else error { return .Err(error) }
+    var photo = layeredPhoto(document.Composite, "psd", maxSide)
+    photo.Layers = .Some(DecodedLayersOf(document))
+    const width = photo.FullWidth
+    const height = photo.FullHeight
+    photo.Meta = ReadMetadata(path)
+    if photo.Meta.Width == 0 {
+        photo.Meta.Width = width
+        photo.Meta.Height = height
+    }
+    .Ok(photo)
+}
+
+fn copyImage(image imaging.FloatImage) imaging.FloatImage { image.Copy() }

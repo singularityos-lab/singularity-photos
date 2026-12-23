@@ -1,0 +1,250 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+
+/// Merges bracketed photos into one with all their light.
+fn MergeHdr(images ImageList, evs num.Numbers, progress fn(f64, String) void) Result<imaging.FloatImage, PhotoError> {
+    MergeHdrFull(images, evs, true, true, progress)
+}
+
+/// Estimates how many stops brighter each photo is than a reference.
+fn EstimateEvs(images ImageList, reference i32) num.Numbers {
+    var result = num.NewNumbers()
+    const target = Luma(images.At(reference).ScaledToFit(512))
+    var i = 0
+    while i < images.Len() {
+        result.Push(if i == reference { 0.0 } else { stopsApart(Luma(images.At(i).ScaledToFit(512)), target) })
+        i += 1
+    }
+    result
+}
+
+fn stopsApart(plane num.Floats, target num.Floats) f64 {
+    var ratios = num.NewNumbers()
+    var k = 0
+    while k < num.MinInt(plane.Len(), target.Len()) {
+        const a = plane.At(k)
+        const b = target.At(k)
+        if a > 0.03 && a < 0.85 && b > 0.03 && b < 0.85 { ratios.Push(num.Log2(a / b)) }
+        k += 1
+    }
+    if ratios.Len() == 0 return 0.0
+    ratios.Sort()
+    ratios.At(ratios.Len() / 2)
+}
+
+fn exposureWeight(m f64) f64 {
+    if m >= 0.97 || m <= 0.0003 return 0.0
+    const t = 2.0 * imaging.LinearToSrgb(m) - 1.0
+    const t2 = t * t
+    const t4 = t2 * t2
+    1.0 - t4 * t4 + 0.0001
+}
+
+struct gatherJob {
+    Source imaging.ImageView
+    Reference imaging.ImageView
+    Sum imaging.ImageView
+    Gain f64
+    ReferenceGain f64
+    Deghost bool
+}
+
+fn gatherRows(job gatherJob, start i32, end i32) void {
+    var i = start * job.Sum.Width * 4
+    while i < end * job.Sum.Width * 4 {
+        const p = job.Source.PixelAt(i)
+        var weight = exposureWeight(max3(p.R, p.G, p.B))
+        if job.Deghost && weight > 0.0 {
+            const q = job.Reference.PixelAt(i)
+            if exposureWeight(max3(q.R, q.G, q.B)) > 0.2 {
+                const here = lumaOf(p.R, p.G, p.B) * job.Gain
+                const there = lumaOf(q.R, q.G, q.B) * job.ReferenceGain
+                if num.Abs(num.Log2((here + 0.0001) / (there + 0.0001))) > 0.7 { weight = weight * 0.02 }
+            }
+        }
+        if weight > 0.0 {
+            const k = weight * job.Gain
+            const s = job.Sum.PixelAt(i)
+            job.Sum.PutAt(i, imaging.Rgba { R = s.R + p.R * k G = s.G + p.G * k B = s.B + p.B * k A = s.A + weight })
+        }
+        i += 4
+    }
+}
+
+struct settleJob {
+    Sum imaging.ImageView
+    Reference imaging.ImageView
+    Darkest imaging.ImageView
+    Brightest imaging.ImageView
+    DarkGain f64
+    BrightGain f64
+}
+
+fn settleRows(job settleJob, start i32, end i32) void {
+    var i = start * job.Sum.Width * 4
+    while i < end * job.Sum.Width * 4 {
+        const s = job.Sum.PixelAt(i)
+        if s.A > 0.00001 {
+            job.Sum.PutAt(i, imaging.Rgba { R = s.R / s.A G = s.G / s.A B = s.B / s.A A = 1.0 })
+        } else {
+            const q = job.Reference.PixelAt(i)
+            const dark = max3(q.R, q.G, q.B) > 0.5
+            const p = if dark { job.Darkest.PixelAt(i) } else { job.Brightest.PixelAt(i) }
+            const gain = if dark { job.DarkGain } else { job.BrightGain }
+            job.Sum.PutAt(i, imaging.Rgba { R = p.R * gain G = p.G * gain B = p.B * gain A = 1.0 })
+        }
+        i += 4
+    }
+}
+
+/// Returns the position of the middle number.
+fn middleOf(values num.Numbers) i32 {
+    const n = values.Len()
+    var order = num.NewInts(n)
+    var i = 0
+    while i < n {
+        order.Set(i, i)
+        i += 1
+    }
+    i = 0
+    while i < n {
+        var j = i + 1
+        while j < n {
+            const a = order.At(i)
+            const b = order.At(j)
+            if values.At(b) < values.At(a) {
+                order.Set(i, b)
+                order.Set(j, a)
+            }
+            j += 1
+        }
+        i += 1
+    }
+    order.At(n / 2)
+}
+
+fn differ(values num.Numbers) bool {
+    var i = 1
+    while i < values.Len() {
+        if num.Abs(values.At(i) - values.At(0)) > 0.000001 return true
+        i += 1
+    }
+    false
+}
+
+fn brightnesses(images ImageList) num.Numbers {
+    var means = num.NewNumbers()
+    var i = 0
+    while i < images.Len() {
+        const plane = Luma(images.At(i).ScaledToFit(256))
+        var total = 0.0
+        var k = 0
+        while k < plane.Len() {
+            total += plane.At(k)
+            k += 1
+        }
+        means.Push(total / num.Real(num.MaxInt(1, plane.Len())))
+        i += 1
+    }
+    means
+}
+
+/// Merges bracketed photos, with a choice of lining them up and of leaving
+/// out what moved.
+fn MergeHdrFull(images ImageList, evs num.Numbers, align bool, deghost bool, progress fn(f64, String) void) Result<imaging.FloatImage, PhotoError> {
+    const n = images.Len()
+    if n < 2 return .Err(.Invalid(gio.Gettext("Select at least two bracketed photos")))
+    const first = images.At(0)
+    var i = 0
+    while i < n {
+        const image = images.At(i)
+        if image.Width != first.Width || image.Height != first.Height {
+            return .Err(.Invalid(gio.Gettext("The photos must have the same size")))
+        }
+        i += 1
+    }
+    const given = evs.Len() == n && differ(evs)
+    const reference = if given { middleOf(evs) } else { middleOf(brightnesses(images)) }
+    var ev = num.NewNumbers()
+    if given {
+        i = 0
+        while i < n {
+            ev.Push(evs.At(i) - evs.At(reference))
+            i += 1
+        }
+    } else {
+        ev = EstimateEvs(images, reference)
+    }
+    progress(0.1, gio.Gettext("Aligning"))
+    var aligned = NewImageList()
+    const target = PerceptualLuma(images.At(reference))
+    i = 0
+    while i < n {
+        const image = images.At(i)
+        if i == reference || !align {
+            aligned.Add(image)
+        } else {
+            aligned.Add(alignExposure(image, target, num.Pow(2.0, 0.0 - ev.At(i))))
+            progress(0.1 + 0.4 * num.Real(i + 1) / num.Real(n), gio.Gettext("Aligning"))
+        }
+        i += 1
+    }
+    progress(0.55, gio.Gettext("Merging"))
+    const out = gatherLight(aligned, ev, reference, deghost)
+    progress(1.0, gio.Gettext("Done"))
+    .Ok(out)
+}
+
+fn alignExposure(image imaging.FloatImage, target num.Floats, gain f64) imaging.FloatImage {
+    var plane = Luma(image)
+    var k = 0
+    while k < plane.Len() {
+        plane.Set(k, imaging.LinearToSrgb(num.Clamp(plane.At(k) * gain, 0.0, 1.0)))
+        k += 1
+    }
+    const by = MtbOffset(target, plane, image.Width, image.Height)
+    if by.X == 0 && by.Y == 0 return image.Share()
+    TranslateImage(image, by)
+}
+
+fn gatherLight(aligned ImageList, ev num.Numbers, reference i32, deghost bool) imaging.FloatImage {
+    const base = aligned.At(reference)
+    var out = imaging.NewFloatImage(base.Width, base.Height)
+    var darkest = 0
+    var brightest = 0
+    var i = 0
+    while i < aligned.Len() {
+        if ev.At(i) < ev.At(darkest) { darkest = i }
+        if ev.At(i) > ev.At(brightest) { brightest = i }
+        const image = aligned.At(i)
+        const job = gatherJob {
+            Source = image.View()
+            Reference = base.View()
+            Sum = out.View()
+            Gain = num.Pow(2.0, 0.0 - ev.At(i))
+            ReferenceGain = num.Pow(2.0, 0.0 - ev.At(reference))
+            Deghost = deghost && i != reference
+        }
+        imaging.Range(out.Height, fn() transferable fn(i32, i32) void capture(job) {
+            fn(start i32, end i32) void capture(job) { gatherRows(job, start, end) }
+        }, 8)
+        i += 1
+    }
+    const dark = aligned.At(darkest)
+    const bright = aligned.At(brightest)
+    const job = settleJob {
+        Sum = out.View()
+        Reference = base.View()
+        Darkest = dark.View()
+        Brightest = bright.View()
+        DarkGain = num.Pow(2.0, 0.0 - ev.At(darkest))
+        BrightGain = num.Pow(2.0, 0.0 - ev.At(brightest))
+    }
+    imaging.Range(out.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { settleRows(job, start, end) }
+    }, 8)
+    out
+}

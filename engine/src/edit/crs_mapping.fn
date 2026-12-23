@@ -1,0 +1,762 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.numeric as num
+import sinty.xmldoc as xml
+import sit.gio as gio
+import std.text
+import texts
+
+/// Links one setting of the app with one of the Camera Raw format.
+struct crsEntry {
+    Target String
+    Crs String
+    Scale f64
+}
+
+fn crsTable() String {
+    "adj:exposure Exposure2012 2|adj:contrast Contrast2012 100|adj:highlights Highlights2012 100|" +
+        "adj:shadows Shadows2012 100|adj:whites Whites2012 100|adj:blacks Blacks2012 100|adj:texture Texture 100|" +
+        "adj:clarity Clarity2012 100|adj:dehaze Dehaze 100|adj:vibrance Vibrance 100|adj:saturation Saturation 100|" +
+        "adj:sharpness Sharpness 150|adj:vignette PostCropVignetteAmount -100|dev:tone.shadows ParametricShadows 100|" +
+        "dev:tone.darks ParametricDarks 100|dev:tone.lights ParametricLights 100|dev:tone.highlights ParametricHighlights 100|" +
+        "dev:tone.split1 ParametricShadowSplit 100|dev:tone.split2 ParametricMidtoneSplit 100|dev:tone.split3 ParametricHighlightSplit 100|" +
+        "dev:grading.shadows.hue ColorGradeShadowHue 1|dev:grading.shadows.sat ColorGradeShadowSat 100|dev:grading.shadows.lum ColorGradeShadowLum 100|" +
+        "dev:grading.midtones.hue ColorGradeMidtoneHue 1|dev:grading.midtones.sat ColorGradeMidtoneSat 100|dev:grading.midtones.lum ColorGradeMidtoneLum 100|" +
+        "dev:grading.highlights.hue ColorGradeHighlightHue 1|dev:grading.highlights.sat ColorGradeHighlightSat 100|dev:grading.highlights.lum ColorGradeHighlightLum 100|" +
+        "dev:grading.global.hue ColorGradeGlobalHue 1|dev:grading.global.sat ColorGradeGlobalSat 100|dev:grading.global.lum ColorGradeGlobalLum 100|" +
+        "dev:grading.blending ColorGradeBlending 100|dev:grading.balance ColorGradeBalance 100|" +
+        "dev:detail.sharpen.radius SharpenRadius 1|dev:detail.sharpen.detail SharpenDetail 100|dev:detail.sharpen.masking SharpenEdgeMasking 100|" +
+        "dev:detail.noise.amount LuminanceSmoothing 100|dev:detail.noise.detail LuminanceNoiseReductionDetail 100|dev:detail.noise.contrast LuminanceNoiseReductionContrast 100|" +
+        "dev:detail.color.amount ColorNoiseReduction 100|dev:detail.color.detail ColorNoiseReductionDetail 100|dev:detail.color.smoothness ColorNoiseReductionSmoothness 100|" +
+        "dev:lens.profile LensProfileEnable 1|dev:lens.profile.distortion LensProfileDistortionScale 100|dev:lens.profile.vignette LensProfileVignettingScale 100|" +
+        "dev:lens.ca AutoLateralCA 1|dev:lens.distortion LensManualDistortionAmount 100|dev:lens.vignette VignetteAmount 100|" +
+        "dev:lens.vignette.midpoint VignetteMidpoint 100|dev:lens.defringe DefringePurpleAmount 20|" +
+        "dev:transform.vertical PerspectiveVertical 100|dev:transform.horizontal PerspectiveHorizontal 100|dev:transform.rotate PerspectiveRotate 1|" +
+        "dev:transform.aspect PerspectiveAspect 100|dev:transform.scale PerspectiveScale 100|dev:transform.x PerspectiveX 100|dev:transform.y PerspectiveY 100|" +
+        "dev:effects.vignette.midpoint PostCropVignetteMidpoint 100|dev:effects.vignette.roundness PostCropVignetteRoundness 100|" +
+        "dev:effects.vignette.feather PostCropVignetteFeather 100|dev:effects.vignette.highlights PostCropVignetteHighlightContrast 100|" +
+        "dev:effects.grain.amount GrainAmount 100|dev:effects.grain.size GrainSize 100|dev:effects.grain.roughness GrainFrequency 100|" +
+        "dev:calibration.shadows.tint ShadowTint 100|dev:calibration.red.hue RedHue 100|dev:calibration.red.sat RedSaturation 100|" +
+        "dev:calibration.green.hue GreenHue 100|dev:calibration.green.sat GreenSaturation 100|dev:calibration.blue.hue BlueHue 100|dev:calibration.blue.sat BlueSaturation 100"
+}
+
+fn eachCrsEntry(visit fn(crsEntry) void) void {
+    const rows = SplitText(crsTable(), "|")
+    var i = 0
+    while i < rows.Len() {
+        const cells = SplitText(rows.At(i), " ")
+        visit(crsEntry { Target = cells.At(0) Crs = cells.At(1) Scale = ParseDouble(cells.At(2)) })
+        i += 1
+    }
+    for band in HslBands() {
+        const name = Up(Sub(band, 0, 1)) + From(band, 1)
+        visit(crsEntry { Target = "dev:hsl.hue." + band Crs = "HueAdjustment" + name Scale = 100.0 })
+        visit(crsEntry { Target = "dev:hsl.sat." + band Crs = "SaturationAdjustment" + name Scale = 100.0 })
+        visit(crsEntry { Target = "dev:hsl.lum." + band Crs = "LuminanceAdjustment" + name Scale = 100.0 })
+        visit(crsEntry { Target = "dev:bw." + band Crs = "GrayMixer" + name Scale = 100.0 })
+    }
+}
+
+/// Writes a number as Camera Raw does, with a plus when it is positive.
+fn crsNumber(value f64) String {
+    const micro = num.Round(value * 1000000.0)
+    const shown = if num.Abs(micro) < 0.5 { "0" } else { PrintfReal("%.6g", micro / 1000000.0) }
+    if value > 0.0 && !text.StartsWith(shown, "+") return "+" + shown
+    shown
+}
+
+fn crsTargetValue(p EditParams, target String) f64 {
+    if text.StartsWith(target, "adj:") {
+        match AdjustmentFromKey(From(target, 4)) {
+            Some(a): { return p.Get(a) }
+            None: { return 0.0 }
+        }
+    }
+    p.Develop.Get(From(target, 4))
+}
+
+fn setCrsTarget(&p EditParams, target String, value f64) void {
+    if text.StartsWith(target, "adj:") {
+        match AdjustmentFromKey(From(target, 4)) {
+            Some(a): { p.Set(a, value) }
+            None: {}
+        }
+        return
+    }
+    p.Develop.Set(From(target, 4), value)
+}
+
+fn crsTargetDefault(target String) f64 {
+    if text.StartsWith(target, "adj:") return 0.0
+    match FindDevelopKey(From(target, 4)) {
+        Some(k): k.Default
+        None: 0.0
+    }
+}
+
+fn curveItems(curve CurvePoints) texts.List {
+    var items = texts.NewList()
+    const n = curve.Xs.Len()
+    if n == 0 return listOf(["0, 0", "255, 255"])
+    if curve.Xs.At(0) > 0.000001 { items.Append("0, 0") }
+    var i = 0
+    while i < n {
+        items.Append(PrintfInts("%d, %d", num.RoundInt(curve.Xs.At(i) * 255.0), num.RoundInt(curve.Ys.At(i) * 255.0)))
+        i += 1
+    }
+    if curve.Xs.Last() < 1.0 - 0.000001 { items.Append("255, 255") }
+    items
+}
+
+fn parseCurveItems(items texts.List) CurvePoints {
+    var x = num.NewNumbers()
+    var y = num.NewNumbers()
+    var i = 0
+    while i < items.Len() {
+        const parts = SplitText(items.At(i), ",")
+        i += 1
+        if parts.Len() != 2 continue
+        const px = ParseDouble(gio.StrStrip(parts.At(0))) / 255.0
+        const py = ParseDouble(gio.StrStrip(parts.At(1))) / 255.0
+        const low = px < 0.000001 && py < 0.000001
+        const high = px > 1.0 - 0.000001 && py > 1.0 - 0.000001
+        if low || high continue
+        x.Push(num.Clamp(px, 0.0, 1.0))
+        y.Push(num.Clamp(py, 0.0, 1.0))
+    }
+    var curve = NewCurvePoints()
+    curve.SetPoints(x, y)
+    curve
+}
+
+fn uprightModes() [6]String {
+    ["off", "auto", "level", "vertical", "full", "guided"]
+}
+
+fn curveNames() [4]String {
+    ["ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green", "ToneCurvePV2012Blue"]
+}
+
+fn setCrs(&x XmpPacket, name String, value String) void {
+    x.SetSimple(nsCrs(), "crs", name, value)
+}
+
+/// Writes an edit into a packet, for the other apps and for this one.
+fn WriteCrs(p EditParams, &x XmpPacket, isRaw bool) void {
+    setCrs(&x, "Version", "15.0")
+    setCrs(&x, "ProcessVersion", "11.0")
+    eachCrsEntry(fn(e crsEntry) void capture(&x, p) {
+        const v = crsTargetValue(p, e.Target)
+        if num.Abs(v - crsTargetDefault(e.Target)) < 0.000000001 && e.Target != "adj:exposure" {
+            x.Remove(nsCrs(), e.Crs)
+            return
+        }
+        setCrs(&x, e.Crs, crsNumber(v * e.Scale))
+    })
+    writeCrsWhite(p, &x, isRaw)
+    const gray = p.Develop.GetText("treatment", "") == "bw" || p.Filter == "mono" || p.Filter == "noir"
+    setCrs(&x, "ConvertToGrayscale", if gray { "True" } else { "False" })
+    const profile = p.Develop.GetText("camera.profile", "")
+    if profile != "" { setCrs(&x, "CameraProfile", profile) }
+    if profile == "" { x.Remove(nsCrs(), "CameraProfile") }
+    const upright = p.Develop.GetText("upright", "off")
+    var i = 0
+    for mode in uprightModes() {
+        if mode == upright { setCrs(&x, "PerspectiveUpright", IntText(i)) }
+        i += 1
+    }
+    writeCrsCurves(p, &x)
+    writeCrsCrop(p, &x)
+    const orientation = OrientationFor(p.QuarterTurns, p.Flip)
+    if orientation != 1 { x.SetSimple(nsTiff(), "tiff", "Orientation", IntText(orientation)) }
+    if orientation == 1 { x.Remove(nsTiff(), "Orientation") }
+    writeCrsLocals(p, &x)
+    writeCrsSpots(p, &x)
+    setCrs(&x, "HasSettings", "True")
+    x.SetSimple(nsSinty(), "sinty", "Develop", p.ToJson(false))
+}
+
+fn writeCrsWhite(p EditParams, &x XmpPacket, isRaw bool) void {
+    if !isRaw {
+        setCrs(&x, "IncrementalTemperature", crsNumber(p.Get(.Warmth) * 100.0))
+        setCrs(&x, "IncrementalTint", crsNumber(p.Get(.Tint) * 100.0))
+        return
+    }
+    const mode = p.Develop.GetText("wb.mode", "as-shot")
+    if mode == "auto" || mode == "as-shot" {
+        setCrs(&x, "WhiteBalance", if mode == "auto" { "Auto" } else { "As Shot" })
+        x.Remove(nsCrs(), "Temperature")
+        x.Remove(nsCrs(), "Tint")
+        return
+    }
+    setCrs(&x, "WhiteBalance", "Custom")
+    setCrs(&x, "Temperature", IntText(num.RoundInt(p.Develop.Get("wb.temperature"))))
+    setCrs(&x, "Tint", crsNumber(p.Develop.Get("wb.tint")))
+}
+
+fn writeCrsCurves(p EditParams, &x XmpPacket) void {
+    const names = curveNames()
+    var custom = false
+    var i = 0
+    for channel in CurveChannels() {
+        const has = p.Develop.HasCurve(channel)
+        const items = if has { curveItems(p.Develop.Curve(channel)) } else { listOf(["0, 0", "255, 255"]) }
+        x.SetList(nsCrs(), "crs", names[slot(i)], "Seq", items)
+        if has { custom = true }
+        i += 1
+    }
+    setCrs(&x, "ToneCurveName2012", if custom { "Custom" } else { "Linear" })
+}
+
+fn writeCrsCrop(p EditParams, &x XmpPacket) void {
+    if !p.HasCrop() && num.Abs(p.Straighten) <= 0.000000001 {
+        setCrs(&x, "HasCrop", "False")
+        return
+    }
+    setCrs(&x, "HasCrop", "True")
+    setCrs(&x, "CropLeft", crsNumber(p.CropX))
+    setCrs(&x, "CropTop", crsNumber(p.CropY))
+    setCrs(&x, "CropRight", crsNumber(p.CropX + p.CropW))
+    setCrs(&x, "CropBottom", crsNumber(p.CropY + p.CropH))
+    setCrs(&x, "CropAngle", crsNumber(p.Straighten))
+}
+
+/// Returns the EXIF orientation of a number of quarter turns.
+fn OrientationFor(turns i32, flip bool) i32 {
+    const t = slot(quarter(turns))
+    if flip {
+        const mirrored = [2, 7, 4, 5]
+        return mirrored[t]
+    }
+    const plain = [1, 6, 3, 8]
+    plain[t]
+}
+
+/// Quarter turns to the right, after an optional mirror.
+struct Turns {
+    Quarters i32
+    Flip bool
+}
+
+/// Returns the turns an EXIF orientation asks for.
+fn TurnsFor(orientation i32) Turns {
+    if orientation == 2 return Turns { Quarters = 0 Flip = true }
+    if orientation == 3 return Turns { Quarters = 2 Flip = false }
+    if orientation == 4 return Turns { Quarters = 2 Flip = true }
+    if orientation == 5 return Turns { Quarters = 3 Flip = true }
+    if orientation == 6 return Turns { Quarters = 1 Flip = false }
+    if orientation == 7 return Turns { Quarters = 1 Flip = true }
+    if orientation == 8 return Turns { Quarters = 3 Flip = false }
+    Turns { Quarters = 0 Flip = false }
+}
+
+/// How a local setting is named in Camera Raw and its two scales.
+struct localEntry {
+    Name String
+    Crs String
+    Write f64
+    Read f64
+}
+
+fn eachLocalEntry(visit fn(localEntry) void) void {
+    const names = [
+        "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "clarity", "dehaze",
+        "texture", "saturation", "temperature", "tint", "sharpness", "noise", "defringe", "hue"
+    ]
+    const crs = [
+        "LocalExposure2012", "LocalContrast2012", "LocalHighlights2012", "LocalShadows2012", "LocalWhites2012", "LocalBlacks2012",
+        "LocalClarity2012", "LocalDehaze", "LocalTexture", "LocalSaturation", "LocalTemperature", "LocalTint", "LocalSharpness",
+        "LocalLuminanceNoise", "LocalDefringe", "LocalHue"
+    ]
+    var i = 0
+    for name in names {
+        var write = 1.0
+        var read = 1.0
+        if name == "exposure" {
+            write = 0.25
+            read = 4.0
+        }
+        if name == "hue" {
+            write = 0.005555555555555556
+            read = 180.0
+        }
+        visit(localEntry { Name = text.Copy(name) Crs = text.Copy(crs[slot(i)]) Write = write Read = read })
+        i += 1
+    }
+}
+
+fn crsAttribute(name String, value String) String {
+    " crs:" + name + "=\"" + value + "\""
+}
+
+fn localAttributes(local LocalAdjustment) String {
+    var out = crsAttribute("What", "Correction") + crsAttribute("CorrectionAmount", crsNumber(local.Amount)) +
+        crsAttribute("CorrectionActive", if local.Enabled { "true" } else { "false" })
+    if local.Name != "" { out = out + crsAttribute("CorrectionName", gio.MarkupEscapeText(local.Name)) }
+    eachLocalEntry(fn(e localEntry) void capture(&out, local) {
+        const v = local.Get(e.Name)
+        if num.Abs(v) >= 0.000000001 { out = out + crsAttribute(e.Crs, crsNumber(v * e.Write)) }
+    })
+    out
+}
+
+fn correction(local LocalAdjustment, masks String) String {
+    "<rdf:li><rdf:Description" + localAttributes(local) + "><crs:CorrectionMasks><rdf:Seq>" + masks +
+        "</rdf:Seq></crs:CorrectionMasks></rdf:Description></rdf:li>"
+}
+
+fn gradientMask(c MaskComponent) String {
+    "<rdf:li" + crsAttribute("What", "Mask/Gradient") + crsAttribute("MaskValue", "1") +
+        crsAttribute("ZeroX", crsNumber(c.G("x1", 0.5))) + crsAttribute("ZeroY", crsNumber(c.G("y1", 0.7))) +
+        crsAttribute("FullX", crsNumber(c.G("x0", 0.5))) + crsAttribute("FullY", crsNumber(c.G("y0", 0.3))) + "/>"
+}
+
+fn circleMask(c MaskComponent) String {
+    const cx = c.G("cx", 0.5)
+    const cy = c.G("cy", 0.5)
+    const rx = c.G("rx", 0.25)
+    const ry = c.G("ry", 0.25)
+    "<rdf:li" + crsAttribute("What", "Mask/CircularGradient") + crsAttribute("MaskValue", "1") +
+        crsAttribute("Top", crsNumber(cy - ry)) + crsAttribute("Left", crsNumber(cx - rx)) +
+        crsAttribute("Bottom", crsNumber(cy + ry)) + crsAttribute("Right", crsNumber(cx + rx)) +
+        crsAttribute("Angle", crsNumber(c.G("angle", 0.0))) + crsAttribute("Midpoint", "50") + crsAttribute("Roundness", "0") +
+        crsAttribute("Feather", crsNumber(c.G("feather", 0.5) * 100.0)) +
+        crsAttribute("Flipped", if c.Invert { "false" } else { "true" }) + "/>"
+}
+
+fn plainNumber(value f64) String {
+    texts.Replace(crsNumber(value), "+", "")
+}
+
+fn paintMask(stroke BrushStroke) String {
+    var dabs = ""
+    var i = 0
+    while i + 1 < stroke.Points.Len() {
+        dabs = dabs + "<rdf:li>d " + plainNumber(stroke.Points.At(i)) + " " + plainNumber(stroke.Points.At(i + 1)) + "</rdf:li>"
+        i += 2
+    }
+    "<rdf:li" + crsAttribute("What", "Mask/Paint") + crsAttribute("MaskValue", if stroke.Erase { "0" } else { "1" }) +
+        crsAttribute("Radius", crsNumber(stroke.Radius)) + crsAttribute("Flow", crsNumber(stroke.Flow)) +
+        crsAttribute("CenterWeight", crsNumber(1.0 - stroke.Feather)) +
+        "><crs:Dabs><rdf:Seq>" + dabs + "</rdf:Seq></crs:Dabs></rdf:li>"
+}
+
+fn setCorrections(&x XmpPacket, name String, items String) void {
+    if items == "" {
+        x.Remove(nsCrs(), name)
+        return
+    }
+    x.SetRaw(nsCrs(), "crs", name, "<rdf:Seq>" + items + "</rdf:Seq>")
+}
+
+fn writeCrsLocals(p EditParams, &x XmpPacket) void {
+    var gradients = ""
+    var circles = ""
+    var paints = ""
+    p.Locals.Each(fn(index i32, local LocalAdjustment) void capture(&gradients, &circles, &paints) {
+        discard index
+        if local.Components.Len() != 1 return
+        const c = col.At(local.Components, 0)
+        if c.Kind == "linear" { gradients = gradients + correction(local, gradientMask(c)) }
+        if c.Kind == "radial" { circles = circles + correction(local, circleMask(c)) }
+        if c.Kind == "brush" {
+            var masks = ""
+            c.Strokes.Each(fn(number i32, stroke BrushStroke) void capture(&masks) {
+                discard number
+                masks = masks + paintMask(stroke)
+            })
+            paints = paints + correction(local, masks)
+        }
+    })
+    setCorrections(&x, "GradientBasedCorrections", gradients)
+    setCorrections(&x, "CircularGradientBasedCorrections", circles)
+    setCorrections(&x, "PaintBasedCorrections", paints)
+}
+
+fn six(value f64) String {
+    PrintfReal("%.6f", value)
+}
+
+fn writeCrsSpots(p EditParams, &x XmpPacket) void {
+    var items = texts.NewList()
+    p.Spots.Each(fn(index i32, s SpotEdit) void capture(&items) {
+        discard index
+        if s.Mode == "fill" return
+        items.Append(
+            "centerX = " + six(s.X) + ", centerY = " + six(s.Y) + ", radius = " + six(s.Radius) +
+                ", sourceState = " + (if s.AutoSource { "sourceAutoComputed" } else { "sourceSetExplicitly" }) +
+                ", sourceX = " + six(s.SourceX) + ", sourceY = " + six(s.SourceY) + ", spotType = " + s.Mode + ", opacity = " + six(s.Opacity)
+        )
+    })
+    if items.Len() == 0 {
+        x.Remove(nsCrs(), "RetouchInfo")
+        return
+    }
+    x.SetList(nsCrs(), "crs", "RetouchInfo", "Seq", items)
+}
+
+/// Takes every develop setting out of a packet.
+fn ClearCrs(&x XmpPacket) void {
+    eachCrsEntry(fn(e crsEntry) void capture(&x) { x.Remove(nsCrs(), e.Crs) })
+    const extra = [
+        "Version", "ProcessVersion", "WhiteBalance", "Temperature", "Tint", "IncrementalTemperature", "IncrementalTint",
+        "ConvertToGrayscale", "PerspectiveUpright", "CameraProfile", "ToneCurvePV2012", "ToneCurvePV2012Red", "ToneCurvePV2012Green",
+        "ToneCurvePV2012Blue", "ToneCurveName2012", "HasCrop", "CropLeft", "CropTop", "CropRight", "CropBottom", "CropAngle",
+        "GradientBasedCorrections", "CircularGradientBasedCorrections", "PaintBasedCorrections", "RetouchInfo", "HasSettings"
+    ]
+    for name in extra { x.Remove(nsCrs(), name) }
+    x.Remove(nsTiff(), "Orientation")
+    x.Remove(nsSinty(), "Develop")
+}
+
+fn hasSimple(x XmpPacket, ns String, name String) bool {
+    !isNone(x.GetSimple(ns, name))
+}
+
+/// Tells whether a packet holds develop settings.
+fn HasCrsSettings(x XmpPacket) bool {
+    if hasSimple(x, nsSinty(), "Develop") return true
+    var found = false
+    eachCrsEntry(fn(e crsEntry) void capture(&found, x) {
+        if hasSimple(x, nsCrs(), e.Crs) { found = true }
+    })
+    found || hasSimple(x, nsCrs(), "WhiteBalance") || x.GetList(nsCrs(), "ToneCurvePV2012").Len() > 0
+}
+
+/// An edit read from a packet and the groups of settings it touches.
+struct CrsEdit {
+    Params EditParams
+    Groups texts.List
+
+    fn touch(&self, group String) void {
+        if !self.Groups.Contains(group) { self.Groups.Append(text.Copy(group)) }
+    }
+}
+
+fn simpleOr(x XmpPacket, name String, fallback String) String {
+    match x.GetSimple(nsCrs(), name) {
+        Some(found): found
+        None: text.Copy(fallback)
+    }
+}
+
+/// Reads the develop settings of a packet.
+fn ReadCrs(x XmpPacket) CrsEdit {
+    match x.GetSimple(nsSinty(), "Develop") {
+        Some(stored): {
+            match ParseEditParams(stored) {
+                Ok(params): { return CrsEdit { Params = params Groups = SettingsGroups() } }
+                Err(error): { discard error }
+            }
+        }
+        None: {}
+    }
+    var result = CrsEdit { Params = NewEditParams() Groups = texts.NewList() }
+    eachCrsEntry(fn(e crsEntry) void capture(&result, x) {
+        match x.GetSimple(nsCrs(), e.Crs) {
+            Some(value): {
+                setCrsTarget(&result.Params, e.Target, ParseDouble(value) / e.Scale)
+                result.touch(SettingsGroupOf(e.Target))
+            }
+            None: {}
+        }
+    })
+    readCrsWhite(x, &result)
+    readCrsLook(x, &result)
+    readCrsCurves(x, &result)
+    readCrsCrop(x, &result)
+    readCrsLocals(x, &result)
+    readCrsSpots(x, &result)
+    result
+}
+
+fn readCrsWhite(x XmpPacket, &result CrsEdit) void {
+    match x.GetSimple(nsCrs(), "WhiteBalance") {
+        Some(white): {
+            result.touch("color")
+            var mode = "custom"
+            if white == "Auto" { mode = "auto" }
+            if white == "As Shot" { mode = "" }
+            result.Params.Develop.SetText("wb.mode", mode)
+            if mode == "custom" {
+                match x.GetSimple(nsCrs(), "Temperature") {
+                    Some(value): { result.Params.Develop.Set("wb.temperature", ParseDouble(value)) }
+                    None: {}
+                }
+                match x.GetSimple(nsCrs(), "Tint") {
+                    Some(value): { result.Params.Develop.Set("wb.tint", ParseDouble(value)) }
+                    None: {}
+                }
+            }
+        }
+        None: {}
+    }
+    match x.GetSimple(nsCrs(), "IncrementalTemperature") {
+        Some(value): {
+            result.Params.Set(.Warmth, ParseDouble(value) / 100.0)
+            result.touch("color")
+        }
+        None: {}
+    }
+    match x.GetSimple(nsCrs(), "IncrementalTint") {
+        Some(value): {
+            result.Params.Set(.Tint, ParseDouble(value) / 100.0)
+            result.touch("color")
+        }
+        None: {}
+    }
+}
+
+fn readCrsLook(x XmpPacket, &result CrsEdit) void {
+    match x.GetSimple(nsCrs(), "ConvertToGrayscale") {
+        Some(gray): {
+            if Down(gray) == "true" { result.Params.Develop.SetText("treatment", "bw") }
+            result.touch("color")
+        }
+        None: {}
+    }
+    const profile = simpleOr(x, "CameraProfile", "")
+    if profile != "" && !text.StartsWith(profile, "Adobe") {
+        result.Params.Develop.SetText("camera.profile", profile)
+        result.touch("color")
+    }
+    match x.GetSimple(nsCrs(), "PerspectiveUpright") {
+        Some(value): {
+            const mode = num.Int(ParseDouble(value))
+            if mode > 0 && mode < 6 {
+                const modes = uprightModes()
+                result.Params.Develop.SetText("upright", modes[slot(mode)])
+            }
+            result.touch("geometry")
+        }
+        None: {}
+    }
+}
+
+fn readCrsCurves(x XmpPacket, &result CrsEdit) void {
+    const names = curveNames()
+    var i = 0
+    for channel in CurveChannels() {
+        const items = x.GetList(nsCrs(), names[slot(i)])
+        i += 1
+        if items.Len() == 0 continue
+        result.touch("curve")
+        const curve = parseCurveItems(items)
+        if !curve.IsIdentity() { result.Params.Develop.SetCurve(channel, curve) }
+    }
+}
+
+fn readCrsCrop(x XmpPacket, &result CrsEdit) void {
+    if Down(simpleOr(x, "HasCrop", "")) == "true" {
+        const left = ParseDouble(simpleOr(x, "CropLeft", "0"))
+        const top = ParseDouble(simpleOr(x, "CropTop", "0"))
+        const right = ParseDouble(simpleOr(x, "CropRight", "1"))
+        const bottom = ParseDouble(simpleOr(x, "CropBottom", "1"))
+        result.Params.SetCrop(left, top, right - left, bottom - top)
+        const angle = ParseDouble(simpleOr(x, "CropAngle", "0"))
+        result.Params.Straighten = num.Clamp(angle, 0.0 - MaxStraighten(), MaxStraighten())
+        result.touch("crop")
+    }
+    match x.GetSimple(nsTiff(), "Orientation") {
+        Some(value): {
+            const turns = TurnsFor(num.Int(num.Clamp(ParseDouble(value), 0.0, 9.0)))
+            result.Params.QuarterTurns = turns.Quarters
+            result.Params.Flip = turns.Flip
+        }
+        None: {}
+    }
+}
+
+fn readCrsSpots(x XmpPacket, &result CrsEdit) void {
+    const retouch = x.GetList(nsCrs(), "RetouchInfo")
+    var i = 0
+    while i < retouch.Len() {
+        var spot = NewSpotEdit()
+        const parts = SplitText(retouch.At(i), ",")
+        var k = 0
+        while k < parts.Len() {
+            const pair = SplitText(parts.At(k), "=")
+            if pair.Len() == 2 { setSpotField(&spot, gio.StrStrip(pair.At(0)), gio.StrStrip(pair.At(1))) }
+            k += 1
+        }
+        result.Params.Spots.Push($spot)
+        result.touch("spots")
+        i += 1
+    }
+}
+
+fn setSpotField(&spot SpotEdit, name String, value String) void {
+    if name == "centerX" { spot.X = ParseDouble(value) }
+    if name == "centerY" { spot.Y = ParseDouble(value) }
+    if name == "radius" { spot.Radius = num.Clamp(ParseDouble(value), 0.001, 0.5) }
+    if name == "sourceX" { spot.SourceX = ParseDouble(value) }
+    if name == "sourceY" { spot.SourceY = ParseDouble(value) }
+    if name == "spotType" { spot.Mode = if value == "clone" { "clone" } else { "heal" } }
+    if name == "opacity" { spot.Opacity = num.Clamp(ParseDouble(value), 0.0, 1.0) }
+    if name == "sourceState" { spot.AutoSource = value != "sourceSetExplicitly" }
+}
+
+fn inCrs(node xml.Node) bool {
+    match node.NsHref() {
+        Some(href): href == nsCrs()
+        None: false
+    }
+}
+
+fn crsValue(node xml.Node, name String) Option<String> {
+    match node.NsProp(name, nsCrs()) {
+        Some(value): { return .Some(value) }
+        None: {}
+    }
+    var c = node.Children()
+    while !c.IsNull() {
+        if c.IsElementNamed(name) && inCrs(c) return .Some(c.Content())
+        c = c.Next()
+    }
+    .None
+}
+
+fn crsReal(node xml.Node, name String, fallback f64) f64 {
+    match crsValue(node, name) {
+        Some(value): ParseDouble(value)
+        None: fallback
+    }
+}
+
+fn collectNodes(node xml.Node, name String, visit fn(xml.Node) void) void {
+    var c = node.Children()
+    while !c.IsNull() {
+        if c.IsElement() {
+            if c.Named(name) { visit(c) }
+            collectNodes(c, name, visit)
+        }
+        c = c.Next()
+    }
+}
+
+fn firstElement(node xml.Node) xml.Node {
+    var c = node.Children()
+    while !c.IsNull() {
+        if c.IsElement() return c
+        c = c.Next()
+    }
+    xml.NoNode()
+}
+
+fn descriptionOf(item xml.Node) xml.Node {
+    var c = item.Children()
+    while !c.IsNull() {
+        if c.IsElementNamed("Description") return c
+        c = c.Next()
+    }
+    item
+}
+
+fn readLocalValues(node xml.Node, &local LocalAdjustment) void {
+    eachLocalEntry(fn(e localEntry) void capture(&local, node) {
+        match crsValue(node, e.Crs) {
+            Some(value): { local.Set(e.Name, ParseDouble(value) * e.Read) }
+            None: {}
+        }
+    })
+    local.Amount = num.Clamp(crsReal(node, "CorrectionAmount", 1.0), 0.0, 2.0)
+    match crsValue(node, "CorrectionActive") {
+        Some(value): { local.Enabled = Down(value) == "true" }
+        None: { local.Enabled = true }
+    }
+    match crsValue(node, "CorrectionName") {
+        Some(value): { local.Name = value }
+        None: { local.Name = "" }
+    }
+}
+
+fn readGradient(node xml.Node) MaskComponent {
+    var c = NewMaskComponent("linear")
+    c.S("x0", crsReal(node, "FullX", 0.5))
+    c.S("y0", crsReal(node, "FullY", 0.3))
+    c.S("x1", crsReal(node, "ZeroX", 0.5))
+    c.S("y1", crsReal(node, "ZeroY", 0.7))
+    c
+}
+
+fn readCircle(node xml.Node) MaskComponent {
+    var c = NewMaskComponent("radial")
+    const top = crsReal(node, "Top", 0.25)
+    const left = crsReal(node, "Left", 0.25)
+    const bottom = crsReal(node, "Bottom", 0.75)
+    const right = crsReal(node, "Right", 0.75)
+    c.S("cx", (left + right) / 2.0)
+    c.S("cy", (top + bottom) / 2.0)
+    c.S("rx", num.Abs(right - left) / 2.0)
+    c.S("ry", num.Abs(bottom - top) / 2.0)
+    c.S("angle", crsReal(node, "Angle", 0.0))
+    c.S("feather", num.Clamp(crsReal(node, "Feather", 50.0) / 100.0, 0.0, 1.0))
+    match crsValue(node, "Flipped") {
+        Some(value): { c.Invert = Down(value) == "false" }
+        None: {}
+    }
+    c
+}
+
+fn readPaint(node xml.Node) BrushStroke {
+    var stroke = NewBrushStroke()
+    stroke.Radius = crsReal(node, "Radius", 0.03)
+    stroke.Flow = num.Clamp(crsReal(node, "Flow", 1.0), 0.0, 1.0)
+    stroke.Feather = num.Clamp(1.0 - crsReal(node, "CenterWeight", 0.5), 0.0, 1.0)
+    stroke.Erase = crsReal(node, "MaskValue", 1.0) < 0.5
+    collectNodes(node, "li", fn(dab xml.Node) void capture(&stroke) {
+        const parts = SplitText(gio.StrStrip(dab.Content()), " ")
+        if parts.Len() < 3 return
+        if parts.At(0) == "d" { stroke.AddPoint(ParseDouble(parts.At(1)), ParseDouble(parts.At(2))) }
+    })
+    stroke
+}
+
+fn readCorrection(item xml.Node) LocalAdjustment {
+    const node = descriptionOf(item)
+    var local = NewLocalAdjustment()
+    readLocalValues(node, &local)
+    var brush = -1
+    collectNodes(node, "li", fn(mask xml.Node) void capture(&local, &brush) {
+        const what = crsValue(mask, "What") else { return }
+        if what == "Mask/Gradient" { local.Components.Push(readGradient(mask)) }
+        if what == "Mask/CircularGradient" { local.Components.Push(readCircle(mask)) }
+        if what == "Mask/Paint" {
+            if brush < 0 {
+                brush = local.Components.Len()
+                local.Components.Push(NewMaskComponent("brush"))
+            }
+            const stroke = readPaint(mask)
+            local.Components.Edit(brush, fn(&component MaskComponent) void capture(stroke) { component.Strokes.Push(stroke.Clone()) })
+        }
+    })
+    local
+}
+
+fn readCrsLocals(x XmpPacket, &result CrsEdit) void {
+    for name in ["GradientBasedCorrections", "CircularGradientBasedCorrections", "PaintBasedCorrections"] {
+        const raw = match x.GetRaw(nsCrs(), name) {
+            Some(found): found
+            None: ""
+        }
+        if raw == "" continue
+        const wrapped = "<x xmlns:rdf=\"" + nsRdf() + "\" xmlns:crs=\"" + nsCrs() + "\">" + raw + "</x>"
+        match xml.Read(wrapped, xml.NoNet() | xml.NoError() | xml.NoWarning()) {
+            Some(document): {
+                var item = firstElement(document.Root()).Children()
+                while !item.IsNull() {
+                    if item.IsElement() {
+                        const local = readCorrection(item)
+                        if local.Components.Len() > 0 {
+                            result.Params.Locals.Push($local)
+                            result.touch("masks")
+                        }
+                    }
+                    item = item.Next()
+                }
+            }
+            None: {}
+        }
+    }
+}

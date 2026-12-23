@@ -1,0 +1,117 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit
+
+struct matrixJob {
+    Image imaging.ImageView
+    Matrix Mat3
+    Encode bool
+    X0 i32
+    Y0 i32
+    W i32
+
+    fn moved(self, c imaging.Rgba) imaging.Rgba {
+        const m = self.Matrix.M
+        imaging.Rgba {
+            R = m[0] * c.R + m[1] * c.G + m[2] * c.B
+            G = m[3] * c.R + m[4] * c.G + m[5] * c.B
+            B = m[6] * c.R + m[7] * c.G + m[8] * c.B
+            A = c.A
+        }
+    }
+
+    fn turn(self, c imaging.Rgba) imaging.Rgba {
+        if self.Encode return curved(self.moved(c), imaging.LinearToSrgb)
+        self.moved(curved(c, imaging.SrgbToLinear))
+    }
+}
+
+fn curved(c imaging.Rgba, curve fn(f64) f64) imaging.Rgba {
+    imaging.Rgba { R = curve(c.R) G = curve(c.G) B = curve(c.B) A = c.A }
+}
+
+fn matrixRows(job matrixJob, start i32, end i32) void {
+    var y = job.Y0 + start
+    while y < job.Y0 + end {
+        var x = job.X0
+        while x < job.X0 + job.W {
+            const i = job.Image.Offset(x, y)
+            job.Image.PutAt(i, job.turn(job.Image.PixelAt(i)))
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn runMatrix(&image imaging.FloatImage, matrix num.Numbers, encode bool, box PixelRect) void {
+    const job = matrixJob { Image = image.View() Matrix = mat3(matrix) Encode = encode X0 = box.X Y0 = box.Y W = box.W }
+    imaging.Range(box.H, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { matrixRows(job, start, end) }
+    }, 8)
+}
+
+fn wholeOf(image imaging.FloatImage) PixelRect {
+    PixelRect { X = 0 Y = 0 W = image.Width H = image.Height }
+}
+
+/// Turns linear working colours into sRGB encoded ones, in place.
+fn WorkingToEncoded(&image imaging.FloatImage) void {
+    const box = wholeOf(image)
+    runMatrix(&image, toSrgbMatrix(), true, box)
+}
+
+/// Turns sRGB encoded colours into linear working ones, in place.
+fn EncodedToWorking(&image imaging.FloatImage) void {
+    const box = wholeOf(image)
+    runMatrix(&image, fromSrgbMatrix(), false, box)
+}
+
+fn oneColor(matrix num.Numbers, encode bool, c imaging.Rgba) imaging.Rgba {
+    const nothing = imaging.NewFloatImage(1, 1)
+    const job = matrixJob { Image = nothing.View() Matrix = mat3(matrix) Encode = encode X0 = 0 Y0 = 0 W = 1 }
+    job.turn(c)
+}
+
+/// Returns one working colour, sRGB encoded.
+fn PixelToEncoded(c imaging.Rgba) imaging.Rgba {
+    oneColor(toSrgbMatrix(), true, c)
+}
+
+/// Returns one sRGB encoded colour in the working space.
+fn PixelToWorking(c imaging.Rgba) imaging.Rgba {
+    oneColor(fromSrgbMatrix(), false, c)
+}
+
+fn WorkingFromTexture(texture sit.Texture) imaging.FloatImage {
+    var image = imaging.FromTexture(texture, true)
+    FromLinearSrgb(&image)
+    image
+}
+
+/// Returns the bytes of a PNG with 8 or 16 bits a channel.
+fn PngOfWorking(working imaging.FloatImage, deep bool) Result<num.Octets, PhotoError> {
+    var image = working.Copy()
+    ToLinearSrgb(&image)
+    PngOfImage(image, deep, true)
+}
+
+fn PngOfImage(image imaging.FloatImage, deep bool, encode bool) Result<num.Octets, PhotoError> {
+    const made = if deep { imaging.ToTexture16(image, encode) } else { imaging.ToTexture(image, encode) }
+    const texture = made else { return .Err(.Failed("The image cannot be encoded")) }
+    const data = texture.SaveToPngBytes() else { return .Err(.Failed("The image cannot be encoded")) }
+    const out = num.OctetsOf(data) else { return .Err(.Failed("The image cannot be encoded")) }
+    .Ok(out)
+}
+
+/// Decodes the bytes of a picture file.
+fn TextureOfOctets(data num.Octets) Result<sit.Texture, PhotoError> {
+    const block = data.ToBytes() else { return .Err(.Invalid("The image cannot be read")) }
+    const texture = sit.NewTextureFromBytes(block) else { return .Err(.Invalid("The image cannot be read")) }
+    .Ok(texture)
+}
+
+fn LumaEncoded(r f64, g f64, b f64) f64 {
+    plainLuma(r, g, b)
+}

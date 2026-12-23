@@ -1,0 +1,321 @@
+package photos.engine
+
+import sinty.json as jsons
+import sinty.numeric as num
+import sit.gio as gio
+import std.json as tree
+import std.text
+import texts
+
+/// What a photo file says of the picture: camera, exposure, place, words.
+struct PhotoMetadata {
+    Make String
+    Model String
+    Lens String
+    Software String
+    Serial String
+    FocalLength f64
+    FocalLength35 f64
+    Aperture f64
+    ExposureTime f64
+    Iso i32
+    ExposureBias f64
+    FlashFired bool
+    DateTaken Option<gio.DateTime>
+    Width i32
+    Height i32
+    Orientation i32
+    HasGps bool
+    Latitude f64
+    Longitude f64
+    Altitude f64
+    Title String
+    Caption String
+    Headline String
+    Creator String
+    Copyright String
+    Credit String
+    Location String
+    City String
+    State String
+    Country String
+    CountryCode String
+    Keywords texts.List
+    HierarchicalKeywords texts.List
+    Rating i32
+    Label String
+
+    fn Copy(self) PhotoMetadata {
+        PhotoMetadata {
+            Make = text.Copy(self.Make)
+            Model = text.Copy(self.Model)
+            Lens = text.Copy(self.Lens)
+            Software = text.Copy(self.Software)
+            Serial = text.Copy(self.Serial)
+            FocalLength = self.FocalLength
+            FocalLength35 = self.FocalLength35
+            Aperture = self.Aperture
+            ExposureTime = self.ExposureTime
+            Iso = self.Iso
+            ExposureBias = self.ExposureBias
+            FlashFired = self.FlashFired
+            DateTaken = copyDate(self.DateTaken)
+            Width = self.Width
+            Height = self.Height
+            Orientation = self.Orientation
+            HasGps = self.HasGps
+            Latitude = self.Latitude
+            Longitude = self.Longitude
+            Altitude = self.Altitude
+            Title = text.Copy(self.Title)
+            Caption = text.Copy(self.Caption)
+            Headline = text.Copy(self.Headline)
+            Creator = text.Copy(self.Creator)
+            Copyright = text.Copy(self.Copyright)
+            Credit = text.Copy(self.Credit)
+            Location = text.Copy(self.Location)
+            City = text.Copy(self.City)
+            State = text.Copy(self.State)
+            Country = text.Copy(self.Country)
+            CountryCode = text.Copy(self.CountryCode)
+            Keywords = self.Keywords.Copy()
+            HierarchicalKeywords = self.HierarchicalKeywords.Copy()
+            Rating = self.Rating
+            Label = text.Copy(self.Label)
+        }
+    }
+
+    /// Returns the exposure time as photographers write it.
+    fn ExposureLabel(self) String {
+        if self.ExposureTime <= 0.0 return ""
+        if self.ExposureTime >= 1.0 return PrintfReal("%gs", self.ExposureTime)
+        PrintfInt("1/%ds", num.RoundInt(1.0 / self.ExposureTime))
+    }
+
+    /// Returns aperture, time, ISO and focal length in one line.
+    fn Summary(self) String {
+        var parts = texts.NewList()
+        if self.Aperture > 0.0 { parts.Append(PrintfReal("f/%.1f", self.Aperture)) }
+        const exposure = self.ExposureLabel()
+        if exposure != "" { parts.Append($exposure) }
+        if self.Iso > 0 { parts.Append(PrintfInt("ISO %d", self.Iso)) }
+        if self.FocalLength > 0.0 { parts.Append(PrintfInt("%d mm", num.RoundInt(self.FocalLength))) }
+        texts.Join(parts, " · ")
+    }
+
+    /// Returns the camera maker and model without repeating the maker.
+    fn CameraLabel(self) String {
+        const maker = gio.StrStrip(self.Make)
+        const model = gio.StrStrip(self.Model)
+        if maker != "" && text.StartsWith(Down(model), Down(maker)) return model
+        gio.StrStrip(maker + " " + model)
+    }
+
+    /// Writes the metadata as a JSON object.
+    fn ToJson(self) String {
+        var out = jsons.NewWriter(false)
+        out.BeginObject()
+        jsonText(&out, "make", self.Make)
+        jsonText(&out, "model", self.Model)
+        jsonText(&out, "lens", self.Lens)
+        jsonText(&out, "software", self.Software)
+        jsonText(&out, "serial", self.Serial)
+        jsonReal(&out, "focal-length", self.FocalLength)
+        jsonReal(&out, "focal-length-35", self.FocalLength35)
+        jsonReal(&out, "aperture", self.Aperture)
+        jsonReal(&out, "exposure-time", self.ExposureTime)
+        jsonInt(&out, "iso", self.Iso)
+        jsonReal(&out, "exposure-bias", self.ExposureBias)
+        jsonBool(&out, "flash-fired", self.FlashFired)
+        peek(self.DateTaken, fn(date gio.DateTime) void capture(&out) { jsonText(&out, "date-taken", IsoDate(date)) })
+        jsonInt(&out, "width", self.Width)
+        jsonInt(&out, "height", self.Height)
+        jsonInt(&out, "orientation", self.Orientation)
+        jsonBool(&out, "has-gps", self.HasGps)
+        jsonReal(&out, "latitude", self.Latitude)
+        jsonReal(&out, "longitude", self.Longitude)
+        jsonReal(&out, "altitude", self.Altitude)
+        jsonText(&out, "title", self.Title)
+        jsonText(&out, "caption", self.Caption)
+        jsonText(&out, "headline", self.Headline)
+        jsonText(&out, "creator", self.Creator)
+        jsonText(&out, "copyright", self.Copyright)
+        jsonText(&out, "credit", self.Credit)
+        jsonText(&out, "location", self.Location)
+        jsonText(&out, "city", self.City)
+        jsonText(&out, "state", self.State)
+        jsonText(&out, "country", self.Country)
+        jsonText(&out, "country-code", self.CountryCode)
+        jsonTexts(&out, "keywords", self.Keywords)
+        jsonTexts(&out, "hierarchical-keywords", self.HierarchicalKeywords)
+        jsonInt(&out, "rating", self.Rating)
+        jsonText(&out, "label", self.Label)
+        out.EndObject()
+        out.Text()
+    }
+}
+
+fn copyDate(date Option<gio.DateTime>) Option<gio.DateTime> {
+    match date {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
+}
+
+/// Writes a date the way g_date_time_format_iso8601 does.
+fn IsoDate(date gio.DateTime) String {
+    match date.FormatIso8601() {
+        Some(value): value
+        None: ""
+    }
+}
+
+fn jsonText(&out jsons.Writer, name String, value String) void {
+    if value == "" return
+    out.SetMemberName(name)
+    out.AddStringValue(value)
+}
+
+fn jsonReal(&out jsons.Writer, name String, value f64) void {
+    if value == 0.0 return
+    out.SetMemberName(name)
+    out.AddDoubleValue(value)
+}
+
+fn jsonInt(&out jsons.Writer, name String, value i32) void {
+    out.SetMemberName(name)
+    out.AddIntValue(wide(value))
+}
+
+fn jsonBool(&out jsons.Writer, name String, value bool) void {
+    out.SetMemberName(name)
+    out.AddBooleanValue(value)
+}
+
+fn jsonTexts(&out jsons.Writer, name String, values texts.List) void {
+    if values.Len() == 0 return
+    out.SetMemberName(name)
+    out.BeginArray()
+    var i = 0
+    while i < values.Len() {
+        out.AddStringValue(values.At(i))
+        i += 1
+    }
+    out.EndArray()
+}
+
+/// Makes metadata that says nothing.
+fn NewPhotoMetadata() PhotoMetadata {
+    PhotoMetadata {
+        Make = ""
+        Model = ""
+        Lens = ""
+        Software = ""
+        Serial = ""
+        FocalLength = 0.0
+        FocalLength35 = 0.0
+        Aperture = 0.0
+        ExposureTime = 0.0
+        Iso = 0
+        ExposureBias = 0.0
+        FlashFired = false
+        DateTaken = .None
+        Width = 0
+        Height = 0
+        Orientation = 1
+        HasGps = false
+        Latitude = 0.0
+        Longitude = 0.0
+        Altitude = 0.0
+        Title = ""
+        Caption = ""
+        Headline = ""
+        Creator = ""
+        Copyright = ""
+        Credit = ""
+        Location = ""
+        City = ""
+        State = ""
+        Country = ""
+        CountryCode = ""
+        Keywords = texts.NewList()
+        HierarchicalKeywords = texts.NewList()
+        Rating = 0
+        Label = ""
+    }
+}
+
+fn takeInt(&object tree.Object, key String, fallback i32) i32 {
+    num.IntOfWrapping(jsons.TakeInt(&object, key, wide(fallback)))
+}
+
+fn takeBool(&object tree.Object, key String, fallback bool) bool {
+    match object.Take(key) {
+        Some(value): jsons.BoolOf(value)
+        None: fallback
+    }
+}
+
+fn takeTexts(&object tree.Object, key String) texts.List {
+    var list = texts.NewList()
+    const found = jsons.TakeArray(&object, key) else { return list }
+    var array = found
+    while true {
+        match array.PopFront() {
+            Some(value): {
+                match jsons.TextOf(value) {
+                    Some(word): { list.Append(text.Copy(word)) }
+                    None: { list.Append("") }
+                }
+            }
+            None: { break }
+        }
+    }
+    list
+}
+
+/// Reads a date written in ISO 8601, in local time when it has no zone.
+fn ParseIsoDate(value String) Option<gio.DateTime> {
+    gio.NewDateTimeFromIso8601(value, .Some(gio.NewTimeZoneLocal()))
+}
+
+/// Reads metadata back from the JSON object ToJson writes.
+fn MetadataFromJson(&object tree.Object) PhotoMetadata {
+    var m = NewPhotoMetadata()
+    m.Make = jsons.TakeText(&object, "make", "")
+    m.Model = jsons.TakeText(&object, "model", "")
+    m.Lens = jsons.TakeText(&object, "lens", "")
+    m.Software = jsons.TakeText(&object, "software", "")
+    m.Serial = jsons.TakeText(&object, "serial", "")
+    m.FocalLength = takeReal(&object, "focal-length", 0.0)
+    m.FocalLength35 = takeReal(&object, "focal-length-35", 0.0)
+    m.Aperture = takeReal(&object, "aperture", 0.0)
+    m.ExposureTime = takeReal(&object, "exposure-time", 0.0)
+    m.Iso = takeInt(&object, "iso", 0)
+    m.ExposureBias = takeReal(&object, "exposure-bias", 0.0)
+    m.FlashFired = takeBool(&object, "flash-fired", false)
+    m.DateTaken = ParseIsoDate(jsons.TakeText(&object, "date-taken", ""))
+    m.Width = takeInt(&object, "width", 0)
+    m.Height = takeInt(&object, "height", 0)
+    m.Orientation = takeInt(&object, "orientation", 1)
+    m.HasGps = takeBool(&object, "has-gps", false)
+    m.Latitude = takeReal(&object, "latitude", 0.0)
+    m.Longitude = takeReal(&object, "longitude", 0.0)
+    m.Altitude = takeReal(&object, "altitude", 0.0)
+    m.Title = jsons.TakeText(&object, "title", "")
+    m.Caption = jsons.TakeText(&object, "caption", "")
+    m.Headline = jsons.TakeText(&object, "headline", "")
+    m.Creator = jsons.TakeText(&object, "creator", "")
+    m.Copyright = jsons.TakeText(&object, "copyright", "")
+    m.Credit = jsons.TakeText(&object, "credit", "")
+    m.Location = jsons.TakeText(&object, "location", "")
+    m.City = jsons.TakeText(&object, "city", "")
+    m.State = jsons.TakeText(&object, "state", "")
+    m.Country = jsons.TakeText(&object, "country", "")
+    m.CountryCode = jsons.TakeText(&object, "country-code", "")
+    m.Keywords = takeTexts(&object, "keywords")
+    m.HierarchicalKeywords = takeTexts(&object, "hierarchical-keywords")
+    m.Rating = takeInt(&object, "rating", 0)
+    m.Label = jsons.TakeText(&object, "label", "")
+    m
+}

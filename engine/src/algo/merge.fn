@@ -1,0 +1,388 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+/// A face found in a photo, in parts of its width and height.
+struct FaceBox {
+    X f64
+    Y f64
+    Width f64
+    Height f64
+    Score f64
+}
+
+/// Returns the middle value of a plane between 0 and 1.
+fn MedianPlane(plane num.Floats) f64 {
+    var hist = num.NewInts(4096)
+    var i = 0
+    while i < plane.Len() {
+        const bin = num.Int(num.Clamp(plane.At(i), 0.0, 1.0) * 4095.0)
+        hist.Set(bin, hist.At(bin) + 1)
+        i += 1
+    }
+    const half = plane.Len() / 2
+    var total = 0
+    i = 0
+    while i < 4096 {
+        total += hist.At(i)
+        if total > half return num.Real(i) / 4095.0
+        i += 1
+    }
+    1.0
+}
+
+struct alignJob {
+    A num.FloatsView
+    B num.FloatsView
+    Out num.FloatsView
+    W i32
+    H i32
+    By Shift
+    MedianA f64
+    MedianB f64
+}
+
+fn nineSteps(k i32) Shift {
+    const x = [0, -1, 1, 0, 0, -1, 1, -1, 1]
+    const y = [0, 0, 0, -1, 1, -1, -1, 1, 1]
+    Shift { X = x[slot(k)] Y = y[slot(k)] }
+}
+
+/// Counts how often two bitmaps cut at their medians disagree, per million.
+fn bitmapRate(job alignJob, t Shift) f64 {
+    var wrong i64 = 0
+    var total i64 = 0
+    var y = num.MaxInt(0, t.Y)
+    while y < job.H && y - t.Y < job.H {
+        var x = num.MaxInt(0, t.X)
+        while x < job.W && x - t.X < job.W {
+            const a = job.A.At(y * job.W + x)
+            const b = job.B.At((y - t.Y) * job.W + x - t.X)
+            if num.Abs(a - job.MedianA) >= 0.012 && num.Abs(b - job.MedianB) >= 0.012 {
+                total += 1
+                if (a > job.MedianA) != (b > job.MedianB) { wrong += 1 }
+            }
+            x += 1
+        }
+        y += 1
+    }
+    if total <= 0 return -1.0
+    num.Real(num.IntOf(wrong * 1000000 / total))
+}
+
+fn rateRuns(job alignJob, start i32, end i32) void {
+    var k = start
+    while k < end {
+        const step = nineSteps(k)
+        job.Out.Set(k, bitmapRate(job, Shift { X = job.By.X + step.X Y = job.By.Y + step.Y }))
+        k += 1
+    }
+}
+
+fn squareGap(job alignJob, t Shift) f64 {
+    var total = 0.0
+    var amount = 0
+    var y = num.MaxInt(2, t.Y)
+    while y < job.H - 2 && y - t.Y < job.H {
+        var x = num.MaxInt(2, t.X)
+        while x < job.W - 2 && x - t.X < job.W {
+            const a = job.A.At(y * job.W + x)
+            const b = job.B.At((y - t.Y) * job.W + x - t.X)
+            if a >= 0.02 && a <= 0.98 && b >= 0.02 && b <= 0.98 {
+                total += (a - b) * (a - b)
+                amount += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+    if amount < 64 return -1.0
+    total / num.Real(amount)
+}
+
+fn gapRuns(job alignJob, start i32, end i32) void {
+    var k = start
+    while k < end {
+        job.Out.Set(k, squareGap(job, Shift { X = job.By.X + k % 5 - 2 Y = job.By.Y + k / 5 - 2 }))
+        k += 1
+    }
+}
+
+fn halvesOf(plane num.Floats, w i32, h i32) col.Vec<MergePlane> {
+    var list = col.NewVec<MergePlane>()
+    list.Push(MergePlane { Data = plane.Share() W = w H = h })
+    var cw = w
+    var ch = h
+    while cw > 48 && ch > 48 && list.Len() < 7 {
+        const last = planeAt(list, list.Len() - 1)
+        const half = HalfPlane(last.Data, last.W, last.H)
+        cw = half.W
+        ch = half.H
+        list.Push(half.Share())
+    }
+    list
+}
+
+fn planeAt(list col.Vec<MergePlane>, index i32) MergePlane {
+    var found = MergePlane { Data = num.NewFloats(0) W = 0 H = 0 }
+    list.Visit(index, fn(plane MergePlane) void capture(&found) { found = plane.Share() })
+    found
+}
+
+/// Finds the whole pixels that line one exposure up with another.
+fn MtbOffset(reference num.Floats, other num.Floats, w i32, h i32) Shift {
+    const refs = halvesOf(reference, w, h)
+    const others = halvesOf(other, w, h)
+    var found = Shift { X = 0 Y = 0 }
+    var level = refs.Len() - 1
+    while level >= 0 {
+        const a = planeAt(refs, level)
+        const b = planeAt(others, level)
+        const from = Shift { X = found.X * 2 Y = found.Y * 2 }
+        var rates = num.NewFloats(9)
+        const job = alignJob {
+            A = a.Data.View()
+            B = b.Data.View()
+            Out = rates.View()
+            W = a.W
+            H = a.H
+            By = from
+            MedianA = MedianPlane(a.Data)
+            MedianB = MedianPlane(b.Data)
+        }
+        imaging.Range(9, fn() transferable fn(i32, i32) void capture(job) {
+            fn(start i32, end i32) void capture(job) { rateRuns(job, start, end) }
+        }, 1)
+        var best = num.MaxReal()
+        found = from
+        var k = 0
+        while k < 9 {
+            const rate = rates.At(k)
+            if rate >= 0.0 && rate < best {
+                best = rate
+                const step = nineSteps(k)
+                found = Shift { X = from.X + step.X Y = from.Y + step.Y }
+            }
+            k += 1
+        }
+        level -= 1
+    }
+    finestOffset(reference, other, w, h, found)
+}
+
+fn finestOffset(reference num.Floats, other num.Floats, w i32, h i32, from Shift) Shift {
+    var gaps = num.NewFloats(25)
+    const job = alignJob { A = reference.View() B = other.View() Out = gaps.View() W = w H = h By = from MedianA = 0.0 MedianB = 0.0 }
+    imaging.Range(25, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { gapRuns(job, start, end) }
+    }, 1)
+    var best = num.MaxReal()
+    var found = from
+    var k = 0
+    while k < 25 {
+        const gap = gaps.At(k)
+        if gap >= 0.0 && gap < best - 0.000000000001 {
+            best = gap
+            found = Shift { X = from.X + k % 5 - 2 Y = from.Y + k / 5 - 2 }
+        }
+        k += 1
+    }
+    found
+}
+
+/// Returns an image at half its size.
+fn HalfImage(image imaging.FloatImage) imaging.FloatImage {
+    const blurred = imaging.Gaussian(image, 1.0, true)
+    var out = imaging.NewFloatImage(num.MaxInt(1, (image.Width + 1) / 2), num.MaxInt(1, (image.Height + 1) / 2))
+    var y = 0
+    while y < out.Height {
+        var x = 0
+        while x < out.Width {
+            out.SetPixel(x, y, blurred.Pixel(x * 2, y * 2))
+            x += 1
+        }
+        y += 1
+    }
+    out
+}
+
+struct addJob {
+    Target num.FloatsView
+    Source num.FloatsView
+    Factor f64
+}
+
+fn addRun(job addJob, start i32, end i32) void {
+    var i = start
+    while i < end {
+        job.Target.Set(i, job.Target.At(i) + job.Source.At(i) * job.Factor)
+        i += 1
+    }
+}
+
+/// Adds a plane times a factor to another.
+fn AddPlane(&target num.Floats, source num.Floats, factor f64) void {
+    const job = addJob { Target = target.View() Source = source.View() Factor = factor }
+    imaging.Range(num.MinInt(target.Len(), source.Len()), fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { addRun(job, start, end) }
+    }, 16384)
+}
+
+/// Splits an image into layers of detail, the coarsest last.
+fn Laplacian(image imaging.FloatImage, levels i32) ImageList {
+    var layers = NewImageList()
+    var current = image.Share()
+    var i = 0
+    while i < levels - 1 {
+        const next = HalfImage(current)
+        const up = next.Resized(current.Width, current.Height)
+        var detail = current.Copy()
+        AddPlane(&detail.Data, up.Data, -1.0)
+        layers.Add(detail)
+        current = next.Share()
+        i += 1
+    }
+    layers.Add(current)
+    layers
+}
+
+/// Puts layers of detail back into one image.
+fn Collapse(layers ImageList) imaging.FloatImage {
+    var current = layers.At(layers.Len() - 1).Copy()
+    var i = layers.Len() - 2
+    while i >= 0 {
+        const layer = layers.At(i)
+        var up = current.Resized(layer.Width, layer.Height)
+        AddPlane(&up.Data, layer.Data, 1.0)
+        current = up.Share()
+        i -= 1
+    }
+    current
+}
+
+/// Returns a plane and its smaller and smaller halves.
+fn GaussianPlanes(plane num.Floats, w i32, h i32, levels i32) col.Vec<MergePlane> {
+    var list = col.NewVec<MergePlane>()
+    list.Push(MergePlane { Data = plane.Share() W = w H = h })
+    var i = 1
+    while i < levels {
+        const last = planeAt(list, i - 1)
+        list.Push(HalfPlane(last.Data, last.W, last.H))
+        i += 1
+    }
+    list
+}
+
+/// Returns how many layers an image of a size can be split into.
+fn PyramidLevels(w i32, h i32, most i32) i32 {
+    var levels = 1
+    var side = num.MinInt(w, h)
+    while levels < most && side > 24 {
+        side = side / 2
+        levels += 1
+    }
+    levels
+}
+
+/// Colours the clear pixels of an image from those around them.
+fn PushPullFill(&image imaging.FloatImage) void {
+    var holes = false
+    var valid = false
+    var i = 0
+    while i < image.PixelCount() {
+        if image.Data.At(i * 4 + 3) < 0.5 { holes = true } else { valid = true }
+        i += 1
+    }
+    if !holes || !valid return
+    var small = imaging.NewFloatImage((image.Width + 1) / 2, (image.Height + 1) / 2)
+    var y = 0
+    while y < small.Height {
+        var x = 0
+        while x < small.Width {
+            small.SetPixel(x, y, validMean(image, x * 2, y * 2))
+            x += 1
+        }
+        y += 1
+    }
+    if small.Width > 1 || small.Height > 1 { PushPullFill(&small) }
+    y = 0
+    while y < image.Height {
+        var x = 0
+        while x < image.Width {
+            const o = image.Offset(x, y)
+            if image.Data.At(o + 3) < 0.5 {
+                const p = small.Sample((num.Real(x) + 0.5) / 2.0, (num.Real(y) + 0.5) / 2.0)
+                image.Data.Set(o, p.R)
+                image.Data.Set(o + 1, p.G)
+                image.Data.Set(o + 2, p.B)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn validMean(image imaging.FloatImage, x i32, y i32) imaging.Rgba {
+    var r = 0.0
+    var g = 0.0
+    var b = 0.0
+    var n = 0.0
+    var k = 0
+    while k < 4 {
+        const p = image.Pixel(x + k % 2, y + k / 2)
+        if p.A >= 0.5 {
+            r += p.R
+            g += p.G
+            b += p.B
+            n += 1.0
+        }
+        k += 1
+    }
+    if n == 0.0 return imaging.Rgba { R = 0.0 G = 0.0 B = 0.0 A = 0.0 }
+    imaging.Rgba { R = r / n G = g / n B = b / n A = 1.0 }
+}
+
+/// A rectangle in whole pixels.
+struct PixelRect {
+    X i32
+    Y i32
+    W i32
+    H i32
+}
+
+/// Finds the largest rectangle with no zero in it.
+fn LargestRectangle(covered num.Ints, w i32, h i32) PixelRect {
+    var heights = num.NewInts(w)
+    var stack = num.NewInts(w + 1)
+    var best = 0
+    var found = PixelRect { X = 0 Y = 0 W = w H = h }
+    var y = 0
+    while y < h {
+        var x = 0
+        while x < w {
+            heights.Set(x, if covered.At(y * w + x) != 0 { heights.At(x) + 1 } else { 0 })
+            x += 1
+        }
+        var top = 0
+        x = 0
+        while x <= w {
+            const current = if x < w { heights.At(x) } else { 0 }
+            while top > 0 && heights.At(stack.At(top - 1)) >= current {
+                top -= 1
+                const tall = heights.At(stack.At(top))
+                const left = if top > 0 { stack.At(top - 1) + 1 } else { 0 }
+                if tall * (x - left) > best {
+                    best = tall * (x - left)
+                    found = PixelRect { X = left Y = y - tall + 1 W = x - left H = tall }
+                }
+            }
+            stack.Set(top, x)
+            top += 1
+            x += 1
+        }
+        y += 1
+    }
+    found
+}

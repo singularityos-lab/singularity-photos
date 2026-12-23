@@ -1,0 +1,440 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.text
+
+/// A decoded raw file before white balance, with what is known of the
+/// colours of its camera.
+struct RawData {
+    Camera imaging.FloatImage
+    AsShotMultipliers Multipliers
+    CameraToXyz num.Numbers
+    XyzToCamera num.Numbers
+    AsShotTemperature f64
+    AsShotTint f64
+    ClipLevel Multipliers
+    Decoder String
+    CfaPattern String
+    BaselineExposure f64
+    CameraProfileName String
+    // Tells whether the matrices and profile below come from the file.
+    Dng bool
+    ColorMatrix1 num.Numbers
+    ColorMatrix2 num.Numbers
+    ForwardMatrix1 num.Numbers
+    ForwardMatrix2 num.Numbers
+    Temperature1 f64
+    Temperature2 f64
+    CameraModel String
+    EmbeddedProfile Option<DcpProfile>
+
+    /// Returns a copy that shares the pixels.
+    fn Copy(self) RawData {
+        RawData {
+            Camera = self.Camera.Share()
+            AsShotMultipliers = self.AsShotMultipliers
+            CameraToXyz = self.CameraToXyz.Copy()
+            XyzToCamera = self.XyzToCamera.Copy()
+            AsShotTemperature = self.AsShotTemperature
+            AsShotTint = self.AsShotTint
+            ClipLevel = self.ClipLevel
+            Decoder = text.Copy(self.Decoder)
+            CfaPattern = text.Copy(self.CfaPattern)
+            BaselineExposure = self.BaselineExposure
+            CameraProfileName = text.Copy(self.CameraProfileName)
+            Dng = self.Dng
+            ColorMatrix1 = self.ColorMatrix1.Copy()
+            ColorMatrix2 = self.ColorMatrix2.Copy()
+            ForwardMatrix1 = self.ForwardMatrix1.Copy()
+            ForwardMatrix2 = self.ForwardMatrix2.Copy()
+            Temperature1 = self.Temperature1
+            Temperature2 = self.Temperature2
+            CameraModel = text.Copy(self.CameraModel)
+            EmbeddedProfile = copyProfile(self.EmbeddedProfile)
+        }
+    }
+}
+
+fn defaultXyzToCamera() num.Numbers {
+    num.NumbersOf([3.2406, -1.5372, -0.4986, -0.9689, 1.8758, 0.0415, 0.0557, -0.2040, 1.0570])
+}
+
+/// Makes raw data around camera pixels, with sRGB as the camera colours.
+fn NewRawData($camera imaging.FloatImage) RawData {
+    RawData {
+        Camera = camera
+        AsShotMultipliers = evenMultipliers()
+        CameraToXyz = num.NumbersOf([0.4124, 0.3576, 0.1805, 0.2126, 0.7152, 0.0722, 0.0193, 0.1192, 0.9505])
+        XyzToCamera = defaultXyzToCamera()
+        AsShotTemperature = 5500.0
+        AsShotTint = 0.0
+        ClipLevel = evenMultipliers()
+        Decoder = ""
+        CfaPattern = ""
+        BaselineExposure = 0.0
+        CameraProfileName = ""
+        Dng = false
+        ColorMatrix1 = num.NewNumbers()
+        ColorMatrix2 = num.NewNumbers()
+        ForwardMatrix1 = num.NewNumbers()
+        ForwardMatrix2 = num.NewNumbers()
+        Temperature1 = 0.0
+        Temperature2 = 0.0
+        CameraModel = ""
+        EmbeddedProfile = .None
+    }
+}
+
+/// Makes raw data whose matrices come from a DNG file.
+fn NewDngRawData($camera imaging.FloatImage) RawData {
+    var raw = NewRawData($camera)
+    raw.Dng = true
+    raw
+}
+
+/// A photo in the working colour space, with what its file says of it.
+struct DecodedPhoto {
+    Image imaging.FloatImage
+    Raw Option<RawData>
+    Profile Option<imaging.IccProfile>
+    Meta PhotoMetadata
+    Format String
+    FullWidth i32
+    FullHeight i32
+    Layers Option<col.Vec<DecodedLayer>>
+
+    /// Returns how much smaller than the file the image was decoded.
+    fn Scale(self) f64 {
+        if self.FullWidth > 0 return num.Real(self.Image.Width) / num.Real(self.FullWidth)
+        1.0
+    }
+
+    fn IsRaw(self) bool {
+        self.Raw.IsSome()
+    }
+
+    /// Returns a copy that shares the pixels.
+    fn Copy(self) DecodedPhoto {
+        DecodedPhoto {
+            Image = self.Image.Share()
+            Raw = copyOptional(self.Raw, copyRaw)
+            Profile = copyOptional(self.Profile, shareProfile)
+            Meta = self.Meta.Copy()
+            Format = text.Copy(self.Format)
+            FullWidth = self.FullWidth
+            FullHeight = self.FullHeight
+            Layers = copyOptional(self.Layers, copyLayers)
+        }
+    }
+}
+
+fn copyRaw(raw RawData) RawData { raw.Copy() }
+
+fn shareProfile(profile imaging.IccProfile) imaging.IccProfile { profile.Share() }
+
+fn copyLayers(layers col.Vec<DecodedLayer>) col.Vec<DecodedLayer> { col.CloneVec(layers) }
+
+fn sharePlane(plane num.Floats) num.Floats { plane.Share() }
+
+/// Makes a photo around an image at its full size.
+fn NewDecodedPhoto($image imaging.FloatImage) DecodedPhoto {
+    const width = image.Width
+    const height = image.Height
+    DecodedPhoto {
+        Image = image
+        Raw = .None
+        Profile = .None
+        Meta = NewPhotoMetadata()
+        Format = ""
+        FullWidth = width
+        FullHeight = height
+        Layers = .None
+    }
+}
+
+/// One layer of a layered file such as PSD or OpenRaster.
+struct DecodedLayer implements col.Cloner<DecodedLayer> {
+    Name String
+    Image imaging.FloatImage
+    X i32
+    Y i32
+    Opacity f64
+    Mode imaging.BlendMode
+    Visible bool
+    Mask Option<num.Floats>
+    MaskX i32
+    MaskY i32
+    MaskWidth i32
+    MaskHeight i32
+    GroupDepth i32
+    GroupStart bool
+    GroupEnd bool
+
+    fn Clone(self) DecodedLayer {
+        DecodedLayer {
+            Name = text.Copy(self.Name)
+            Image = self.Image.Share()
+            X = self.X
+            Y = self.Y
+            Opacity = self.Opacity
+            Mode = self.Mode
+            Visible = self.Visible
+            Mask = copyOptional(self.Mask, sharePlane)
+            MaskX = self.MaskX
+            MaskY = self.MaskY
+            MaskWidth = self.MaskWidth
+            MaskHeight = self.MaskHeight
+            GroupDepth = self.GroupDepth
+            GroupStart = self.GroupStart
+            GroupEnd = self.GroupEnd
+        }
+    }
+}
+
+/// Makes a visible layer at the corner of the picture.
+fn NewDecodedLayer(name String, $image imaging.FloatImage) DecodedLayer {
+    DecodedLayer {
+        Name = text.Copy(name)
+        Image = image
+        X = 0
+        Y = 0
+        Opacity = 1.0
+        Mode = .Normal
+        Visible = true
+        Mask = .None
+        MaskX = 0
+        MaskY = 0
+        MaskWidth = 0
+        MaskHeight = 0
+        GroupDepth = 0
+        GroupStart = false
+        GroupEnd = false
+    }
+}
+
+/// Lists the extensions of the pictures the app opens.
+fn StandardExtensions() [17]String {
+    ["jpg", "jpeg", "jpe", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "jxl", "exr", "psd", "ora", "svg"]
+}
+
+/// Lists the extensions of camera raw files.
+fn RawExtensions() [27]String {
+    [
+        "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "orf", "raf", "rw2", "rwl", "pef",
+        "srw", "x3f", "3fr", "fff", "iiq", "mos", "mrw", "erf", "kdc", "dcr", "raw", "mef", "gpr"
+    ]
+}
+
+/// Returns the lower case extension of a name, without the dot.
+fn Extension(name String) String {
+    const lower = Down(name)
+    const dot = LastIndexOf(lower, ".")
+    if dot >= 0 return From(lower, dot + 1)
+    ""
+}
+
+fn IsRawName(name String) bool {
+    oneOf(Extension(name), RawExtensions())
+}
+
+fn IsSupportedName(name String) bool {
+    const extension = Extension(name)
+    if extension == "" return false
+    if oneOf(extension, StandardExtensions()) return true
+    IsRawName(name)
+}
+
+/// The decoders, in the order they are asked whether they know a file.
+enum DecoderKind {
+    Psd
+    Ora
+    Dng
+    LibRaw
+    Heif
+    Exr
+    Standard
+}
+
+/// Returns the decoder that knows a file by its name and first bytes.
+fn DecoderFor(path String) DecoderKind {
+    const name = Down(gio.PathBasename(path))
+    const head = ReadHead(path, 64)
+    if psdHandles(name, head) return .Psd
+    if oraHandles(name, head) return .Ora
+    if dngHandles(name, head) return .Dng
+    if IsRawName(name) return .LibRaw
+    if heifHandles(name, head) return .Heif
+    if exrHandles(name, head) return .Exr
+    .Standard
+}
+
+/// Reads a photo; a max side above 0 asks for a smaller image.
+fn LoadPhoto(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    match DecoderFor(path) {
+        Psd: decodePsdPhoto(path, maxSide)
+        Ora: decodeOraPhoto(path, maxSide)
+        Dng: DecodeDng(path, maxSide)
+        LibRaw: DecodeLibRaw(path, maxSide)
+        Heif: decodeHeifPhoto(path, maxSide)
+        Exr: decodeExrPhoto(path, maxSide)
+        Standard: decodeStandard(path, maxSide)
+    }
+}
+
+fn hasAnySuffix(name String, suffixes [String]) bool {
+    for suffix in suffixes {
+        if text.EndsWith(name, suffix) return true
+    }
+    false
+}
+
+fn mayCarryOrientation(name String) bool {
+    hasAnySuffix(name, [".jpg", ".jpeg", ".jpe", ".tif", ".tiff", ".webp"])
+}
+
+fn decodeStandard(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    const name = Down(gio.PathBasename(path))
+    const wideDepth = hasAnySuffix(name, [".png", ".tif", ".tiff"])
+    const texture = sit.NewTextureFromFilename(path) else error {
+        return .Err(.Failed(text.Copy(error.Message)))
+    }
+    var encoded = imaging.FromTexture(texture, false)
+    if !wideDepth && mayCarryOrientation(name) {
+        const data = ReadHead(path, metadataHeadBytes())
+        encoded = ApplyOrientation(encoded, exifOrientationOf(data))
+    }
+    const fullWidth = encoded.Width
+    const fullHeight = encoded.Height
+    if maxSide > 0 {
+        encoded = encoded.ScaledToFit(maxSide)
+    }
+    .Ok(finishStandard(path, name, $encoded, fullWidth, fullHeight))
+}
+
+/// Returns the EXIF orientation written in the head of a file, or 1.
+fn exifOrientationOf(data num.Octets) i32 {
+    const found = FindTiff(data) else { return 1 }
+    const chain = found.Chain()
+    if chain.Len() == 0 return 1
+    const orientation = num.IntOf(found.GetUint(col.At(chain, 0), 274, 1, 0))
+    if orientation < 1 || orientation > 8 return 1
+    orientation
+}
+
+fn finishStandard(path String, name String, $encoded imaging.FloatImage, fullWidth i32, fullHeight i32) DecodedPhoto {
+    var embedded Option<imaging.IccProfile> = .None
+    match IccOfFile(path) {
+        Some(data): { embedded = rgbProfileOf(data) }
+        None: {}
+    }
+    var working = workingFrom(encoded, embedded)
+    var photo = NewDecodedPhoto($working)
+    photo.Profile = embedded
+    photo.FullWidth = fullWidth
+    photo.FullHeight = fullHeight
+    photo.Format = Extension(name)
+    photo.Meta = ReadMetadata(path)
+    if photo.Meta.Width == 0 {
+        photo.Meta.Width = fullWidth
+        photo.Meta.Height = fullHeight
+    }
+    photo
+}
+
+fn workingFrom(encoded imaging.FloatImage, embedded Option<imaging.IccProfile>) imaging.FloatImage {
+    match embedded {
+        Some(profile): FromProfile(encoded, profile)
+        None: {
+            var linear = encoded.Share()
+            Linearize(&linear)
+            FromLinearSrgb(&linear)
+            linear
+        }
+    }
+}
+
+fn rgbProfileOf(data num.Octets) Option<imaging.IccProfile> {
+    const raw = data.ToBytes() else { return .None }
+    const profile = imaging.IccProfileFromData(raw) else { return .None }
+    if !profile.IsRgb() return .None
+    .Some(profile)
+}
+
+/// Returns the colour profile stored in a JPEG or PNG file.
+fn IccOfFile(path String) Option<num.Octets> {
+    const data = ReadHead(path, 4 * 1024 * 1024)
+    if data.Len() > 4 && data.At(0) == 255 && data.At(1) == 216 return IccOfJpeg(data)
+    if data.Len() > 8 && data.At(0) == 137 && matches(data, 1, "PNG") return IccOfPng(data)
+    .None
+}
+
+struct iccChunk {
+    Sequence i32
+    Body i32
+    Length i32
+}
+
+fn IccOfJpeg(data num.Octets) Option<num.Octets> {
+    var chunks = col.NewVec<iccChunk>()
+    var pos = 2
+    while pos + 4 <= data.Len() {
+        if data.At(pos) != 255 break
+        const marker = data.At(pos + 1)
+        if marker == 217 || marker == 218 break
+        const length = be16(data, pos + 2)
+        if length < 2 || pos + 2 + length > data.Len() break
+        if marker == 226 && length > 16 && matches(data, pos + 4, "ICC_PROFILE") {
+            const fresh = iccChunk { Sequence = data.At(pos + 16) Body = pos + 18 Length = length - 16 }
+            putIccChunk(&chunks, fresh)
+        }
+        pos += 2 + length
+    }
+    if chunks.Len() == 0 return .None
+    var out = num.NewOctets(0)
+    chunks.Each(fn(index i32, chunk iccChunk) void capture(&out, data) {
+        discard index
+        out.AppendRange(data, chunk.Body, chunk.Length)
+    })
+    .Some(out)
+}
+
+fn putIccChunk(&chunks col.Vec<iccChunk>, fresh iccChunk) void {
+    var at = 0
+    var same = false
+    chunks.Each(fn(index i32, chunk iccChunk) void capture(&at, &same, fresh) {
+        discard index
+        if chunk.Sequence < fresh.Sequence { at += 1 }
+        if chunk.Sequence == fresh.Sequence { same = true }
+    })
+    if same {
+        chunks.Put(at, fresh)
+        return
+    }
+    chunks.Insert(at, fresh)
+}
+
+fn IccOfPng(data num.Octets) Option<num.Octets> {
+    var pos = 8
+    while pos + 12 <= data.Len() {
+        const length = be32(data, pos)
+        if wide(pos + 12) + length > wide(data.Len()) break
+        const size = num.IntOf(length)
+        if matches(data, pos + 4, "iCCP") {
+            var p = pos + 8
+            const end = p + size
+            while p < end && data.At(p) != 0 {
+                p += 1
+            }
+            p += 2
+            if p >= end return .None
+            return Inflate(data.Slice(p, end - p), 15)
+        }
+        if matches(data, pos + 4, "IDAT") break
+        pos += 12 + size
+    }
+    .None
+}

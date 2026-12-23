@@ -1,0 +1,363 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.json as jsons
+import sinty.numeric as num
+import sit.gio as gio
+import std.json as tree
+import std.text
+import texts
+
+fn RetouchAdjustmentKinds() [9]String {
+    ["levels", "curves", "hue-saturation", "exposure", "brightness-contrast", "black-white", "invert", "threshold", "develop"]
+}
+
+fn RetouchAdjustmentLabel(kind String) String {
+    if kind == "levels" return gio.Gettext("Levels")
+    if kind == "curves" return gio.Gettext("Curves")
+    if kind == "hue-saturation" return gio.Gettext("Hue/Saturation")
+    if kind == "exposure" return gio.Gettext("Exposure")
+    if kind == "brightness-contrast" return gio.Gettext("Brightness/Contrast")
+    if kind == "black-white" return gio.Gettext("Black and White")
+    if kind == "invert" return gio.Gettext("Invert")
+    if kind == "threshold" return gio.Gettext("Threshold")
+    gio.Gettext("Develop")
+}
+
+/// Lists the sliders of a kind of adjustment.
+fn RetouchAdjustmentKeys(kind String) texts.List {
+    if kind == "levels" return listOf(["input-black", "input-white", "gamma", "output-black", "output-white"])
+    if kind == "hue-saturation" return listOf(["hue", "saturation", "lightness", "colorize"])
+    if kind == "exposure" return listOf(["exposure", "offset", "gamma"])
+    if kind == "brightness-contrast" return listOf(["brightness", "contrast"])
+    if kind == "black-white" return listOf(["reds", "yellows", "greens", "cyans", "blues", "magentas"])
+    if kind == "threshold" return listOf(["level"])
+    texts.NewList()
+}
+
+fn RetouchKeyLabel(key String) String {
+    if key == "input-black" return gio.Gettext("Input Black")
+    if key == "input-white" return gio.Gettext("Input White")
+    if key == "gamma" return gio.Gettext("Gamma")
+    if key == "output-black" return gio.Gettext("Output Black")
+    if key == "output-white" return gio.Gettext("Output White")
+    if key == "hue" return gio.Gettext("Hue")
+    if key == "saturation" return gio.Gettext("Saturation")
+    if key == "lightness" return gio.Gettext("Lightness")
+    if key == "colorize" return gio.Gettext("Colorize")
+    if key == "exposure" return gio.Gettext("Exposure")
+    if key == "offset" return gio.Gettext("Offset")
+    if key == "brightness" return gio.Gettext("Brightness")
+    if key == "contrast" return gio.Gettext("Contrast")
+    if key == "reds" return gio.Gettext("Reds")
+    if key == "yellows" return gio.Gettext("Yellows")
+    if key == "greens" return gio.Gettext("Greens")
+    if key == "cyans" return gio.Gettext("Cyans")
+    if key == "blues" return gio.Gettext("Blues")
+    if key == "magentas" return gio.Gettext("Magentas")
+    if key == "level" return gio.Gettext("Level")
+    text.Copy(key)
+}
+
+/// How far a slider goes and where it starts.
+struct RetouchRange {
+    Min f64
+    Max f64
+    Default f64
+}
+
+fn rangeFrom(low f64, high f64, start f64) RetouchRange {
+    RetouchRange { Min = low Max = high Default = start }
+}
+
+fn RetouchKeyRange(key String) RetouchRange {
+    if oneOf(key, ["input-black", "output-black", "colorize"]) return rangeFrom(0.0, 1.0, 0.0)
+    if oneOf(key, ["input-white", "output-white"]) return rangeFrom(0.0, 1.0, 1.0)
+    if key == "gamma" return rangeFrom(0.1, 9.99, 1.0)
+    if key == "hue" return rangeFrom(-180.0, 180.0, 0.0)
+    if key == "exposure" return rangeFrom(-5.0, 5.0, 0.0)
+    if key == "offset" return rangeFrom(-0.5, 0.5, 0.0)
+    if oneOf(key, ["reds", "greens"]) return rangeFrom(-2.0, 3.0, 0.4)
+    if oneOf(key, ["yellows", "cyans"]) return rangeFrom(-2.0, 3.0, 0.6)
+    if key == "blues" return rangeFrom(-2.0, 3.0, 0.2)
+    if key == "magentas" return rangeFrom(-2.0, 3.0, 0.8)
+    if key == "level" return rangeFrom(0.0, 1.0, 0.5)
+    rangeFrom(-1.0, 1.0, 0.0)
+}
+
+/// What an adjustment layer does to the layers under it.
+struct RetouchAdjustment {
+    Kind String
+    Values col.Map<f64>
+    Curves col.Vec<CurvePoints>
+    Develop EditParams
+
+    fn Value(self, key String) f64 {
+        realIn(self.Values, key, RetouchKeyRange(key).Default)
+    }
+
+    fn Put(&self, key String, value f64) void {
+        const range = RetouchKeyRange(key)
+        self.Values.Set(key, num.Clamp(value, range.Min, range.Max))
+    }
+
+    fn Curve(self, index i32) CurvePoints {
+        var found = NewCurvePoints()
+        self.Curves.Visit(index, fn(curve CurvePoints) void capture(&found) { found = curve.Clone() })
+        found
+    }
+
+    fn SetCurve(&self, index i32, curve CurvePoints) void {
+        self.Curves.Put(index, curve.Clone())
+    }
+
+    fn Copy(self) RetouchAdjustment {
+        RetouchAdjustment { Kind = text.Copy(self.Kind) Values = copyRealMap(self.Values) Curves = col.CloneVec(self.Curves) Develop = self.Develop.Copy() }
+    }
+
+    fn ToJson(self) String {
+        var out = jsons.NewWriter(false)
+        out.BeginObject()
+        writeText(&out, "kind", self.Kind)
+        out.SetMemberName("values")
+        writeSortedMap(&out, self.Values)
+        out.SetMemberName("curves")
+        out.BeginArray()
+        self.Curves.Each(fn(_index i32, curve CurvePoints) void capture(&out) { curve.Write(&out) })
+        out.EndArray()
+        if self.Kind == "develop" { writeText(&out, "develop", self.Develop.ToJson(false)) }
+        out.EndObject()
+        out.Text()
+    }
+
+    /// Changes sRGB encoded pixels in place.
+    fn ApplyEncoded(self, &image imaging.FloatImage) void {
+        if self.Kind == "develop" {
+            DevelopLayer(&image, self.Develop)
+            return
+        }
+        const curves = self.Kind == "curves"
+        const master = tableOf(self, 0, curves)
+        const red = tableOf(self, 1, curves)
+        const green = tableOf(self, 2, curves)
+        const blue = tableOf(self, 3, curves)
+        const job = adjustJob {
+            Image = image.View()
+            Rule = pixelRuleOf(self)
+            Master = master.View()
+            Red = red.View()
+            Green = green.View()
+            Blue = blue.View()
+        }
+        imaging.Range(image.Height, fn() transferable fn(i32, i32) void capture(job) {
+            fn(start i32, end i32) void capture(job) { adjustRows(job, start, end) }
+        }, 8)
+    }
+
+    /// Changes one sRGB encoded colour.
+    fn Pixel(self, c imaging.Rgba) imaging.Rgba {
+        pixelRuleOf(self).Apply(c)
+    }
+}
+
+fn tableOf(a RetouchAdjustment, index i32, wanted bool) num.Floats {
+    if !wanted return num.NewFloats(0)
+    a.Curve(index).Lut(4096)
+}
+
+fn writeSortedMap(&out jsons.Writer, map col.Map<f64>) void {
+    var found = texts.NewList()
+    map.Each(fn(name String, _value f64) void capture(&found) { found.Append(text.Copy(name)) })
+    const names = found.Sorted()
+    out.BeginObject()
+    var i = 0
+    while i < names.Len() {
+        const name = names.At(i)
+        writeReal(&out, name, realIn(map, name, 0.0))
+        i += 1
+    }
+    out.EndObject()
+}
+
+fn NewRetouchAdjustment(kind String) RetouchAdjustment {
+    var curves = col.NewVec<CurvePoints>()
+    var i = 0
+    while i < 4 {
+        curves.Push(NewCurvePoints())
+        i += 1
+    }
+    RetouchAdjustment { Kind = text.Copy(kind) Values = col.NewMap<f64>() Curves = curves Develop = NewEditParams() }
+}
+
+fn ParseRetouchAdjustment(source String) Result<RetouchAdjustment, PhotoError> {
+    const parsed = parseObject(source) else { return .Err(.Invalid("Invalid adjustment")) }
+    var object = parsed
+    var out = NewRetouchAdjustment(jsons.TakeText(&object, "kind", "levels"))
+    const values = takeRealMap(&object, "values")
+    values.Each(fn(name String, value f64) void capture(&out) { out.Put(name, value) })
+    match jsons.TakeArray(&object, "curves") {
+        Some(list): { takeCurves(&out, $list) }
+        None: {}
+    }
+    const develop = jsons.TakeText(&object, "develop", "")
+    if develop != "" {
+        const params = ParseEditParams(develop) else error { return .Err(error) }
+        out.Develop = params
+    }
+    .Ok(out)
+}
+
+fn takeCurves(&out RetouchAdjustment, $list own tree.Array) void {
+    var items = list
+    var i = 0
+    while i < 4 {
+        match items.PopFront() {
+            Some(item): match item {
+                Array(points): { out.Curves.Put(i, readCurve($points)) }
+                _: {}
+            }
+            None: { return }
+        }
+        i += 1
+    }
+}
+
+/// The numbers an adjustment needs for every pixel.
+struct pixelRule {
+    Kind i32
+    K [6]f64
+
+    fn Apply(self, c imaging.Rgba) imaging.Rgba {
+        const k = self.K
+        if self.Kind == 0 {
+            return eachValue(c, k, fn(v f64, k [6]f64) f64 { k[3] + (k[4] - k[3]) * num.Pow(unit((v - k[0]) / num.Max(0.0001, k[1] - k[0])), 1.0 / k[2]) })
+        }
+        if self.Kind == 1 return self.hue(c)
+        if self.Kind == 2 {
+            return eachValue(c, k, fn(v f64, k [6]f64) f64 { num.Pow(unit(imaging.LinearToSrgb(imaging.SrgbToLinear(v) * k[0]) + k[1]), 1.0 / k[2]) })
+        }
+        if self.Kind == 3 {
+            return eachValue(c, k, fn(v f64, k [6]f64) f64 { unit((v + k[0] - 0.5) * k[1] + 0.5) })
+        }
+        if self.Kind == 4 return grayWith(unit(mixGray(c, k)), c.A)
+        if self.Kind == 5 return imaging.Rgba { R = 1.0 - c.R G = 1.0 - c.G B = 1.0 - c.B A = c.A }
+        if self.Kind == 6 return grayWith(if plainLuma(c.R, c.G, c.B) >= k[0] { 1.0 } else { 0.0 }, c.A)
+        c
+    }
+
+    fn hue(self, c imaging.Rgba) imaging.Rgba {
+        const k = self.K
+        const tone = RetouchRgbToHsl(c.R, c.G, c.B)
+        var h = tone.H + k[0]
+        var s = tone.S
+        if k[3] > 0.5 {
+            h = num.Mod(k[0] + 360.0, 360.0)
+            s = (k[1] + 1.0) / 2.0
+        } else {
+            s = unit(if k[1] >= 0.0 { s + (1.0 - s) * k[1] * unit(s) * 2.0 } else { s * (1.0 + k[1]) })
+        }
+        const l = if k[2] >= 0.0 { tone.L + (1.0 - tone.L) * k[2] } else { tone.L * (1.0 + k[2]) }
+        var out = RetouchHslToRgb(h, s, l)
+        out.A = c.A
+        out
+    }
+}
+
+fn RetouchRgbToHsl(r f64, g f64, b f64) Hsl {
+    const high = max3(r, g, b)
+    const low = min3(r, g, b)
+    const range = high - low
+    var tone = RgbToHsl(r, g, b)
+    if range >= 0.000001 { tone.S = if tone.L > 0.5 { range / (2.0 - high - low) } else { range / (high + low) } }
+    tone
+}
+
+fn RetouchHslToRgb(h f64, s f64, l f64) imaging.Rgba {
+    if s <= 0.000001 return gray(l)
+    HslToRgb(h, s, l)
+}
+
+fn grayWith(v f64, alpha f64) imaging.Rgba {
+    imaging.Rgba { R = v G = v B = v A = alpha }
+}
+
+fn eachValue(c imaging.Rgba, k [6]f64, change fn(f64, [6]f64) f64) imaging.Rgba {
+    imaging.Rgba { R = change(c.R, k) G = change(c.G, k) B = change(c.B, k) A = c.A }
+}
+
+/// Mixes a gray out of a colour, with one weight for each of the six hues:
+/// reds, yellows, greens, cyans, blues and magentas.
+fn mixGray(c imaging.Rgba, k [6]f64) f64 {
+    const low = min3(c.R, c.G, c.B)
+    const high = max3(c.R, c.G, c.B)
+    if high - low < 0.000001 return c.R
+    const middle = c.R + c.G + c.B - low - high
+    var primary usize = 4
+    var secondary usize = if low == c.R { 3 } else { 5 }
+    if high == c.G {
+        primary = 2
+        secondary = if low == c.B { 1 } else { 3 }
+    }
+    if high == c.R {
+        primary = 0
+        secondary = if low == c.B { 1 } else { 5 }
+    }
+    low + k[primary] * (high - middle) + k[secondary] * (middle - low)
+}
+
+fn pixelRuleOf(a RetouchAdjustment) pixelRule {
+    if a.Kind == "levels" {
+        return pixelRule { Kind = 0 K = [a.Value("input-black"), a.Value("input-white"), a.Value("gamma"), a.Value("output-black"), a.Value("output-white"), 0.0] }
+    }
+    if a.Kind == "hue-saturation" {
+        return pixelRule { Kind = 1 K = [a.Value("hue"), a.Value("saturation"), a.Value("lightness"), a.Value("colorize"), 0.0, 0.0] }
+    }
+    if a.Kind == "exposure" {
+        return pixelRule { Kind = 2 K = [num.Pow(2.0, a.Value("exposure")), a.Value("offset"), a.Value("gamma"), 0.0, 0.0, 0.0] }
+    }
+    if a.Kind == "brightness-contrast" {
+        const contrast = a.Value("contrast")
+        const k = if contrast >= 0.0 { 1.0 / num.Max(0.01, 1.0 - contrast * 0.99) } else { 1.0 + contrast }
+        return pixelRule { Kind = 3 K = [a.Value("brightness") * 0.5, k, 0.0, 0.0, 0.0, 0.0] }
+    }
+    if a.Kind == "black-white" {
+        return pixelRule { Kind = 4 K = [a.Value("reds"), a.Value("yellows"), a.Value("greens"), a.Value("cyans"), a.Value("blues"), a.Value("magentas")] }
+    }
+    const nothing = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    if a.Kind == "invert" return pixelRule { Kind = 5 K = nothing }
+    if a.Kind == "threshold" return pixelRule { Kind = 6 K = [a.Value("level"), 0.0, 0.0, 0.0, 0.0, 0.0] }
+    if a.Kind == "curves" return pixelRule { Kind = 7 K = nothing }
+    pixelRule { Kind = 8 K = nothing }
+}
+
+struct adjustJob {
+    Image imaging.ImageView
+    Rule pixelRule
+    Master num.FloatsView
+    Red num.FloatsView
+    Green num.FloatsView
+    Blue num.FloatsView
+
+    fn turn(self, c imaging.Rgba) imaging.Rgba {
+        if self.Rule.Kind != 7 return self.Rule.Apply(c)
+        imaging.Rgba {
+            R = clampedLookup(self.Red, clampedLookup(self.Master, c.R))
+            G = clampedLookup(self.Green, clampedLookup(self.Master, c.G))
+            B = clampedLookup(self.Blue, clampedLookup(self.Master, c.B))
+            A = c.A
+        }
+    }
+}
+
+fn clampedLookup(table num.FloatsView, v f64) f64 {
+    lookup(table, unit(v))
+}
+
+fn adjustRows(job adjustJob, start i32, end i32) void {
+    var i = start * job.Image.Width * 4
+    while i < end * job.Image.Width * 4 {
+        job.Image.PutAt(i, job.turn(job.Image.PixelAt(i)))
+        i += 4
+    }
+}

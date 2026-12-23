@@ -1,0 +1,679 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+
+/// The samples of a DNG file before its colours are worked out.
+struct DngImage {
+    Width i32
+    Height i32
+    Samples i32
+    Data num.Floats
+    Cfa bool
+    Pattern CfaPattern
+}
+
+fn dngHandles(name String, head num.Octets) bool {
+    if !text.EndsWith(name, ".dng") || head.Len() < 4 return false
+    const a = head.At(0)
+    a == head.At(1) && (a == 73 || a == 77)
+}
+
+/// Decodes a DNG file, with LibRaw when its kind is not known here.
+fn DecodeDng(path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    const reader = TiffReaderFromFile(path) else error { return .Err(error) }
+    match DecodeDngReader(reader, path, maxSide) {
+        Ok(photo): .Ok(photo)
+        Err(error): {
+            if error.IsUnsupported() && LibRawAvailable() return DecodeLibRaw(path, maxSide)
+            .Err(error)
+        }
+    }
+}
+
+/// Finds the directory with the largest raw image.
+fn FindRawIfd(r TiffReader) Option<TiffIfd> {
+    const all = r.AllIfds()
+    var best = -1
+    var bestArea i64 = 0
+    var i = 0
+    while i < all.Len() {
+        const ifd = col.At(all, i)
+        const photometric = r.GetUint(ifd, 262, 0, 0)
+        const thumbnail = (r.GetUint(ifd, 254, 0, 0) & 1) != 0
+        if (photometric == 32803 || photometric == 34892) && !thumbnail {
+            const width = r.GetUint(ifd, 256, 0, 0)
+            const height = r.GetUint(ifd, 257, 0, 0)
+            const area = if width < 2147483648 && height < 2147483648 { width * height } else { 0 }
+            if area > bestArea {
+                best = i
+                bestArea = area
+            }
+        }
+        i += 1
+    }
+    if best < 0 return .None
+    .Some(col.At(all, best))
+}
+
+/// Decodes a DNG stream; an empty path leaves the metadata out.
+fn DecodeDngReader(r TiffReader, path String, maxSide i32) Result<DecodedPhoto, PhotoError> {
+    const ifds = r.Chain()
+    if ifds.Len() == 0 return .Err(.Invalid(gio.Gettext("Not a DNG file")))
+    const ifd0 = col.At(ifds, 0)
+    const rawIfd = FindRawIfd(r) else {
+        return .Err(.Invalid(gio.Gettext("The DNG file has no raw image")))
+    }
+    const samples = readDngSamples(r, rawIfd) else error { return .Err(error) }
+    var image = samples
+    linearizeDng(r, rawIfd, &image)
+    applyActiveArea(r, rawIfd, &image)
+    if image.Cfa { applyGainMaps(r, rawIfd, &image) }
+    const half = image.Cfa && maxSide > 0 && image.Pattern.IsBayer() && wide(maxSide) * 2 <= wide(num.MaxInt(image.Width, image.Height))
+    var camera = dngCamera(image, half)
+    camera = applyWarpOpcodes(r, rawIfd, camera)
+    camera = dngCrop(r, rawIfd, camera, if half { 0.5 } else { 1.0 })
+    camera = ApplyOrientation(camera, num.IntOfWrapping(r.GetUint(ifd0, 274, 1, 0)))
+    const fullWidth = if half { camera.Width * 2 } else { camera.Width }
+    const fullHeight = if half { camera.Height * 2 } else { camera.Height }
+    if maxSide > 0 { camera = camera.ScaledToFit(maxSide) }
+    var raw = NewDngRawData($camera)
+    FillDngColor(r, ifd0, rawIfd, &raw)
+    raw.Decoder = "dng"
+    raw.CfaPattern = if image.Cfa { image.Pattern.Name() } else { "linear" }
+    if r.GetUint(rawIfd, 339, 1, 0) == 3 {
+        const most = 340282346638528859811704183484516925440.0
+        raw.ClipLevel = Multipliers { R = most G = most B = most }
+    }
+    const working = DevelopRaw(raw, raw.AsShotMultipliers, "reconstruct")
+    var photo = NewDecodedPhoto($working)
+    photo.Raw = .Some(raw)
+    photo.Format = "dng"
+    photo.FullWidth = fullWidth
+    photo.FullHeight = fullHeight
+    if path != "" { photo.Meta = ReadMetadata(path) }
+    photo.Meta.Width = fullWidth
+    photo.Meta.Height = fullHeight
+    photo.Meta.Orientation = 1
+    .Ok(photo)
+}
+
+fn dngCamera(image DngImage, half bool) imaging.FloatImage {
+    if half return superpixel(image)
+    if image.Cfa return Demosaic(image.Data, image.Width, image.Height, image.Pattern, "ppg")
+    dngToRgb(image)
+}
+
+fn readPattern(r TiffReader, ifd TiffIfd) CfaPattern {
+    const dims = r.GetUints(ifd, 33421)
+    const letters = r.GetBytes(ifd, 33422)
+    const planes = r.GetBytes(ifd, 50710)
+    var pw = 2
+    var ph = 2
+    if dims.Len() >= 2 {
+        pw = num.Int(num.Min(dims.At(1), 255.0))
+        ph = num.Int(num.Min(dims.At(0), 255.0))
+    }
+    if pw <= 0 || ph <= 0 || pw > 16 || ph > 16 || letters.Len() < pw * ph return BayerPattern("RGGB")
+    var colors = num.NewFloats(pw * ph)
+    var i = 0
+    while i < pw * ph {
+        var c = letters.At(i)
+        var k = 0
+        while planes.Len() >= 3 && k < planes.Len() {
+            if planes.At(k) == letters.At(i) { c = k }
+            k += 1
+        }
+        colors.Set(i, num.Real(num.ClampInt(c, 0, 2)))
+        i += 1
+    }
+    CfaPattern { Width = pw Height = ph Colors = colors }
+}
+
+struct tileKind {
+    Width i32
+    Rows i32
+    Samples i32
+    Bits i32
+    Compression i32
+    Format i32
+    Predictor i32
+}
+
+fn readDngSamples(r TiffReader, ifd TiffIfd) Result<DngImage, PhotoError> {
+    const width = r.GetUint(ifd, 256, 0, 0)
+    const height = r.GetUint(ifd, 257, 0, 0)
+    const samples = r.GetUint(ifd, 277, 1, 0)
+    if width <= 0 || height <= 0 || samples <= 0 || samples > 4 || width > 65535 || height > 65535 || width * height > 268435456 {
+        return .Err(.Invalid(gio.Gettext("Invalid DNG image size")))
+    }
+    const cfa = r.GetUint(ifd, 262, 0, 0) == 32803
+    var image = DngImage {
+        Width = num.IntOf(width)
+        Height = num.IntOf(height)
+        Samples = num.IntOf(samples)
+        Data = num.NewFloats(num.IntOf(width * height * samples))
+        Cfa = cfa
+        Pattern = if cfa { readPattern(r, ifd) } else { BayerPattern("RGGB") }
+    }
+    const tiled = r.Has(ifd, 322)
+    const tw = if tiled { r.GetUint(ifd, 322, 0, 0) } else { width }
+    const th = if tiled { r.GetUint(ifd, 323, 0, 0) } else { lesserOf(r.GetUint(ifd, 278, height, 0), height) }
+    if tw <= 0 || th <= 0 || tw > 65535 || th > 65535 || tw * th > 268435456 {
+        return .Err(.Invalid(gio.Gettext("Invalid DNG tile size")))
+    }
+    const tileWidth = num.IntOf(tw)
+    const tileHeight = num.IntOf(th)
+    const offsets = r.GetUints(ifd, if tiled { 324 } else { 273 })
+    const counts = r.GetUints(ifd, if tiled { 325 } else { 279 })
+    const across = if tiled { (image.Width + tileWidth - 1) / tileWidth } else { 1 }
+    const down = (image.Height + tileHeight - 1) / tileHeight
+    var t = 0
+    while t < offsets.Len() && t < across * down {
+        const left = (t % across) * tileWidth
+        const top = (t / across) * tileHeight
+        const offset = wide(r.BaseOffset) + num.Int64(offsets.At(t))
+        const length = if t < counts.Len() { num.Int64(counts.At(t)) } else { wide(r.Data.Len()) - offset }
+        if r.InRange(offset, length) {
+            const kind = tileKind {
+                Width = tileWidth
+                Rows = if tiled { tileHeight } else { num.MinInt(tileHeight, image.Height - top) }
+                Samples = image.Samples
+                Bits = num.IntOf(r.GetUint(ifd, 258, 16, 0) & 255)
+                Compression = num.IntOf(r.GetUint(ifd, 259, 1, 0) & 65535)
+                Format = num.IntOf(r.GetUint(ifd, 339, 1, 0) & 65535)
+                Predictor = num.IntOf(r.GetUint(ifd, 317, 1, 0) & 65535)
+            }
+            const tile = decodeTile(r, num.IntOf(offset), num.IntOf(length), kind) else error { return .Err(error) }
+            placeTile(&image, tile, left, top, kind)
+        }
+        t += 1
+    }
+    .Ok(image)
+}
+
+fn placeTile(&image DngImage, tile num.Floats, left i32, top i32, kind tileKind) void {
+    const amount = num.MinInt(kind.Width, image.Width - left) * kind.Samples
+    var y = 0
+    while y < kind.Rows && top + y < image.Height {
+        const target = ((top + y) * image.Width + left) * kind.Samples
+        image.Data.CopyFrom(target, tile, y * kind.Width * kind.Samples, amount)
+        y += 1
+    }
+}
+
+fn floatPredicted(kind tileKind) bool {
+    kind.Predictor == 3 || kind.Predictor == 34894 || kind.Predictor == 34895
+}
+
+fn decodeTile(r TiffReader, offset i32, length i32, kind tileKind) Result<num.Floats, PhotoError> {
+    const n = kind.Width * kind.Rows * kind.Samples
+    if kind.Compression == 7 {
+        const samples = DecodeLosslessJpeg(r.Data, offset, length) else error { return .Err(error) }
+        return .Ok(jpegTile(samples, n, kind.Width * kind.Samples))
+    }
+    var raw = r.Data.Slice(offset, length)
+    if kind.Compression == 8 || kind.Compression == 32946 {
+        const unpacked = Inflate(raw, 15) else {
+            return .Err(.Invalid(gio.Gettext("Corrupt compressed DNG tile")))
+        }
+        raw = unpacked
+    } else {
+        if kind.Compression != 1 return .Err(.Unsupported(PrintfInt(gio.Gettext("Unsupported DNG compression %d"), kind.Compression)))
+    }
+    if kind.Format == 3 return .Ok(floatTile(raw, n, kind, r.Little))
+    var out = integerTile(raw, n, kind, r.Little)
+    if kind.Predictor == 2 { undoDifferences(&out, kind) }
+    .Ok(out)
+}
+
+fn jpegTile(samples LosslessSamples, n i32, rowLength i32) num.Floats {
+    var out = num.NewFloats(n)
+    const row = samples.Width * samples.Components
+    const total = samples.Data.Len()
+    if row == rowLength || total >= n {
+        out.CopyFrom(0, samples.Data, 0, num.MinInt(n, total))
+        return out
+    }
+    var y = 0
+    while y < samples.Height {
+        const at = y * rowLength
+        if at < n { out.CopyFrom(at, samples.Data, y * row, num.MinInt(row, n - at)) }
+        y += 1
+    }
+    out
+}
+
+fn wordAt(raw num.Octets, p i32, little bool) i64 {
+    if little return le32(raw, p)
+    be32(raw, p)
+}
+
+fn shortAt(raw num.Octets, p i32, little bool) i32 {
+    if little return le16(raw, p)
+    be16(raw, p)
+}
+
+fn floatTile(raw num.Octets, n i32, kind tileKind, little bool) num.Floats {
+    var out = num.NewFloats(n)
+    const bytes = kind.Bits / 8
+    if bytes != 2 && bytes != 4 return out
+    const predicted = floatPredicted(kind)
+    const data = if predicted { unshuffleFloat(raw, kind.Width * kind.Samples, kind.Rows, bytes) } else { raw.Share() }
+    const low = little && !predicted
+    var i = 0
+    while i < n && i * bytes + bytes <= data.Len() {
+        const p = i * bytes
+        out.Set(i, if bytes == 4 { floatFromBits(wordAt(data, p, low)) } else { HalfToFloat(shortAt(data, p, low)) })
+        i += 1
+    }
+    out
+}
+
+fn unshuffleFloat(raw num.Octets, rowSamples i32, rows i32, bytes i32) num.Octets {
+    var out = num.NewOctets(raw.Len())
+    const rowLength = rowSamples * bytes
+    var y = 0
+    while y < rows && (y + 1) * rowLength <= raw.Len() {
+        const base = y * rowLength
+        var sum = 0
+        var i = 0
+        while i < rowLength {
+            sum = (sum + raw.At(base + i)) & 255
+            out.Set(base + (i % rowSamples) * bytes + i / rowSamples, sum)
+            i += 1
+        }
+        y += 1
+    }
+    out
+}
+
+fn integerTile(raw num.Octets, n i32, kind tileKind, little bool) num.Floats {
+    if kind.Bits != 8 && kind.Bits != 16 && kind.Bits != 32 return packedTile(raw, n, kind)
+    var out = num.NewFloats(n)
+    const bytes = kind.Bits / 8
+    var i = 0
+    while i < n && i * bytes + bytes <= raw.Len() {
+        if bytes == 1 { out.Set(i, num.Real(raw.At(i))) }
+        if bytes == 2 { out.Set(i, num.Real(shortAt(raw, i * 2, little))) }
+        if bytes == 4 { out.Set(i, realOf(wordAt(raw, i * 4, little))) }
+        i += 1
+    }
+    out
+}
+
+fn packedTile(raw num.Octets, n i32, kind tileKind) num.Floats {
+    var out = num.NewFloats(n)
+    const rowSamples = kind.Width * kind.Samples
+    const rowBytes = num.IntOf((wide(rowSamples) * wide(kind.Bits) + 7) / 8)
+    var y = 0
+    while y < kind.Rows {
+        var at = y * rowBytes
+        var held i64 = 0
+        var bits = 0
+        var x = 0
+        while x < rowSamples {
+            while bits < kind.Bits {
+                const next = if at < raw.Len() { raw.At(at) } else { 0 }
+                held = held * 256 + wide(next)
+                at += 1
+                bits += 8
+            }
+            const rest = bits - kind.Bits
+            const shift = wide(rest)
+            const value = held >> shift
+            held = held - (value << shift)
+            bits = rest
+            out.Set(y * rowSamples + x, realOf(value))
+            x += 1
+        }
+        y += 1
+    }
+    out
+}
+
+fn undoDifferences(&out num.Floats, kind tileKind) void {
+    const row = kind.Width * kind.Samples
+    const limit = if kind.Bits >= 32 { 4294967296.0 } else { num.Pow(2.0, num.Real(kind.Bits)) }
+    var i = 0
+    while i < out.Len() {
+        if i % row >= kind.Samples {
+            const sum = out.At(i) + out.At(i - kind.Samples)
+            out.Set(i, if sum >= limit { sum - limit } else { sum })
+        }
+        i += 1
+    }
+}
+
+fn linearizeDng(r TiffReader, ifd TiffIfd, &image DngImage) void {
+    const table = r.GetUints(ifd, 50712)
+    const spp = image.Samples
+    var i = 0
+    while table.Len() > 0 && i < image.Data.Len() {
+        const v = num.Int(num.Clamp(image.Data.At(i), 0.0, num.Real(table.Len() - 1)))
+        image.Data.Set(i, table.At(v))
+        i += 1
+    }
+    const rep = r.GetUints(ifd, 50713)
+    const repRows = if rep.Len() >= 2 { num.MaxInt(1, num.Int(num.Min(rep.At(0), 65535.0))) } else { 1 }
+    const repCols = if rep.Len() >= 2 { num.MaxInt(1, num.Int(num.Min(rep.At(1), 65535.0))) } else { 1 }
+    const black = r.GetDoubles(ifd, 50714)
+    const dh = r.GetDoubles(ifd, 50715)
+    const dv = r.GetDoubles(ifd, 50716)
+    const white = r.GetDoubles(ifd, 50717)
+    const bits = r.GetUint(ifd, 258, 16, 0)
+    const isFloat = r.GetUint(ifd, 339, 1, 0) == 3
+    var fallback = 4294967295.0
+    if bits < 32 { fallback = num.Pow(2.0, realOf(bits)) - 1.0 }
+    if isFloat { fallback = 1.0 }
+    i = 0
+    while i < image.Data.Len() {
+        const s = i % spp
+        const x = (i / spp) % image.Width
+        const y = i / spp / image.Width
+        var b = 0.0
+        if black.Len() > 0 { b = black.At((((y % repRows) * repCols + x % repCols) * spp + s) % black.Len()) }
+        if dh.Len() > x { b += dh.At(x) }
+        if dv.Len() > y { b += dv.At(y) }
+        const level = numberOr(white, s, numberOr(white, 0, fallback))
+        const range = level - b
+        image.Data.Set(i, if range > 0.0 { num.Max(0.0, (image.Data.At(i) - b) / range) } else { 0.0 })
+        i += 1
+    }
+}
+
+fn applyActiveArea(r TiffReader, ifd TiffIfd, &image DngImage) void {
+    const area = r.GetUints(ifd, 50829)
+    if area.Len() < 4 return
+    if area.At(2) > num.Real(image.Height) || area.At(3) > num.Real(image.Width) return
+    if area.At(2) <= area.At(0) || area.At(3) <= area.At(1) return
+    const top = num.Int(area.At(0))
+    const left = num.Int(area.At(1))
+    const w = num.Int(area.At(3)) - left
+    const h = num.Int(area.At(2)) - top
+    if w == image.Width && h == image.Height return
+    const spp = image.Samples
+    var data = num.NewFloats(w * h * spp)
+    var y = 0
+    while y < h {
+        data.CopyFrom(y * w * spp, image.Data, ((y + top) * image.Width + left) * spp, w * spp)
+        y += 1
+    }
+    if image.Cfa { image.Pattern = image.Pattern.Cropped(left % image.Pattern.Width, top % image.Pattern.Height) }
+    image.Data = data
+    image.Width = w
+    image.Height = h
+}
+
+fn superpixelRows(job mosaicJob, start i32, end i32) void {
+    var y = start
+    while y < end {
+        var x = 0
+        while x < job.Target.Width {
+            var r = 0.0
+            var g = 0.0
+            var b = 0.0
+            var greens = 0
+            var k = 0
+            while k < 4 {
+                const sx = x * 2 + (k & 1)
+                const sy = y * 2 + (k >> 1)
+                const v = job.Cfa.At(sy * job.W + sx)
+                const c = job.Pattern.At(sx, sy)
+                if c == 0 { r = v }
+                if c == 2 { b = v }
+                if c == 1 {
+                    g += v
+                    greens += 1
+                }
+                k += 1
+            }
+            const mean = if greens > 0 { g / num.Real(greens) } else { 0.0 }
+            job.Target.PutAt(job.Target.Offset(x, y), imaging.Rgba { R = r G = mean B = b A = 1.0 })
+            x += 1
+        }
+        y += 1
+    }
+}
+
+fn superpixel(image DngImage) imaging.FloatImage {
+    var out = imaging.NewFloatImage(image.Width / 2, image.Height / 2)
+    const job = mosaicJob {
+        Cfa = image.Data.View()
+        Target = out.View()
+        Pattern = image.Pattern.look()
+        W = image.Width
+        H = image.Height
+    }
+    imaging.Range(out.Height, fn() transferable fn(i32, i32) void capture(job) {
+        fn(start i32, end i32) void capture(job) { superpixelRows(job, start, end) }
+    }, 8)
+    out
+}
+
+fn dngToRgb(image DngImage) imaging.FloatImage {
+    var out = imaging.NewFloatImage(image.Width, image.Height)
+    const spp = image.Samples
+    var i = 0
+    while i < image.Width * image.Height {
+        var c = 0
+        while c < 3 {
+            out.Data.Set(i * 4 + c, image.Data.At(i * spp + num.MinInt(c, spp - 1)))
+            c += 1
+        }
+        out.Data.Set(i * 4 + 3, 1.0)
+        i += 1
+    }
+    out
+}
+
+fn dngCrop(r TiffReader, ifd TiffIfd, image imaging.FloatImage, scale f64) imaging.FloatImage {
+    const origin = r.GetDoubles(ifd, 50719)
+    const size = r.GetDoubles(ifd, 50720)
+    if origin.Len() < 2 || size.Len() < 2 return image.Share()
+    const most = 1000000.0
+    const x = num.RoundInt(num.Clamp(origin.At(0) * scale, 0.0 - most, most))
+    const y = num.RoundInt(num.Clamp(origin.At(1) * scale, 0.0 - most, most))
+    const w = num.RoundInt(num.Clamp(size.At(0) * scale, 0.0 - most, most))
+    const h = num.RoundInt(num.Clamp(size.At(1) * scale, 0.0 - most, most))
+    if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > image.Width || y + h > image.Height return image.Share()
+    if x == 0 && y == 0 && w == image.Width && h == image.Height return image.Share()
+    image.Cropped(x, y, w, h)
+}
+
+fn beDouble(data num.Octets, p i32) f64 {
+    const high = num.WideOf(be32(data, p))
+    const low = num.WideOf(be32(data, p + 4))
+    doubleFromBits((high << 32) | low)
+}
+
+/// One correction step stored in a DNG file.
+struct opcode {
+    Id i64
+    Body i32
+    Size i32
+    Next i32
+}
+
+fn readOpcode(list num.Octets, p i32) Option<opcode> {
+    if p + 16 > list.Len() return .None
+    const size = be32(list, p + 12)
+    if wide(p + 16) + size > wide(list.Len()) return .None
+    const length = num.IntOf(size)
+    .Some(opcode { Id = be32(list, p) Body = p + 16 Size = length Next = p + 16 + length })
+}
+
+fn applyGainMaps(r TiffReader, ifd TiffIfd, &image DngImage) void {
+    const list = r.GetBytes(ifd, 51009)
+    if list.Len() < 4 return
+    const count = be32(list, 0)
+    var p = 4
+    var k i64 = 0
+    while k < count {
+        const code = readOpcode(list, p) else { return }
+        if code.Id == 9 && code.Size >= 76 { applyGainMap(list, code, &image) }
+        p = code.Next
+        k += 1
+    }
+}
+
+struct gainMap {
+    Rows i32
+    Cols i32
+    Planes i32
+    Gains i32
+
+    fn at(self, list num.Octets, row i32, column i32, plane i32) f64 {
+        floatFromBits(be32(list, self.Gains + ((row * self.Cols + column) * self.Planes + plane) * 4))
+    }
+}
+
+fn clampPlace(value i64, limit i32) i32 {
+    num.IntOf(lesserOf(value, wide(limit)))
+}
+
+fn applyGainMap(list num.Octets, code opcode, &image DngImage) void {
+    const b = code.Body
+    const top = clampPlace(be32(list, b), image.Height)
+    const left = clampPlace(be32(list, b + 4), image.Width)
+    const bottom = clampPlace(be32(list, b + 8), image.Height)
+    const right = clampPlace(be32(list, b + 12), image.Width)
+    const plane = clampPlace(be32(list, b + 16), image.Samples)
+    const planes = clampPlace(be32(list, b + 20), image.Samples)
+    const rowPitch = num.MaxInt(1, clampPlace(be32(list, b + 24), 65536))
+    const colPitch = num.MaxInt(1, clampPlace(be32(list, b + 28), 65536))
+    const rows = clampPlace(be32(list, b + 32), 65536)
+    const cols = clampPlace(be32(list, b + 36), 65536)
+    const mapPlanes = clampPlace(be32(list, b + 72), 256)
+    if rows == 0 || cols == 0 || mapPlanes == 0 return
+    if wide(rows) * wide(cols) * wide(mapPlanes) * 4 > wide(code.Size - 76) return
+    const map = gainMap { Rows = rows Cols = cols Planes = mapPlanes Gains = b + 76 }
+    const spacingV = num.Max(beDouble(list, b + 40), 0.000000001)
+    const spacingH = num.Max(beDouble(list, b + 48), 0.000000001)
+    const originV = beDouble(list, b + 56)
+    const originH = beDouble(list, b + 64)
+    var y = top
+    while y < bottom {
+        const vv = ((num.Real(y) + 0.5) / num.Real(image.Height) - originV) / spacingV
+        const iv = num.Int(num.Clamp(num.Floor(vv), 0.0, num.Real(rows - 1)))
+        const nextV = num.MinInt(iv + 1, rows - 1)
+        const tv = num.Clamp(vv - num.Real(iv), 0.0, 1.0)
+        var x = left
+        while x < right {
+            const hh = ((num.Real(x) + 0.5) / num.Real(image.Width) - originH) / spacingH
+            const ih = num.Int(num.Clamp(num.Floor(hh), 0.0, num.Real(cols - 1)))
+            const nextH = num.MinInt(ih + 1, cols - 1)
+            const th = num.Clamp(hh - num.Real(ih), 0.0, 1.0)
+            var pl = plane
+            while pl < num.MinInt(plane + planes, image.Samples) {
+                const mp = num.MinInt(pl - plane, mapPlanes - 1)
+                const upper = map.at(list, iv, ih, mp) * (1.0 - th) + map.at(list, iv, nextH, mp) * th
+                const lower = map.at(list, nextV, ih, mp) * (1.0 - th) + map.at(list, nextV, nextH, mp) * th
+                const i = (y * image.Width + x) * image.Samples + pl
+                image.Data.Set(i, image.Data.At(i) * (upper * (1.0 - tv) + lower * tv))
+                pl += 1
+            }
+            x += colPitch
+        }
+        y += rowPitch
+    }
+}
+
+fn doublesAt(list num.Octets, p i32, amount i32) num.Numbers {
+    var out = num.NewNumbers()
+    var i = 0
+    while i < amount {
+        out.Push(beDouble(list, p + i * 8))
+        i += 1
+    }
+    out
+}
+
+fn applyWarpOpcodes(r TiffReader, ifd TiffIfd, image imaging.FloatImage) imaging.FloatImage {
+    var out = image.Share()
+    const list = r.GetBytes(ifd, 51022)
+    if list.Len() < 4 return out
+    const count = be32(list, 0)
+    var p = 4
+    var k i64 = 0
+    while k < count {
+        const code = readOpcode(list, p) else { return out }
+        const b = code.Body
+        if code.Id == 3 && code.Size >= 56 {
+            out = VignetteRadial(out, doublesAt(list, b, 5), beDouble(list, b + 40), beDouble(list, b + 48), 1.0)
+        }
+        if code.Id == 1 && code.Size >= 4 {
+            const planes = be32(list, b)
+            if planes > 0 && planes < 1000 && wide(code.Size) >= 20 + planes * 48 {
+                const n = num.IntOf(planes)
+                const centre = b + 4 + n * 48
+                out = WarpRectilinear(out, doublesAt(list, b + 4, n * 6), n, beDouble(list, centre), beDouble(list, centre + 8))
+            }
+        }
+        p = code.Next
+        k += 1
+    }
+    out
+}
+
+fn calibrationIn(r TiffReader, rawIfd TiffIfd, ifd0 TiffIfd, tag i32) num.Numbers {
+    if r.Has(rawIfd, tag) return r.GetDoubles(rawIfd, tag)
+    r.GetDoubles(ifd0, tag)
+}
+
+fn effectiveMatrix(cm num.Numbers, cc num.Numbers, balance num.Numbers) num.Numbers {
+    if cm.Len() < 9 return num.NewNumbers()
+    var m = firstNumbers(cm, 9)
+    if cc.Len() >= 9 { m = imaging.Matrix3Multiply(firstNumbers(cc, 9), m) }
+    if balance.Len() >= 3 { m = imaging.Matrix3Multiply(diagonal(balance.At(0), balance.At(1), balance.At(2)), m) }
+    m
+}
+
+/// Fills the colours of a raw photo from the fields of a DNG file.
+fn FillDngColor(r TiffReader, ifd0 TiffIfd, rawIfd TiffIfd, &raw RawData) void {
+    raw.CameraModel = r.GetString(ifd0, 50708)
+    const balance = r.GetDoubles(ifd0, 50727)
+    raw.ColorMatrix1 = effectiveMatrix(r.GetDoubles(ifd0, 50721), calibrationIn(r, rawIfd, ifd0, 50723), balance)
+    raw.ColorMatrix2 = effectiveMatrix(r.GetDoubles(ifd0, 50722), calibrationIn(r, rawIfd, ifd0, 50724), balance)
+    raw.ForwardMatrix1 = matrixOr(r.GetDoubles(ifd0, 50964), raw.ForwardMatrix1)
+    raw.ForwardMatrix2 = matrixOr(r.GetDoubles(ifd0, 50965), raw.ForwardMatrix2)
+    raw.Temperature1 = IlluminantTemperature(num.IntOfWrapping(r.GetUint(ifd0, 50778, 21, 0)))
+    raw.Temperature2 = IlluminantTemperature(uintOf(r, ifd0, 50779))
+    if raw.ColorMatrix1.Len() != 9 {
+        raw.ColorMatrix1 = defaultXyzToCamera()
+        raw.Temperature1 = 6504.0
+    }
+    if raw.ColorMatrix2.Len() != 9 { raw.Temperature2 = 0.0 }
+    raw.XyzToCamera = raw.ColorMatrix1.Copy()
+    raw.BaselineExposure = r.GetDouble(ifd0, 50730, 0.0, 0)
+    setCameraToXyz(&raw)
+    raw.AsShotMultipliers = dngAsShot(r, ifd0, raw)
+    setAsShotWhite(&raw)
+    if !r.Has(ifd0, 50936) && !r.Has(ifd0, 50938) && !r.Has(ifd0, 50982) return
+    var profile = newDcpProfile()
+    profile.ReadTags(r, ifd0)
+    profile.ColorMatrix1 = raw.ColorMatrix1.Copy()
+    profile.ColorMatrix2 = raw.ColorMatrix2.Copy()
+    if profile.Name == "" { profile.Name = gio.Gettext("Embedded Profile") }
+    raw.EmbeddedProfile = .Some(profile)
+}
+
+fn dngAsShot(r TiffReader, ifd0 TiffIfd, raw RawData) Multipliers {
+    const neutral = r.GetDoubles(ifd0, 50728)
+    if neutral.Len() >= 3 && neutral.At(0) > 0.0 && neutral.At(1) > 0.0 && neutral.At(2) > 0.0 {
+        return Multipliers { R = neutral.At(1) / neutral.At(0) G = 1.0 B = neutral.At(1) / neutral.At(2) }
+    }
+    const xy = r.GetDoubles(ifd0, 50729)
+    if xy.Len() < 2 || xy.At(1) <= 0.0 return MultipliersAt(raw, 5500.0, 0.0)
+    const x = xy.At(0)
+    const y = xy.At(1)
+    const n = matrixMul(raw.ColorMatrix1, x / y, 1.0, (1.0 - x - y) / y)
+    Multipliers {
+        R = if n.At(0) > 0.0 { n.At(1) / n.At(0) } else { 1.0 }
+        G = 1.0
+        B = if n.At(2) > 0.0 { n.At(1) / n.At(2) } else { 1.0 }
+    }
+}

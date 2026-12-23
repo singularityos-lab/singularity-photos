@@ -1,0 +1,183 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+import sit.gio as gio
+import std.text
+import texts
+
+extern c fn floatsShare(handle u64) u64 as sinty_floats_share
+
+/// The table of a LUT as the pixel workers read it.
+struct lutView {
+    Size i32
+    Table num.FloatsView
+
+    fn channel(self, c i32, low lutCell, high lutCell, t imaging.Rgba) f64 {
+        const n = self.Size
+        const back = low.B * n
+        const front = high.B * n
+        const c00 = self.along(c, (back + low.G) * n, low.R, high.R, t.R)
+        const c10 = self.along(c, (back + high.G) * n, low.R, high.R, t.R)
+        const c01 = self.along(c, (front + low.G) * n, low.R, high.R, t.R)
+        const c11 = self.along(c, (front + high.G) * n, low.R, high.R, t.R)
+        const c0 = c00 * (1.0 - t.G) + c10 * t.G
+        const c1 = c01 * (1.0 - t.G) + c11 * t.G
+        c0 * (1.0 - t.B) + c1 * t.B
+    }
+
+    fn along(self, c i32, row i32, r0 i32, r1 i32, t f64) f64 {
+        self.Table.At((row + r0) * 3 + c) * (1.0 - t) + self.Table.At((row + r1) * 3 + c) * t
+    }
+
+    /// Returns the colour the table gives for one from 0 to 1.
+    fn Apply(self, r f64, g f64, b f64) imaging.Rgba {
+        const last = self.Size - 1
+        const fr = r * num.Real(last)
+        const fg = g * num.Real(last)
+        const fb = b * num.Real(last)
+        const low = lutCell { R = num.Int(fr) G = num.Int(fg) B = num.Int(fb) }
+        const high = lutCell { R = num.MinInt(low.R + 1, last) G = num.MinInt(low.G + 1, last) B = num.MinInt(low.B + 1, last) }
+        const t = imaging.Rgba { R = fr - num.Real(low.R) G = fg - num.Real(low.G) B = fb - num.Real(low.B) A = 1.0 }
+        imaging.Rgba { R = self.channel(0, low, high, t) G = self.channel(1, low, high, t) B = self.channel(2, low, high, t) A = 1.0 }
+    }
+}
+
+/// A node of the table.
+struct lutCell {
+    R i32
+    G i32
+    B i32
+}
+
+fn noLut() lutView {
+    const empty = num.NewFloats(0)
+    lutView { Size = 0 Table = empty.View() }
+}
+
+/// A cube of colours read from a .cube file.
+struct Lut3D {
+    Size i32
+    Table num.Floats
+    Title String
+
+    fn onWorkers(self) lutView {
+        lutView { Size = self.Size Table = self.Table.View() }
+    }
+
+    fn Apply(self, r f64, g f64, b f64) imaging.Rgba {
+        self.onWorkers().Apply(r, g, b)
+    }
+}
+
+/// Returns the LUT of a file, read once for the whole program; .None when
+/// it cannot be read.
+fn CachedLut(path String) Option<Lut3D> {
+    const key = "lut:" + path
+    match SharedText(key) {
+        Some(note): {
+            const parts = SplitText(note, " ")
+            const handle = num.WideOf(num.ParseInt64(parts.At(0)))
+            // SAFETY: the note holds a run that is never freed; the call only counts one more owner.
+            unsafe { discard floatsShare(handle) }
+            const table = num.ClaimFloats(handle) else { return .None }
+            return .Some(Lut3D { Size = num.ParseInt(parts.At(1)) Table = table Title = From(note, Size(parts.At(0)) + Size(parts.At(1)) + 2) })
+        }
+        None: {}
+    }
+    match LoadLut(path) {
+        Ok(lut): {
+            const handle = lut.Table.Handle()
+            // SAFETY: the run is alive; the owner added here stays for the whole program.
+            unsafe { discard floatsShare(handle) }
+            var note = LongText(num.LongOf(handle)) + " "
+            note = note + IntText(lut.Size) + " "
+            ShareText(key, note + lut.Title)
+            .Some(lut)
+        }
+        Err(error): {
+            warn(Printf2("Photos: cannot load LUT %s: %s", path, error.Message()))
+            .None
+        }
+    }
+}
+
+fn LoadLut(path String) Result<Lut3D, PhotoError> {
+    const source = ReadFileText(path) else error { return .Err(error) }
+    ParseLut(source)
+}
+
+/// Splits a line at blanks and leaves the empty parts out.
+fn lutWords(line String) texts.List {
+    const parts = SplitText(gio.StrReplace(line, "\t", " "), " ")
+    var words = texts.NewList()
+    var i = 0
+    while i < parts.Len() {
+        const part = parts.At(i)
+        if part != "" { words.Append($part) }
+        i += 1
+    }
+    words
+}
+
+fn lutDomain(words texts.List) num.Numbers {
+    var out = num.NewNumbers()
+    var i = 0
+    while i < words.Len() {
+        const word = words.At(i)
+        if !text.StartsWith(word, "DOMAIN") { out.Push(ParseDouble(word)) }
+        i += 1
+    }
+    out
+}
+
+/// Reads the text of a .cube file.
+fn ParseLut(source String) Result<Lut3D, PhotoError> {
+    var size = 0
+    var title = ""
+    var values = num.NewNumbers()
+    var low = num.NumbersOf([0.0, 0.0, 0.0])
+    var high = num.NumbersOf([1.0, 1.0, 1.0])
+    const lines = SplitText(source, "\n")
+    var at = 0
+    while at < lines.Len() {
+        const line = gio.StrStrip(lines.At(at))
+        at += 1
+        if line == "" || text.StartsWith(line, "#") { continue }
+        if text.StartsWith(line, "TITLE") {
+            title = gio.StrReplace(gio.StrStrip(From(line, 5)), "\"", "")
+            continue
+        }
+        if text.StartsWith(line, "LUT_3D_SIZE") {
+            size = num.ParseInt(gio.StrStrip(From(line, 11)))
+            continue
+        }
+        if text.StartsWith(line, "LUT_1D_SIZE") return .Err(.Unsupported(gio.Gettext("One-dimensional LUTs are not supported")))
+        if text.StartsWith(line, "DOMAIN_MIN") || text.StartsWith(line, "DOMAIN_MAX") {
+            const domain = lutDomain(lutWords(line))
+            if domain.Len() == 3 {
+                if text.StartsWith(line, "DOMAIN_MIN") { low = domain } else { high = domain }
+            }
+            continue
+        }
+        const first = ByteAt(line, 0)
+        if first != 45 && first != 46 && (first < 48 || first > 57) { continue }
+        const words = lutWords(line)
+        if words.Len() != 3 return .Err(.Invalid(gio.Gettext("Malformed LUT line")))
+        var c = 0
+        while c < 3 {
+            values.Push((ParseDouble(words.At(c)) - low.At(c)) / (high.At(c) - low.At(c)))
+            c += 1
+        }
+    }
+    if size < 2 || size > 512 || values.Len() != size * size * size * 3 {
+        return .Err(.Invalid(gio.Gettext("The LUT size does not match its data")))
+    }
+    var table = num.NewFloats(values.Len())
+    var i = 0
+    while i < values.Len() {
+        table.Set(i, values.At(i))
+        i += 1
+    }
+    .Ok(Lut3D { Size = size Table = table Title = title })
+}

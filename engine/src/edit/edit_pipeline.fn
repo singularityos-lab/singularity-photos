@@ -1,0 +1,482 @@
+package photos.engine
+
+import sinty.numeric as num
+import std.text
+
+/// A picture of 8 bit RGBA pixels, the quick path for small previews.
+struct EditImage {
+    Width i32
+    Height i32
+    Data num.Octets
+
+    fn at(self, x i32, y i32) i32 { (y * self.Width + x) * 4 }
+
+    fn Copy(self) EditImage {
+        EditImage { Width = self.Width Height = self.Height Data = self.Data.Slice(0, self.Data.Len()) }
+    }
+
+    /// Returns one number of a pixel, 0 for red to 3 for alpha.
+    fn Channel(self, x i32, y i32, c i32) i32 { self.Data.At(self.at(x, y) + c) }
+
+    fn SetPixel(&self, x i32, y i32, color [4]i32) void {
+        const i = self.at(x, y)
+        self.Data.Set(i, color[0])
+        self.Data.Set(i + 1, color[1])
+        self.Data.Set(i + 2, color[2])
+        self.Data.Set(i + 3, color[3])
+    }
+
+    /// Returns the picture made to fit in a square, averaged down.
+    fn ScaledToFit(self, maxSide i32) EditImage {
+        if self.Width <= maxSide && self.Height <= maxSide {
+            return EditImage { Width = self.Width Height = self.Height Data = self.Data.Share() }
+        }
+        const f = num.Real(maxSide) / num.Real(num.MaxInt(self.Width, self.Height))
+        const w = num.MaxInt(1, num.RoundInt(num.Real(self.Width) * f))
+        const h = num.MaxInt(1, num.RoundInt(num.Real(self.Height) * f))
+        var out = NewEditImage(w, h)
+        const sx = num.Real(self.Width) / num.Real(w)
+        const sy = num.Real(self.Height) / num.Real(h)
+        var y = 0
+        while y < h {
+            const y0 = num.Int(num.Real(y) * sy)
+            const y1 = num.MinInt(num.MaxInt(y0 + 1, num.Int(num.Real(y + 1) * sy)), self.Height)
+            var x = 0
+            while x < w {
+                const x0 = num.Int(num.Real(x) * sx)
+                const x1 = num.MinInt(num.MaxInt(x0 + 1, num.Int(num.Real(x + 1) * sx)), self.Width)
+                out.SetPixel(x, y, self.average(x0, y0, x1, y1))
+                x += 1
+            }
+            y += 1
+        }
+        out
+    }
+
+    fn average(self, x0 i32, y0 i32, x1 i32, y1 i32) [4]i32 {
+        var sums = [0, 0, 0, 0]
+        var n = 0
+        var y = y0
+        while y < y1 {
+            var x = x0
+            while x < x1 {
+                const i = self.at(x, y)
+                sums[0] += self.Data.At(i)
+                sums[1] += self.Data.At(i + 1)
+                sums[2] += self.Data.At(i + 2)
+                sums[3] += self.Data.At(i + 3)
+                n += 1
+                x += 1
+            }
+            y += 1
+        }
+        if n == 0 return [0, 0, 0, 0]
+        [(sums[0] + n / 2) / n, (sums[1] + n / 2) / n, (sums[2] + n / 2) / n, (sums[3] + n / 2) / n]
+    }
+}
+
+fn NewEditImage(width i32, height i32) EditImage {
+    EditImage { Width = width Height = height Data = num.NewOctets(width * height * 4) }
+}
+
+/// Copies rows of 3 or 4 bytes a pixel into a new picture.
+fn EditImageFromRgba(width i32, height i32, rgba num.Octets, stride i32, hasAlpha bool) EditImage {
+    var out = NewEditImage(width, height)
+    const channels = if hasAlpha { 4 } else { 3 }
+    var y = 0
+    while y < height {
+        var x = 0
+        while x < width {
+            const s = y * stride + x * channels
+            const alpha = if hasAlpha { rgba.At(s + 3) } else { 255 }
+            out.SetPixel(x, y, [rgba.At(s), rgba.At(s + 1), rgba.At(s + 2), alpha])
+            x += 1
+        }
+        y += 1
+    }
+    out
+}
+
+fn plainLuma(r f64, g f64, b f64) f64 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+fn toByte(v f64) i32 {
+    num.Int(unit(v) * 255.0 + 0.5)
+}
+
+/// Tells how much a picture turned by some degrees has to grow to fill
+/// its frame.
+fn StraightenScale(w f64, h f64, degrees f64) f64 {
+    const t = num.Abs(degrees) * num.Pi() / 180.0
+    if t < 0.000000001 || w <= 0.0 || h <= 0.0 return 1.0
+    num.Cos(t) + num.Max(w / h, h / w) * num.Sin(t)
+}
+
+/// A width and a height in pixels.
+struct Extent {
+    W i32
+    H i32
+}
+
+/// Returns the size after the quarter turns.
+fn RotatedSize(p EditParams, w i32, h i32) Extent {
+    if p.QuarterTurns % 2 == 1 return Extent { W = h H = w }
+    Extent { W = w H = h }
+}
+
+/// Returns the size after the quarter turns and the crop.
+fn OutputSize(p EditParams, w i32, h i32) Extent {
+    const turned = RotatedSize(p, w, h)
+    Extent {
+        W = num.MaxInt(1, num.RoundInt(p.CropW * num.Real(turned.W)))
+        H = num.MaxInt(1, num.RoundInt(p.CropH * num.Real(turned.H)))
+    }
+}
+
+/// Undoes quarter turns for a point of the turned picture.
+fn unturn(turns i32, x f64, y f64, w i32, h i32) Place {
+    if turns == 1 return Place { X = y Y = num.Real(h) - x }
+    if turns == 2 return Place { X = num.Real(w) - x Y = num.Real(h) - y }
+    if turns == 3 return Place { X = num.Real(w) - y Y = x }
+    Place { X = x Y = y }
+}
+
+/// Returns the point of the source an output point comes from.
+fn MapEditPoint(p EditParams, w i32, h i32, ox f64, oy f64) Place {
+    const turned = RotatedSize(p, w, h)
+    const w1 = num.Real(turned.W)
+    const h1 = num.Real(turned.H)
+    var px = p.CropX * w1 + ox
+    var py = p.CropY * h1 + oy
+    if num.Abs(p.Straighten) > 0.000000001 {
+        const s = StraightenScale(w1, h1, p.Straighten)
+        const a = 0.0 - p.Straighten * num.Pi() / 180.0
+        const dx = px - w1 / 2.0
+        const dy = py - h1 / 2.0
+        px = w1 / 2.0 + (dx * num.Cos(a) - dy * num.Sin(a)) / s
+        py = h1 / 2.0 + (dx * num.Sin(a) + dy * num.Cos(a)) / s
+    }
+    if p.Flip { px = w1 - px }
+    unturn(p.QuarterTurns, px, py, w, h)
+}
+
+fn sampleEdit(source EditImage, x f64, y f64) [4]i32 {
+    const fx = num.Clamp(x - 0.5, 0.0, num.Real(source.Width - 1))
+    const fy = num.Clamp(y - 0.5, 0.0, num.Real(source.Height - 1))
+    const x0 = num.FloorInt(fx)
+    const y0 = num.FloorInt(fy)
+    const x1 = num.MinInt(x0 + 1, source.Width - 1)
+    const y1 = num.MinInt(y0 + 1, source.Height - 1)
+    const tx = fx - num.Real(x0)
+    const ty = fy - num.Real(y0)
+    var out = [0, 0, 0, 0]
+    var c = 0
+    while c < 4 {
+        const top = num.Real(source.Channel(x0, y0, c)) * (1.0 - tx) + num.Real(source.Channel(x1, y0, c)) * tx
+        const low = num.Real(source.Channel(x0, y1, c)) * (1.0 - tx) + num.Real(source.Channel(x1, y1, c)) * tx
+        out[slot(c)] = num.Int(num.Clamp(top * (1.0 - ty) + low * ty + 0.5, 0.0, 255.0))
+        c += 1
+    }
+    out
+}
+
+/// Turns, straightens and crops a picture.
+fn ApplyGeometry(source EditImage, p EditParams) EditImage {
+    if !p.HasGeometry() return source.Copy()
+    const size = OutputSize(p, source.Width, source.Height)
+    const turned = RotatedSize(p, source.Width, source.Height)
+    var out = NewEditImage(size.W, size.H)
+    const fx = p.CropW * num.Real(turned.W) / num.Real(size.W)
+    const fy = p.CropH * num.Real(turned.H) / num.Real(size.H)
+    var y = 0
+    while y < size.H {
+        var x = 0
+        while x < size.W {
+            const from = MapEditPoint(p, source.Width, source.Height, (num.Real(x) + 0.5) * fx, (num.Real(y) + 0.5) * fy)
+            out.SetPixel(x, y, sampleEdit(source, from.X, from.Y))
+            x += 1
+        }
+        y += 1
+    }
+    out
+}
+
+/// Returns the values of all the adjustments with the filter added.
+fn EffectiveValues(p EditParams) num.Numbers {
+    var out = num.NewNumbers()
+    var offsets = num.NewNumbers()
+    match FindFilterPreset(p.Filter) {
+        Some(preset): { offsets = preset.Offsets.Copy() }
+        None: {}
+    }
+    var i = 0
+    while i < AdjustmentCount() {
+        const a = AdjustmentAt(i)
+        const extra = if i < offsets.Len() { offsets.At(i) } else { 0.0 }
+        out.Push(num.Clamp(p.Get(a) + extra, a.Min(), 1.0))
+        i += 1
+    }
+    out
+}
+
+fn Effective(p EditParams, a Adjustment) f64 {
+    EffectiveValues(p).At(a.Index())
+}
+
+fn filterMode(p EditParams) i32 {
+    const preset = FindFilterPreset(p.Filter) else { return 0 }
+    match preset.Mode {
+        Color: 0
+        Mono: 1
+        Sepia: 2
+    }
+}
+
+/// Lightens or darkens a value from 0 to 1 and keeps both ends in place.
+fn Brighten(v f64, amount f64) f64 {
+    if amount > 0.0 return 1.0 - num.Pow(1.0 - v, 1.0 + amount * 1.5)
+    num.Pow(v, 1.0 - amount * 1.5)
+}
+
+/// The numbers the quick colour path needs for every pixel.
+struct quickColor {
+    Black f64
+    White f64
+    Mode i32
+    Exposure f64
+    Brightness f64
+    Contrast f64
+    Highlights f64
+    Shadows f64
+    Warmth f64
+    Tint f64
+    Saturation f64
+    Vibrance f64
+
+    fn changes(self) bool {
+        if self.Black > 0.000000001 || self.White < 1.0 - 0.000000001 || self.Mode != 0 return true
+        self.Exposure != 1.0 || self.Brightness != 0.0 || self.Contrast != 0.0 || self.Highlights != 0.0 || self.Shadows != 0.0 || self.Warmth != 0.0 || self.Tint != 0.0 || self.Saturation != 0.0 || self.Vibrance != 0.0
+    }
+
+    fn lights(self, before [3]f64) [3]f64 {
+        var c = before
+        var i usize = 0
+        const range = self.White - self.Black
+        const levels = self.Black > 0.000000001 || self.White < 1.0 - 0.000000001
+        while i < 3 {
+            if levels { c[i] = (c[i] - self.Black) / range }
+            c[i] = c[i] * self.Exposure
+            if self.Brightness != 0.0 { c[i] = Brighten(unit(c[i]), self.Brightness) }
+            c[i] = (c[i] - 0.5) * (1.0 + self.Contrast) + 0.5
+            i += 1
+        }
+        if self.Highlights == 0.0 && self.Shadows == 0.0 return c
+        const l = unit(plainLuma(c[0], c[1], c[2]))
+        const d = self.Highlights * 0.35 * Smooth(0.5, 1.0, l) + self.Shadows * 0.35 * (1.0 - Smooth(0.0, 0.5, l))
+        [c[0] + d, c[1] + d, c[2] + d]
+    }
+
+    fn Apply(self, before [3]f64) [3]f64 {
+        var c = self.lights(before)
+        c[0] += self.Warmth * 0.12 + self.Tint * 0.04
+        c[1] -= self.Tint * 0.12
+        c[2] += self.Tint * 0.04 - self.Warmth * 0.12
+        if self.Saturation != 0.0 { c = plainSpread(c, 1.0 + self.Saturation) }
+        if self.Vibrance != 0.0 {
+            const spread = unit(max3(c[0], c[1], c[2])) - unit(min3(c[0], c[1], c[2]))
+            c = plainSpread(c, 1.0 + self.Vibrance * (1.0 - spread))
+        }
+        if self.Mode == 1 {
+            const l = plainLuma(c[0], c[1], c[2])
+            return [l, l, l]
+        }
+        if self.Mode == 2 {
+            const r = unit(c[0])
+            const g = unit(c[1])
+            const b = unit(c[2])
+            return [0.393 * r + 0.769 * g + 0.189 * b, 0.349 * r + 0.686 * g + 0.168 * b, 0.272 * r + 0.534 * g + 0.131 * b]
+        }
+        c
+    }
+}
+
+fn plainSpread(c [3]f64, factor f64) [3]f64 {
+    const l = plainLuma(c[0], c[1], c[2])
+    [l + (c[0] - l) * factor, l + (c[1] - l) * factor, l + (c[2] - l) * factor]
+}
+
+fn quickColorOf(p EditParams) quickColor {
+    const eff = EffectiveValues(p)
+    const exposure = eff.At(Adjustment.Exposure.Index())
+    quickColor {
+        Black = p.BlackPoint
+        White = p.WhitePoint
+        Mode = filterMode(p)
+        Exposure = if exposure == 0.0 { 1.0 } else { num.Pow(2.0, exposure * 2.0) }
+        Brightness = eff.At(Adjustment.Brightness.Index())
+        Contrast = eff.At(Adjustment.Contrast.Index())
+        Highlights = eff.At(Adjustment.Highlights.Index())
+        Shadows = eff.At(Adjustment.Shadows.Index())
+        Warmth = eff.At(Adjustment.Warmth.Index())
+        Tint = eff.At(Adjustment.Tint.Index())
+        Saturation = eff.At(Adjustment.Saturation.Index())
+        Vibrance = eff.At(Adjustment.Vibrance.Index())
+    }
+}
+
+/// Returns a colour, from 0 to 1 a channel, after the adjustments.
+fn ColorPixel(p EditParams, color [3]f64) [3]f64 {
+    quickColorOf(p).Apply(color)
+}
+
+/// Runs the colour adjustments, the sharpening and the vignette.
+fn ApplyColor(&image EditImage, p EditParams) void {
+    const colors = quickColorOf(p)
+    if colors.changes() {
+        var i = 0
+        while i + 3 < image.Data.Len() {
+            const c = colors.Apply([num.Real(image.Data.At(i)) / 255.0, num.Real(image.Data.At(i + 1)) / 255.0, num.Real(image.Data.At(i + 2)) / 255.0])
+            image.Data.Set(i, toByte(c[0]))
+            image.Data.Set(i + 1, toByte(c[1]))
+            image.Data.Set(i + 2, toByte(c[2]))
+            i += 4
+        }
+    }
+    const eff = EffectiveValues(p)
+    const sharpness = eff.At(Adjustment.Sharpness.Index())
+    const vignette = eff.At(Adjustment.Vignette.Index())
+    if sharpness > 0.0 { SharpenEdit(&image, sharpness) }
+    if vignette != 0.0 { VignetteEdit(&image, vignette) }
+}
+
+fn boxSum(source num.Octets, x i32, y i32, w i32, h i32, c i32) i32 {
+    var sum = 0
+    var dy = -1
+    while dy <= 1 {
+        const row = num.ClampInt(y + dy, 0, h - 1) * w
+        var dx = -1
+        while dx <= 1 {
+            sum += source.At((row + num.ClampInt(x + dx, 0, w - 1)) * 4 + c)
+            dx += 1
+        }
+        dy += 1
+    }
+    sum
+}
+
+fn SharpenEdit(&image EditImage, amount f64) void {
+    const w = image.Width
+    const h = image.Height
+    if w < 3 || h < 3 return
+    const source = image.Data.Slice(0, image.Data.Len())
+    const k = amount * 1.5
+    var y = 0
+    while y < h {
+        var x = 0
+        while x < w {
+            var c = 0
+            while c < 3 {
+                const v = num.Real(source.At((y * w + x) * 4 + c))
+                const blurred = num.Real(boxSum(source, x, y, w, h, c)) / 9.0
+                image.Data.Set((y * w + x) * 4 + c, toByte((v + k * (v - blurred)) / 255.0))
+                c += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Tells how much of the vignette falls on a place from 0 to 1.
+fn VignetteFactor(x f64, y f64) f64 {
+    const dx = x - 0.5
+    const dy = y - 0.5
+    Smooth(0.3, 1.0, num.Sqrt(dx * dx + dy * dy) / num.Sqrt(0.5))
+}
+
+fn VignetteEdit(&image EditImage, amount f64) void {
+    var y = 0
+    while y < image.Height {
+        const ny = (num.Real(y) + 0.5) / num.Real(image.Height)
+        var x = 0
+        while x < image.Width {
+            const f = VignetteFactor((num.Real(x) + 0.5) / num.Real(image.Width), ny)
+            const o = (y * image.Width + x) * 4
+            var c = 0
+            while f > 0.0 && c < 3 {
+                const v = num.Real(image.Data.At(o + c)) / 255.0
+                image.Data.Set(o + c, toByte(if amount > 0.0 { v * (1.0 - amount * 0.7 * f) } else { v - amount * 0.5 * f * (1.0 - v) }))
+                c += 1
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Runs the quick path: the geometry and, when asked, the colours.
+fn RenderEdit(source EditImage, p EditParams, withColor bool) EditImage {
+    var out = ApplyGeometry(source, p)
+    if withColor { ApplyColor(&out, p) }
+    out
+}
+
+fn LumaHistogram(image EditImage) num.Ints {
+    var out = num.NewInts(256)
+    var i = 0
+    while i + 3 < image.Data.Len() {
+        const l = plainLuma(num.Real(image.Data.At(i)), num.Real(image.Data.At(i + 1)), num.Real(image.Data.At(i + 2)))
+        const slot = num.Int(num.Clamp(l + 0.5, 0.0, 255.0))
+        out.Set(slot, out.At(slot) + 1)
+        i += 4
+    }
+    out
+}
+
+/// Returns the first value more than a share of the pixels stay under.
+fn Percentile(histogram num.Ints, fraction f64) i32 {
+    var total = 0
+    var i = 0
+    while i < histogram.Len() {
+        total += histogram.At(i)
+        i += 1
+    }
+    if total == 0 return 0
+    const target = fraction * num.Real(total)
+    var seen = 0
+    i = 0
+    while i < histogram.Len() {
+        seen += histogram.At(i)
+        if num.Real(seen) > target return i
+        i += 1
+    }
+    histogram.Len() - 1
+}
+
+/// Picks levels, shadows and vibrance that suit a picture.
+fn AutoEnhance(image EditImage, current EditParams) EditParams {
+    var p = current.Copy()
+    p.ResetColor()
+    const histogram = LumaHistogram(image.ScaledToFit(512))
+    const low = Percentile(histogram, 0.005)
+    const high = Percentile(histogram, 0.995)
+    if high - low >= 16 && (low > 2 || high < 253) {
+        p.BlackPoint = num.Real(low) / 255.0
+        p.WhitePoint = num.Real(high) / 255.0
+    }
+    var sum = 0.0
+    var total = 0
+    var i = 0
+    while i < 256 {
+        sum += unit((num.Real(i) / 255.0 - p.BlackPoint) / (p.WhitePoint - p.BlackPoint)) * num.Real(histogram.At(i))
+        total += histogram.At(i)
+        i += 1
+    }
+    const mean = if total > 0 { sum / num.Real(total) } else { 0.5 }
+    if mean < 0.4 { p.Set(.Shadows, num.Clamp((0.4 - mean) * 1.5, 0.0, 0.5)) }
+    if mean > 0.6 { p.Set(.Highlights, num.Clamp((0.6 - mean) * 1.5, -0.5, 0.0)) }
+    p.Set(.Vibrance, 0.15)
+    p.Filter = text.Copy(current.Filter)
+    p
+}
