@@ -7,10 +7,10 @@ native_library c
 native_name sample-tools
 target linux
 source src
-dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
-dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
-dependency sinty.cells 0.1.0 path ../../libsinty-own/repo/cells
-dependency sinty.values 0.1.0 path ../../libsinty-own/repo/values
-dependency sinty.jsondoc 0.1.0 path ../../libsinty-own/repo/jsondoc
-dependency sinty.platform 0.1.0 path ../../libsinty-own/repo/platform
+dependency sit.gio ^1.0.0 registry foundation
+dependency sinty.i18n ^0.1.7 registry foundation
+dependency sinty.cells ^0.1.0 registry foundation
+dependency sinty.values ^0.1.0 registry foundation
+dependency sinty.jsondoc ^0.1.0 registry foundation
+dependency sinty.platform ^0.1.0 registry foundation
 dependency texts ^0.1.15 registry foundation

@@ -116,6 +116,7 @@ if get_option('legacy_vala')
   )
 elif foundation_binary == ''
   foundationc = find_program('foundationc')
+  run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'singularity-photos', check: true)
   custom_target('singularity-photos',
     output: 'singularity-photos',
     command: [foundationc, 'build', meson.current_source_dir() / 'singularity-photos',
@@ -136,6 +137,7 @@ endif
 if not get_option('legacy_vala')
   foundation_module = get_option('foundation_widget')
   if foundation_module == ''
+    run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'widget', check: true)
     widget_bundle = custom_target('widget-bundle',
       output: 'widget-bundle',
       command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'widget',
@@ -160,6 +162,7 @@ if not get_option('legacy_vala')
 
   foundation_module = get_option('foundation_wallpapers')
   if foundation_module == ''
+    run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'wallpapers', check: true)
     wallpapers_bundle = custom_target('wallpapers-bundle',
       output: 'wallpapers-bundle',
       command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'wallpapers',
@@ -184,6 +187,7 @@ if not get_option('legacy_vala')
 
   foundation_module = get_option('foundation_sample_tools')
   if foundation_module == ''
+    run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'sampletools', check: true)
     sample_tools_bundle = custom_target('sampletools-bundle',
       output: 'sampletools-bundle',
       command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'sampletools',

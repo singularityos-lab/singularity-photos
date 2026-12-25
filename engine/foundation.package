@@ -6,14 +6,14 @@ fcs standard
 target linux
 source src
 test_source tests
-dependency sinty.numeric 0.1.4 path ../../libsinty-own/repo/numeric
-dependency sinty.imaging 0.1.2 path ../../libsinty-own/repo/imaging
-dependency sinty.json 0.1.4 path ../../libsinty-own/repo/json
-dependency sinty.xmldoc 0.1.0 path ../../libsinty-own/repo/xmldoc
-dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
+dependency sinty.numeric ^0.1.5 registry foundation
+dependency sinty.imaging ^0.2.0 registry foundation
+dependency sinty.json ^0.1.5 registry foundation
+dependency sinty.xmldoc ^0.1.0 registry foundation
+dependency sinty.i18n ^0.1.7 registry foundation
 dependency sinty.collections ^0.1.0 registry foundation
-dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit
-dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
+dependency sit ^1.0.0 registry foundation
+dependency sit.gio ^1.0.0 registry foundation
 dependency texts ^0.1.15 registry foundation
 native_source native/support.c target linux
 native_source native/libraw_shim.c target linux
