@@ -167,7 +167,6 @@ struct photosAppData {
     compareView CompareView
     retouchView RetouchView
     retouchHost Option<sit.Box>
-    filterBubble Option<sit.Button>
     infoBubble Option<sit.Button>
     libraryActions cells.Map<String, sit.SimpleAction>
     libraryPrepared bool
@@ -433,10 +432,6 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     fn RetouchHost(self) Option<sit.Box> { cells.Read(self.cell, fn(data photosAppData) Option<sit.Box> { data.retouchHost }) }
 
     fn SetRetouchHost(self, value Option<sit.Box>) void { self.cell.Edit(fn(&data photosAppData) void capture(value) { data.retouchHost = value }) }
-
-    fn FilterBubble(self) Option<sit.Button> { cells.Read(self.cell, fn(data photosAppData) Option<sit.Button> { data.filterBubble }) }
-
-    fn SetFilterBubble(self, value Option<sit.Button>) void { self.cell.Edit(fn(&data photosAppData) void capture(value) { data.filterBubble = value }) }
 
     fn InfoBubble(self) Option<sit.Button> { cells.Read(self.cell, fn(data photosAppData) Option<sit.Button> { data.infoBubble }) }
 
@@ -925,7 +920,6 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.SetCompareView(NoCompareView())
         self.SetRetouchView(NoRetouchView())
         self.SetRetouchHost(.None)
-        self.SetFilterBubble(.None)
         self.SetInfoBubble(.None)
         self.SetSidebarBubble(.None)
         self.SetSearchBubble(.None)
@@ -1581,14 +1575,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.SetSidebarBubble(.Some(self.MainWindow().base().AddBubbleIcon("sidebar-show-symbolic", i18n.TrIn("singularity-photos", "Toggle Sidebar (F9)"), fn() void capture($owner2) {
             owner2.base().Native.ActivateAction("toggle-sidebar", .None)
         })))
+        self.SetFilterBar(NewLibraryFilterBar(self.Filter(), self.Catalog()))
+        self.FilterBar().base().Attach(self.MainWindow().base())
         const owner3 = self.Clone()
         self.SetSearchBubble(.Some(self.MainWindow().base().AddBubbleSearch(i18n.TrIn("singularity-photos", "Search Photos"), fn(q String) void capture($owner3) {
             owner3.SetSearchQuery(cells.Strip(q))
             owner3.LoadPhotos()
-        })))
-        const owner4 = self.Clone()
-        self.SetFilterBubble(.Some(self.MainWindow().base().AddBubbleIcon("view-sort-ascending-symbolic", i18n.TrIn("singularity-photos", "Filter and Sort (Ctrl+L)"), fn() void capture($owner4) {
-            owner4.ToggleFilterBar()
         })))
         const owner5 = self.Clone()
         self.SetInfoBubble(.Some(self.MainWindow().base().AddBubbleIcon("dialog-information-symbolic", i18n.TrIn("singularity-photos", "Info (Ctrl+Alt+I)"), fn() void capture($owner5) {
@@ -1609,6 +1601,10 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         for b in self.ViewerBubbles().Items() {
             b.SetVisible(false)
         }
+        for zoom in self.ZoomBubbles().Items() {
+            zoom.SetVisible(false)
+        }
+        values.Must(self.InfoBubble()).SetVisible(false)
         const cancelling = self.Clone()
         self.EditBubbles().Add(self.MainWindow().base().AddBubbleAction(i18n.TrIn("singularity-photos", "Cancel"), fn() void capture($cancelling) {
             if !cancelling.EditView().IsNull() {
@@ -1733,14 +1729,18 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         if !self.ImportBubble().IsNone() {
             values.Must(self.ImportBubble()).SetVisible(!inViewer)
         }
-        if !self.FilterBubble().IsNone() {
-            values.Must(self.FilterBubble()).SetVisible(!inViewer)
+        if !self.InfoBubble().IsNone() {
+            values.Must(self.InfoBubble()).SetVisible(inViewer)
         }
         if !self.FilterRevealer().IsNone() {
             values.Must(self.FilterRevealer()).SetVisible(!inViewer && values.Must(self.FilterRevealer()).GetRevealChild())
         }
+        const reading = inViewer && self.EditView().IsNull() && self.RetouchView().IsNull()
         for b in self.ViewerBubbles().Items() {
-            b.SetVisible(inViewer && self.EditView().IsNull() && self.RetouchView().IsNull())
+            b.SetVisible(reading)
+        }
+        for zoom in self.ZoomBubbles().Items() {
+            zoom.SetVisible(reading)
         }
         if !self.Online().IsNull() {
             self.Online().ApplyViewerOpen(inViewer)
@@ -3096,9 +3096,6 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         for b in self.EditBubbles().Items() {
             b.SetVisible(false)
         }
-        for b2 in self.ZoomBubbles().Items() {
-            b2.SetVisible(true)
-        }
         for b3 in self.ViewerBubbles().Items() {
             b3.SetVisible(!self.FullViewer().IsNone() && values.Must(self.FullViewer()).GetVisible())
         }
@@ -3710,7 +3707,6 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn SetupLibraryPanels(self) void {
-        self.SetFilterBar(NewLibraryFilterBar(self.Filter(), self.Catalog()))
         const owner = self.Clone()
         discard self.FilterBar().OnChanged(fn() void capture($owner) {
             owner.SetStateString("library-sort", owner.Filter().SortKey())
@@ -3719,10 +3715,11 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         })
         self.SetFilterRevealer(.Some(sit.NewRevealer()))
         values.Must(self.FilterRevealer()).SetTransitionType(sit.RevealerTransitionType.SlideDown)
-        values.Must(self.FilterRevealer()).SetChild(self.FilterBar().base())
-        sinty.ApplyBubbleInset(self.FilterBar().base(), 52, 0)
+        values.Must(self.FilterRevealer()).SetChild(self.FilterBar().base().Root)
+        sinty.ApplyBubbleInset(self.FilterBar().base().Root, 52, 0)
+        self.buildViewContext(self.FilterBar().ViewContext())
         self.MainWindow().SearchHost().Append(values.Must(self.FilterRevealer()))
-        values.Must(self.FilterRevealer()).SetRevealChild(self.StateBool("show-filter-bar", false))
+        values.Must(self.FilterRevealer()).SetRevealChild(true)
         values.Must(self.FilterRevealer()).SetVisible(values.Must(self.FilterRevealer()).GetRevealChild())
         const owner2 = self.Clone()
         discard values.Must(self.FilterRevealer()).OnNotify("child-revealed", fn() void capture($owner2) {
@@ -3732,6 +3729,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         })
         const owner3 = self.Clone()
         discard values.Must(self.FilterRevealer()).OnNotify("visible", fn() void capture($owner3) {
+            owner3.FilterBar().base().Tabs().Root.SetVisible(values.Must(owner3.FilterRevealer()).GetVisible())
             owner3.SyncGridInset()
         })
         const owner4 = self.Clone()
@@ -4014,18 +4012,24 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         }
     }
 
-    fn ToggleFilterBar(self) void {
+    fn ShowFilters(self) void {
         if self.FilterRevealer().IsNone() return
-        const show = !values.Must(self.FilterRevealer()).GetRevealChild()
-        if show {
-            values.Must(self.FilterRevealer()).SetVisible(true)
-        }
-        values.Must(self.FilterRevealer()).SetRevealChild(show)
-        self.SetStateBool("show-filter-bar", values.Must(self.FilterRevealer()).GetRevealChild())
-        if values.Must(self.FilterRevealer()).GetRevealChild() {
-            self.FilterBar().RefreshValues()
-            self.FilterBar().FocusText()
-        }
+        self.FilterBar().RefreshValues()
+        self.FilterBar().FocusText()
+    }
+
+    fn buildViewContext(self, shown sinty.RibbonContext) void {
+        discard shown.AddSeparator()
+        const smaller = shown.AddButton("zoom-out-symbolic", i18n.TrIn("singularity-photos", "Zoom out"), i18n.TrIn("singularity-photos", "Zoom out"), "", .None)
+        const shrinking = self.Clone()
+        smaller.Item.OnActivated(fn() void capture($shrinking) { shrinking.AdjustZoom(-20) })
+        const larger = shown.AddButton("zoom-in-symbolic", i18n.TrIn("singularity-photos", "Zoom in"), i18n.TrIn("singularity-photos", "Zoom in"), "", .None)
+        const growing = self.Clone()
+        larger.Item.OnActivated(fn() void capture($growing) { growing.AdjustZoom(20) })
+        discard shown.AddSeparator()
+        const details = shown.AddButton("dialog-information-symbolic", i18n.TrIn("singularity-photos", "Info"), i18n.TrIn("singularity-photos", "Info (Ctrl+Alt+I)"), "", .None)
+        const informing = self.Clone()
+        details.Item.OnActivated(fn() void capture($informing) { informing.ToggleInfoPanel() })
     }
 
     fn ToggleInfoPanel(self) void {
@@ -4239,7 +4243,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         }), "")
         const owner3 = self.Clone()
         discard self.LibAction("filter-bar", NewBubbleAction(fn() void capture($owner3) {
-            owner3.ToggleFilterBar()
+            owner3.ShowFilters()
         }), "")
         const owner4 = self.Clone()
         discard self.LibAction("info-panel", NewBubbleAction(fn() void capture($owner4) {
@@ -4518,9 +4522,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 if !owner30.FilterBar().IsNull() {
                     owner30.FilterBar().RefreshValues()
                     owner30.FilterBar().Sync()
-                    if !values.Must(owner30.FilterRevealer()).GetRevealChild() {
-                        owner30.ToggleFilterBar()
-                    }
+                    owner30.FilterBar().base().SetActiveContext("filter")
                 }
                 owner30.ActivateView("library")
             }))
@@ -4899,9 +4901,6 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             values.Must(self.FilterRevealer()).SetVisible(values.Must(self.FilterRevealer()).GetRevealChild())
         }
         self.UpdateBubblesForViewer(false)
-        if !self.InfoBubble().IsNone() {
-            values.Must(self.InfoBubble()).SetVisible(true)
-        }
         self.RefreshViewKeepSelection()
     }
 
@@ -4955,9 +4954,6 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.SetRetouchHost(.None)
         for b in self.EditBubbles().Items() {
             b.SetVisible(false)
-        }
-        for b2 in self.ZoomBubbles().Items() {
-            b2.SetVisible(true)
         }
         self.MainWindow().base().SetSidebarVisible(self.SidebarBeforeEdit())
         self.MainWindow().AllowSide(true)
@@ -5089,7 +5085,6 @@ fn photosAppFields() photosAppData {
         compareView = NoCompareView()
         retouchView = NoRetouchView()
         retouchHost = .None
-        filterBubble = .None
         infoBubble = .None
         libraryActions = cells.TextMap<sit.SimpleAction>(fn(value sit.SimpleAction) sit.SimpleAction { value })
         libraryPrepared = false

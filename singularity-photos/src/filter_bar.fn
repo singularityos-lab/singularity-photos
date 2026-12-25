@@ -11,16 +11,16 @@ import std.text as strings
 import texts
 
 struct libraryFilterBarData {
-    ratingDd Option<sinty.ChoiceButton>
-    flagDd Option<sinty.ChoiceButton>
-    kindDd Option<sinty.ChoiceButton>
-    editedDd Option<sinty.ChoiceButton>
-    cameraDd Option<sinty.ChoiceButton>
-    lensDd Option<sinty.ChoiceButton>
-    yearDd Option<sinty.ChoiceButton>
-    keywordDd Option<sinty.ChoiceButton>
-    sortDd Option<sinty.ChoiceButton>
-    orderBtn Option<sit.ToggleButton>
+    ratingDd Option<sinty.RibbonSelector>
+    flagDd Option<sinty.RibbonSelector>
+    kindDd Option<sinty.RibbonSelector>
+    editedDd Option<sinty.RibbonSelector>
+    cameraDd Option<sinty.RibbonSelector>
+    lensDd Option<sinty.RibbonSelector>
+    yearDd Option<sinty.RibbonSelector>
+    keywordDd Option<sinty.RibbonSelector>
+    sortDd Option<sinty.RibbonSelector>
+    orderBtn Option<sinty.RibbonToggle>
     labelButtons cells.Map<String, sit.ToggleButton>
     cameras cells.List<String>
     lenses cells.List<String>
@@ -33,7 +33,7 @@ struct libraryFilterBarData {
 }
 
 struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
-    native Option<sit.Box>
+    native Option<sinty.ContextRibbon>
     cell cells.Cell<libraryFilterBarData>
 
     fn Clone(self) LibraryFilterBar { LibraryFilterBar { native = self.native cell = self.cell.Clone() } }
@@ -44,47 +44,47 @@ struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn base(self) sit.Box { values.Must(self.native) }
+    fn base(self) sinty.ContextRibbon { values.Must(self.native) }
 
-    fn RatingDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.ratingDd) }) }
+    fn RatingDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.ratingDd) }) }
 
-    fn SetRatingDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.ratingDd = .Some(value) }) }
+    fn SetRatingDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.ratingDd = .Some(value) }) }
 
-    fn FlagDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.flagDd) }) }
+    fn FlagDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.flagDd) }) }
 
-    fn SetFlagDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.flagDd = .Some(value) }) }
+    fn SetFlagDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.flagDd = .Some(value) }) }
 
-    fn KindDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.kindDd) }) }
+    fn KindDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.kindDd) }) }
 
-    fn SetKindDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.kindDd = .Some(value) }) }
+    fn SetKindDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.kindDd = .Some(value) }) }
 
-    fn EditedDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.editedDd) }) }
+    fn EditedDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.editedDd) }) }
 
-    fn SetEditedDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.editedDd = .Some(value) }) }
+    fn SetEditedDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.editedDd = .Some(value) }) }
 
-    fn CameraDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.cameraDd) }) }
+    fn CameraDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.cameraDd) }) }
 
-    fn SetCameraDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.cameraDd = .Some(value) }) }
+    fn SetCameraDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.cameraDd = .Some(value) }) }
 
-    fn LensDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.lensDd) }) }
+    fn LensDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.lensDd) }) }
 
-    fn SetLensDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.lensDd = .Some(value) }) }
+    fn SetLensDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.lensDd = .Some(value) }) }
 
-    fn YearDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.yearDd) }) }
+    fn YearDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.yearDd) }) }
 
-    fn SetYearDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.yearDd = .Some(value) }) }
+    fn SetYearDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.yearDd = .Some(value) }) }
 
-    fn KeywordDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.keywordDd) }) }
+    fn KeywordDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.keywordDd) }) }
 
-    fn SetKeywordDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.keywordDd = .Some(value) }) }
+    fn SetKeywordDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.keywordDd = .Some(value) }) }
 
-    fn SortDd(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.ChoiceButton { values.Must(data.sortDd) }) }
+    fn SortDd(self) sinty.RibbonSelector { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonSelector { values.Must(data.sortDd) }) }
 
-    fn SetSortDd(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.sortDd = .Some(value) }) }
+    fn SetSortDd(self, value sinty.RibbonSelector) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.sortDd = .Some(value) }) }
 
-    fn OrderBtn(self) sit.ToggleButton { cells.Read(self.cell, fn(data libraryFilterBarData) sit.ToggleButton { values.Must(data.orderBtn) }) }
+    fn OrderBtn(self) sinty.RibbonToggle { cells.Read(self.cell, fn(data libraryFilterBarData) sinty.RibbonToggle { values.Must(data.orderBtn) }) }
 
-    fn SetOrderBtn(self, value sit.ToggleButton) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.orderBtn = .Some(value) }) }
+    fn SetOrderBtn(self, value sinty.RibbonToggle) void { self.cell.Edit(fn(&data libraryFilterBarData) void capture(value) { data.orderBtn = .Some(value) }) }
 
     fn LabelButtons(self) cells.Map<String, sit.ToggleButton> { cells.Read(self.cell, fn(data libraryFilterBarData) cells.Map<String, sit.ToggleButton> { data.labelButtons.Clone() }) }
 
@@ -151,9 +151,9 @@ struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
             rev.Add(ys.At(i))
         }
         self.SetYears(rev.Copy())
-        self.CameraDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Cameras"), self.Cameras()).AsListModel()))
-        self.LensDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Lenses"), self.Lenses()).AsListModel()))
-        self.YearDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Dates"), self.Years()).AsListModel()))
+        fillSelector(self.CameraDd(), LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Cameras"), self.Cameras()))
+        fillSelector(self.LensDd(), LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Lenses"), self.Lenses()))
+        fillSelector(self.YearDd(), LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Dates"), self.Years()))
         const kwNames = cells.Texts()
         var ids = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
         const all = cells.NewList<i64>(fn(value i64) i64 { value }, fn(left i64, right i64) bool { left == right })
@@ -168,36 +168,36 @@ struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
             kwNames.Add(values.Replaced(self.Catalog().KeywordPath(id), "|", " / "))
         }
         self.SetKeywordIds(ids.Copy())
-        self.KeywordDd().SetModel(.Some(LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Keywords"), kwNames.Copy()).AsListModel()))
-        self.CameraDd().Button.SetVisible(self.Cameras().Size() > 0)
-        self.LensDd().Button.SetVisible(self.Lenses().Size() > 0)
-        self.KeywordDd().Button.SetVisible(self.KeywordIds().Size() > 0)
-        self.YearDd().Button.SetVisible(self.Years().Size() > 0)
+        fillSelector(self.KeywordDd(), LibraryFilterBarWithAll(i18n.TrIn("singularity-photos", "All Keywords"), kwNames.Copy()))
+        self.CameraDd().Item.Widget.SetVisible(self.Cameras().Size() > 0)
+        self.LensDd().Item.Widget.SetVisible(self.Lenses().Size() > 0)
+        self.KeywordDd().Item.Widget.SetVisible(self.KeywordIds().Size() > 0)
+        self.YearDd().Item.Widget.SetVisible(self.Years().Size() > 0)
         self.SetSyncing(false)
         self.Sync()
     }
 
     fn Sync(self) void {
         self.SetSyncing(true)
-        self.RatingDd().SetSelected(6 if self.Filter().RatingOp() == "==" && self.Filter().Rating() == 0 else values.UintOfI32(numeric.ClampInt(self.Filter().Rating(), 0, 5)))
+        choose(self.RatingDd(), 6 if self.Filter().RatingOp() == "==" && self.Filter().Rating() == 0 else numeric.ClampInt(self.Filter().Rating(), 0, 5))
         for i in range(0, LibraryFilterBarFlagKeys().Size(), 1) {
             if LibraryFilterBarFlagKeys().At(i) == self.Filter().Flag() {
-                self.FlagDd().SetSelected(values.UintOfI32(i))
+                choose(self.FlagDd(), i)
             }
         }
         for i in range(0, LibraryFilterBarKindKeys().Size(), 1) {
             if LibraryFilterBarKindKeys().At(i) == self.Filter().Kind() {
-                self.KindDd().SetSelected(values.UintOfI32(i))
+                choose(self.KindDd(), i)
             }
         }
         for i in range(0, LibraryFilterBarEditedKeys().Size(), 1) {
             if LibraryFilterBarEditedKeys().At(i) == self.Filter().Edited() {
-                self.EditedDd().SetSelected(values.UintOfI32(i))
+                choose(self.EditedDd(), i)
             }
         }
         for i in range(0, LibraryFilterBarSortKeys().Size(), 1) {
             if LibraryFilterBarSortKeys().At(i) == self.Filter().SortKey() {
-                self.SortDd().SetSelected(values.UintOfI32(i))
+                choose(self.SortDd(), i)
             }
         }
         self.OrderBtn().SetActive(self.Filter().Ascending())
@@ -212,21 +212,25 @@ struct LibraryFilterBar implements cells.Handle<LibraryFilterBar> {
             }
             entry.SetActive(on)
         }
-        self.CameraDd().SetSelected(LibraryFilterBarIndexOf(self.Cameras(), self.Filter().Camera()))
-        self.LensDd().SetSelected(LibraryFilterBarIndexOf(self.Lenses(), self.Filter().Lens()))
-        self.YearDd().SetSelected(0 if self.Filter().Year() == 0 else LibraryFilterBarIndexOf(self.Years(), format.I32(self.Filter().Year())))
-        var kw u32 = 0
+        choose(self.CameraDd(), LibraryFilterBarIndexOf(self.Cameras(), self.Filter().Camera()))
+        choose(self.LensDd(), LibraryFilterBarIndexOf(self.Lenses(), self.Filter().Lens()))
+        choose(self.YearDd(), 0 if self.Filter().Year() == 0 else LibraryFilterBarIndexOf(self.Years(), format.I32(self.Filter().Year())))
+        var kw = 0
         for i in range(0, self.KeywordIds().Size(), 1) {
             if self.KeywordIds().At(i) == self.Filter().KeywordId() {
-                kw = values.UintOfI32(i + 1)
+                kw = i + 1
             }
         }
-        self.KeywordDd().SetSelected(kw)
+        choose(self.KeywordDd(), kw)
         self.SetSyncing(false)
     }
 
+    /// Returns the ribbon context with the order and size of the photos.
+    fn ViewContext(self) sinty.RibbonContext { values.Must(self.base().Context("view")) }
+
     fn FocusText(self) void {
-        discard self.RatingDd().Button.GrabFocus()
+        self.base().SetActiveContext("filter")
+        discard self.RatingDd().Item.Widget.GrabFocus()
     }
 }
 
@@ -257,58 +261,47 @@ fn libraryFilterBarFields() libraryFilterBarData {
     }
 }
 
+fn fillSelector(selector sinty.RibbonSelector, names cells.List<String>) void {
+    selector.ClearOptions()
+    for i in range(0, names.Size(), 1) {
+        selector.AddOption(format.I32(i), names.At(i))
+    }
+}
+
+fn choose(selector sinty.RibbonSelector, index i32) void { selector.SetSelected(format.I32(index)) }
+
 fn freshLibraryFilterBar() LibraryFilterBar {
-    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
-    LibraryFilterBar { native = .Some(base) cell = cells.NewCell(libraryFilterBarFields()) }
+    LibraryFilterBar { native = .Some(sinty.NewContextRibbon("")) cell = cells.NewCell(libraryFilterBarFields()) }
 }
 
 fn NewLibraryFilterBar(filter LibraryFilter, catalog Catalog) LibraryFilterBar {
     const made = freshLibraryFilterBar()
     made.SetFilter(filter.Clone())
     made.SetCatalog(catalog.Clone())
-    made.base().SetOrientation(sit.Orientation.Vertical)
-    made.base().SetSpacing(6)
-    made.base().AddCssClass("photos-filter-bar")
-    const strip = sinty.NewControlStrip(6, 6)
-    made.base().Append(strip.Box)
-    const row1 = sit.NewBox(sit.Orientation.Horizontal, 6)
-    const filtersScroll = sit.NewScrolledWindow()
-    const policy = filtersScroll.GetPolicy()
-    filtersScroll.SetPolicy(sit.PolicyType.Automatic, policy.VscrollbarPolicy)
-    const policy2 = filtersScroll.GetPolicy()
-    filtersScroll.SetPolicy(policy2.HscrollbarPolicy, sit.PolicyType.Never)
-    filtersScroll.SetPropagateNaturalHeight(true)
-    filtersScroll.SetHexpand(true)
-    filtersScroll.SetChild(row1)
-    strip.Box.Append(filtersScroll)
-    const row2 = row1
-    made.SetRatingDd(StringDropdown(cells.TextsOf([i18n.TrIn("singularity-photos", "Any Rating"), "★ " + i18n.TrIn("singularity-photos", "or more"), "★★ " + i18n.TrIn("singularity-photos", "or more"), "★★★ " + i18n.TrIn("singularity-photos", "or more"), "★★★★ " + i18n.TrIn("singularity-photos", "or more"), "★★★★★", i18n.TrIn("singularity-photos", "Unrated")]), 0))
-    made.RatingDd().Button.SetTooltipText(i18n.TrIn("singularity-photos", "Rating"))
-    const owner = made.Clone()
-    const filter2 = filter.Clone()
-    discard made.RatingDd().Button.OnNotify("selected", fn() void capture($owner, $filter2) {
-        if owner.Syncing() return
-        const s = owner.RatingDd().Selected()
+    const filters = made.base().AddContext("filter", i18n.TrIn("singularity-photos", "Filter"), "edit-find-symbolic")
+    const shown = made.base().AddContext("view", i18n.TrIn("singularity-photos", "View"), "view-reveal-symbolic")
+    made.SetRatingDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Rating"), 11, ""))
+    fillSelector(made.RatingDd(), cells.TextsOf([i18n.TrIn("singularity-photos", "Any Rating"), "★ " + i18n.TrIn("singularity-photos", "or more"), "★★ " + i18n.TrIn("singularity-photos", "or more"), "★★★ " + i18n.TrIn("singularity-photos", "or more"), "★★★★ " + i18n.TrIn("singularity-photos", "or more"), "★★★★★", i18n.TrIn("singularity-photos", "Unrated")]))
+    const rated = made.Clone()
+    made.RatingDd().OnChanged(fn(id String) void capture($rated) {
+        const s = numeric.ParseInt(id)
         if s == 6 {
-            owner.Filter().SetRating(0)
-            owner.Filter().SetRatingOp("==")
+            rated.Filter().SetRating(0)
+            rated.Filter().SetRatingOp("==")
         } else {
-            owner.Filter().SetRating(values.IntOfU32(s))
-            owner.Filter().SetRatingOp("==" if s == 5 else ">=")
+            rated.Filter().SetRating(s)
+            rated.Filter().SetRatingOp("==" if s == 5 else ">=")
         }
-        owner.EmitChanged()
+        rated.EmitChanged()
     })
-    row1.Append(made.RatingDd().AsWidget())
-    made.SetFlagDd(StringDropdown(cells.TextsOf([i18n.TrIn("singularity-photos", "Any Flag"), i18n.TrIn("singularity-photos", "Picked"), i18n.TrIn("singularity-photos", "Not Rejected"), i18n.TrIn("singularity-photos", "Unflagged"), i18n.TrIn("singularity-photos", "Rejected")]), 0))
-    made.FlagDd().Button.SetTooltipText(i18n.TrIn("singularity-photos", "Flag"))
-    const owner2 = made.Clone()
-    const filter3 = filter.Clone()
-    discard made.FlagDd().Button.OnNotify("selected", fn() void capture($owner2, $filter3) {
-        if owner2.Syncing() return
-        owner2.Filter().SetFlag(LibraryFilterBarFlagKeys().At(values.IntOfU32(owner2.FlagDd().Selected())))
-        owner2.EmitChanged()
+    made.SetFlagDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Flag"), 11, ""))
+    fillSelector(made.FlagDd(), cells.TextsOf([i18n.TrIn("singularity-photos", "Any Flag"), i18n.TrIn("singularity-photos", "Picked"), i18n.TrIn("singularity-photos", "Not Rejected"), i18n.TrIn("singularity-photos", "Unflagged"), i18n.TrIn("singularity-photos", "Rejected")]))
+    const flagged = made.Clone()
+    made.FlagDd().OnChanged(fn(id String) void capture($flagged) {
+        const s = numeric.ParseInt(id)
+        flagged.Filter().SetFlag(LibraryFilterBarFlagKeys().At(s))
+        flagged.EmitChanged()
     })
-    row1.Append(made.FlagDd().AsWidget())
     const labels = sit.NewBox(sit.Orientation.Horizontal, 4)
     labels.SetValign(sit.Align.Center)
     labels.SetTooltipText(i18n.TrIn("singularity-photos", "Color Label"))
@@ -317,101 +310,84 @@ fn NewLibraryFilterBar(filter LibraryFilter, catalog Catalog) LibraryFilterBar {
         b.AddCssClass("photos-label-dot")
         b.AddCssClass("photos-label-" + l)
         b.SetTooltipText(ColorLabelTitle(l))
-        const owner3 = made.Clone()
-        discard b.OnToggled(fn() void capture($owner3) {
-            if owner3.Syncing() return
-            owner3.UpdateLabels()
+        const labelled = made.Clone()
+        discard b.OnToggled(fn() void capture($labelled) {
+            if labelled.Syncing() return
+            labelled.UpdateLabels()
         })
         made.LabelButtons().Set(strings.Copy(l), b)
         labels.Append(b)
     }
-    row1.Append(labels)
-    made.SetKindDd(StringDropdown(cells.TextsOf([i18n.TrIn("singularity-photos", "All Kinds"), i18n.TrIn("singularity-photos", "Photos"), i18n.TrIn("singularity-photos", "RAW"), i18n.TrIn("singularity-photos", "Videos"), i18n.TrIn("singularity-photos", "Virtual Copies")]), 0))
-    const owner3 = made.Clone()
-    const filter4 = filter.Clone()
-    discard made.KindDd().Button.OnNotify("selected", fn() void capture($owner3, $filter4) {
-        if owner3.Syncing() return
-        owner3.Filter().SetKind(LibraryFilterBarKindKeys().At(values.IntOfU32(owner3.KindDd().Selected())))
-        owner3.EmitChanged()
+    discard filters.AddWidget(labels, "", "")
+    discard filters.AddSeparator()
+    made.SetKindDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Kind"), 10, ""))
+    fillSelector(made.KindDd(), cells.TextsOf([i18n.TrIn("singularity-photos", "All Kinds"), i18n.TrIn("singularity-photos", "Photos"), i18n.TrIn("singularity-photos", "RAW"), i18n.TrIn("singularity-photos", "Videos"), i18n.TrIn("singularity-photos", "Virtual Copies")]))
+    const kinds = made.Clone()
+    made.KindDd().OnChanged(fn(id String) void capture($kinds) {
+        const s = numeric.ParseInt(id)
+        kinds.Filter().SetKind(LibraryFilterBarKindKeys().At(s))
+        kinds.EmitChanged()
     })
-    row2.Append(made.KindDd().AsWidget())
-    made.SetEditedDd(StringDropdown(cells.TextsOf([i18n.TrIn("singularity-photos", "Edited or Not"), i18n.TrIn("singularity-photos", "Edited"), i18n.TrIn("singularity-photos", "Unedited")]), 0))
-    const owner4 = made.Clone()
-    const filter5 = filter.Clone()
-    discard made.EditedDd().Button.OnNotify("selected", fn() void capture($owner4, $filter5) {
-        if owner4.Syncing() return
-        owner4.Filter().SetEdited(LibraryFilterBarEditedKeys().At(values.IntOfU32(owner4.EditedDd().Selected())))
-        owner4.EmitChanged()
+    made.SetEditedDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Edits"), 11, ""))
+    fillSelector(made.EditedDd(), cells.TextsOf([i18n.TrIn("singularity-photos", "Edited or Not"), i18n.TrIn("singularity-photos", "Edited"), i18n.TrIn("singularity-photos", "Unedited")]))
+    const edits = made.Clone()
+    made.EditedDd().OnChanged(fn(id String) void capture($edits) {
+        const s = numeric.ParseInt(id)
+        edits.Filter().SetEdited(LibraryFilterBarEditedKeys().At(s))
+        edits.EmitChanged()
     })
-    row2.Append(made.EditedDd().AsWidget())
-    made.SetYearDd(sinty.NewChoiceButtonFromStrings(texts.NewList()))
-    const owner5 = made.Clone()
-    const filter6 = filter.Clone()
-    discard made.YearDd().Button.OnNotify("selected", fn() void capture($owner5, $filter6) {
-        if owner5.Syncing() return
-        owner5.Filter().SetYear(0 if owner5.YearDd().Selected() == 0 || owner5.YearDd().Selected() > values.UintOfI32(owner5.Years().Size()) else numeric.ParseInt(owner5.Years().At(values.IntOfU32(values.SubU32(owner5.YearDd().Selected(), 1)))))
-        owner5.EmitChanged()
+    made.SetYearDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Date"), 8, ""))
+    const dated = made.Clone()
+    made.YearDd().OnChanged(fn(id String) void capture($dated) {
+        const s = numeric.ParseInt(id)
+        dated.Filter().SetYear(0 if s == 0 || s > dated.Years().Size() else numeric.ParseInt(dated.Years().At(s - 1)))
+        dated.EmitChanged()
     })
-    row2.Append(made.YearDd().AsWidget())
-    made.SetCameraDd(sinty.NewChoiceButtonFromStrings(texts.NewList()))
-    const owner6 = made.Clone()
-    const filter7 = filter.Clone()
-    discard made.CameraDd().Button.OnNotify("selected", fn() void capture($owner6, $filter7) {
-        if owner6.Syncing() return
-        owner6.Filter().SetCamera("" if owner6.CameraDd().Selected() == 0 || owner6.CameraDd().Selected() > values.UintOfI32(owner6.Cameras().Size()) else owner6.Cameras().At(values.IntOfU32(values.SubU32(owner6.CameraDd().Selected(), 1))))
-        owner6.EmitChanged()
+    made.SetCameraDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Camera"), 11, ""))
+    const shot = made.Clone()
+    made.CameraDd().OnChanged(fn(id String) void capture($shot) {
+        const s = numeric.ParseInt(id)
+        shot.Filter().SetCamera("" if s == 0 || s > shot.Cameras().Size() else shot.Cameras().At(s - 1))
+        shot.EmitChanged()
     })
-    row2.Append(made.CameraDd().AsWidget())
-    made.SetLensDd(sinty.NewChoiceButtonFromStrings(texts.NewList()))
-    const owner7 = made.Clone()
-    const filter8 = filter.Clone()
-    discard made.LensDd().Button.OnNotify("selected", fn() void capture($owner7, $filter8) {
-        if owner7.Syncing() return
-        owner7.Filter().SetLens("" if owner7.LensDd().Selected() == 0 || owner7.LensDd().Selected() > values.UintOfI32(owner7.Lenses().Size()) else owner7.Lenses().At(values.IntOfU32(values.SubU32(owner7.LensDd().Selected(), 1))))
-        owner7.EmitChanged()
+    made.SetLensDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Lens"), 10, ""))
+    const lensed = made.Clone()
+    made.LensDd().OnChanged(fn(id String) void capture($lensed) {
+        const s = numeric.ParseInt(id)
+        lensed.Filter().SetLens("" if s == 0 || s > lensed.Lenses().Size() else lensed.Lenses().At(s - 1))
+        lensed.EmitChanged()
     })
-    row2.Append(made.LensDd().AsWidget())
-    made.SetKeywordDd(sinty.NewChoiceButtonFromStrings(texts.NewList()))
-    const owner8 = made.Clone()
-    const filter9 = filter.Clone()
-    discard made.KeywordDd().Button.OnNotify("selected", fn() void capture($owner8, $filter9) {
-        if owner8.Syncing() return
-        owner8.Filter().SetKeywordId(0 if owner8.KeywordDd().Selected() == 0 || owner8.KeywordDd().Selected() > values.UintOfI32(owner8.KeywordIds().Size()) else owner8.KeywordIds().At(values.IntOfU32(values.SubU32(owner8.KeywordDd().Selected(), 1))))
-        owner8.EmitChanged()
+    made.SetKeywordDd(filters.AddSelector(i18n.TrIn("singularity-photos", "Keyword"), 12, ""))
+    const tagged = made.Clone()
+    made.KeywordDd().OnChanged(fn(id String) void capture($tagged) {
+        const s = numeric.ParseInt(id)
+        tagged.Filter().SetKeywordId(0 if s == 0 || s > tagged.KeywordIds().Size() else tagged.KeywordIds().At(s - 1))
+        tagged.EmitChanged()
     })
-    row2.Append(made.KeywordDd().AsWidget())
-    made.SetSortDd(StringDropdown(cells.TextsOf([i18n.TrIn("singularity-photos", "Capture Time"), i18n.TrIn("singularity-photos", "Added"), i18n.TrIn("singularity-photos", "File Name"), i18n.TrIn("singularity-photos", "Rating")]), 0))
-    made.SortDd().Button.SetTooltipText(i18n.TrIn("singularity-photos", "Sort"))
-    const owner9 = made.Clone()
-    const filter10 = filter.Clone()
-    discard made.SortDd().Button.OnNotify("selected", fn() void capture($owner9, $filter10) {
-        if owner9.Syncing() return
-        owner9.Filter().SetSortKey(LibraryFilterBarSortKeys().At(values.IntOfU32(owner9.SortDd().Selected())))
-        owner9.EmitChanged()
+    discard filters.AddSeparator()
+    const reset = filters.AddButton("edit-clear-symbolic", i18n.TrIn("singularity-photos", "Clear"), i18n.TrIn("singularity-photos", "Clear All Filters"), "", .None)
+    const cleared = made.Clone()
+    reset.Item.OnActivated(fn() void capture($cleared) {
+        cleared.Filter().ResetAttributes()
+        cleared.Sync()
+        cleared.EmitChanged()
     })
-    strip.Box.Append(made.SortDd().AsWidget())
-    made.SetOrderBtn(sit.NewToggleButton())
-    made.OrderBtn().SetIconName("view-sort-ascending-symbolic")
-    made.OrderBtn().SetTooltipText(i18n.TrIn("singularity-photos", "Ascending Order"))
-    made.OrderBtn().AddCssClass("flat")
-    const owner10 = made.Clone()
-    const filter11 = filter.Clone()
-    discard made.OrderBtn().OnToggled(fn() void capture($owner10, $filter11) {
-        if owner10.Syncing() return
-        owner10.Filter().SetAscending(owner10.OrderBtn().GetActive())
-        owner10.EmitChanged()
+    made.SetSortDd(shown.AddSelector(i18n.TrIn("singularity-photos", "Sort"), 12, ""))
+    fillSelector(made.SortDd(), cells.TextsOf([i18n.TrIn("singularity-photos", "Capture Time"), i18n.TrIn("singularity-photos", "Added"), i18n.TrIn("singularity-photos", "File Name"), i18n.TrIn("singularity-photos", "Rating")]))
+    const sorted = made.Clone()
+    made.SortDd().OnChanged(fn(id String) void capture($sorted) {
+        const s = numeric.ParseInt(id)
+        sorted.Filter().SetSortKey(LibraryFilterBarSortKeys().At(s))
+        sorted.EmitChanged()
     })
-    strip.Box.Append(made.OrderBtn())
-    const reset = strip.AddTextButton(i18n.TrIn("singularity-photos", "Clear"), i18n.TrIn("singularity-photos", "Clear All Filters"))
-    const filter12 = filter.Clone()
-    const owner11 = made.Clone()
-    discard reset.OnClicked(fn() void capture($filter12, $owner11) {
-        owner11.Filter().ResetAttributes()
-        owner11.Sync()
-        owner11.EmitChanged()
+    made.SetOrderBtn(shown.AddToggle("view-sort-ascending-symbolic", i18n.TrIn("singularity-photos", "Ascending Order"), i18n.TrIn("singularity-photos", "Ascending Order"), "", .None))
+    const ordered = made.Clone()
+    made.OrderBtn().OnToggled(fn(active bool) void capture($ordered) {
+        if ordered.Syncing() return
+        ordered.Filter().SetAscending(active)
+        ordered.EmitChanged()
     })
     made.RefreshValues()
-    made.Sync()
     made
 }
 
@@ -435,18 +411,18 @@ var libraryFilterBarSortKeysKept cells.List<String> = cells.TextsOf(["captured",
 
 fn LibraryFilterBarSortKeys() cells.List<String> { libraryFilterBarSortKeysKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
 
-fn LibraryFilterBarWithAll(all String, valuesValue cells.List<String>) sit.StringList {
-    const list = sit.NewStringList([])
-    list.Append(all)
-    for v in valuesValue.Items() {
-        list.Append(v)
+fn LibraryFilterBarWithAll(all String, found cells.List<String>) cells.List<String> {
+    const list = cells.Texts()
+    list.Add(strings.Copy(all))
+    for v in found.Items() {
+        list.Add(strings.Copy(v))
     }
-    return list
+    list
 }
 
-fn LibraryFilterBarIndexOf(arr cells.List<String>, v String) u32 {
+fn LibraryFilterBarIndexOf(arr cells.List<String>, v String) i32 {
     for i in range(0, arr.Size(), 1) {
-        if arr.At(i) == v return values.UintOfI32(i + 1)
+        if arr.At(i) == v return i + 1
     }
     return 0
 }
