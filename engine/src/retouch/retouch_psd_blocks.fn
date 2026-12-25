@@ -159,8 +159,8 @@ struct levelStep {
         var x = num.NewNumbers()
         var y = num.NewNumbers()
         var i = 0
-        while i <= 16 {
-            const v = num.Real(i) / 16.0
+        while i <= 64 {
+            const v = num.Real(i) / 64.0
             x.Push(v)
             y.Push(self.OutLow + (self.OutHigh - self.OutLow) * num.Pow(unit((v - self.Low) / num.Max(0.0001, self.High - self.Low)), 1.0 / num.Max(0.1, self.Gamma)))
             i += 1
@@ -227,7 +227,7 @@ fn readCurveBlock(&r psdReader, mapped bool) CurvePoints {
         var i = 0
         while i < 256 {
             const v = r.u8()
-            if i % 15 == 0 {
+            if i % 5 == 0 {
                 x.Push(num.Real(i) / 255.0)
                 y.Push(num.Real(v) / 255.0)
             }
@@ -235,22 +235,11 @@ fn readCurveBlock(&r psdReader, mapped bool) CurvePoints {
         }
     } else {
         const count = r.u16()
-        var last = 0.0
         var i = 0
         while i < count && !r.broken {
-            last = num.Real(r.u16()) / 255.0
-            const at = num.Real(r.u16()) / 255.0
-            if i == 0 && at > 0.0 {
-                x.Push(0.0)
-                y.Push(last)
-            }
-            x.Push(at)
-            y.Push(last)
+            y.Push(num.Real(r.u16()) / 255.0)
+            x.Push(num.Real(r.u16()) / 255.0)
             i += 1
-        }
-        if x.Len() > 0 && x.Last() < 1.0 {
-            x.Push(1.0)
-            y.Push(last)
         }
     }
     var out = NewCurvePoints()

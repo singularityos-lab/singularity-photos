@@ -2840,7 +2840,7 @@ struct RetouchCurveEditor implements cells.Handle<RetouchCurveEditor> {
                 cr.LineTo(w, values.Single(values.Single(h * f64.From(i)) / 4.0))
             }
             cr.Stroke()
-            const lut = drawn.CurveKept().Lut(256)
+            const lut = drawn.CurveKept().SmoothLut(256)
             cr.SetSourceRgba(fg.Red, fg.Green, fg.Blue, 0.9)
             cr.SetLineWidth(2.0)
             for i in range(0, 256, 1) {

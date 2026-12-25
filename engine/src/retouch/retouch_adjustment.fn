@@ -163,7 +163,7 @@ struct RetouchAdjustment {
 
 fn tableOf(a RetouchAdjustment, index i32, wanted bool) num.Floats {
     if !wanted return num.NewFloats(0)
-    a.Curve(index).Lut(4096)
+    a.Curve(index).SmoothLut(4096)
 }
 
 fn writeSortedMap(&out jsons.Writer, map col.Map<f64>) void {
@@ -235,7 +235,7 @@ struct pixelRule {
         }
         if self.Kind == 1 return self.hue(c)
         if self.Kind == 2 {
-            return eachValue(c, k, fn(v f64, k [6]f64) f64 { num.Pow(unit(imaging.LinearToSrgb(imaging.SrgbToLinear(v) * k[0]) + k[1]), 1.0 / k[2]) })
+            return eachValue(c, k, fn(v f64, k [6]f64) f64 { num.Pow(unit(num.Pow(unit(v), 2.2) * k[0] + k[1]), 1.0 / (k[2] * 2.2)) })
         }
         if self.Kind == 3 {
             return eachValue(c, k, fn(v f64, k [6]f64) f64 { unit((v + k[0] - 0.5) * k[1] + 0.5) })
@@ -342,9 +342,9 @@ struct adjustJob {
     fn turn(self, c imaging.Rgba) imaging.Rgba {
         if self.Rule.Kind != 7 return self.Rule.Apply(c)
         imaging.Rgba {
-            R = clampedLookup(self.Red, clampedLookup(self.Master, c.R))
-            G = clampedLookup(self.Green, clampedLookup(self.Master, c.G))
-            B = clampedLookup(self.Blue, clampedLookup(self.Master, c.B))
+            R = clampedLookup(self.Master, clampedLookup(self.Red, c.R))
+            G = clampedLookup(self.Master, clampedLookup(self.Green, c.G))
+            B = clampedLookup(self.Master, clampedLookup(self.Blue, c.B))
             A = c.A
         }
     }

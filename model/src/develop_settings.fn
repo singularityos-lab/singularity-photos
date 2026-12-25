@@ -1,5 +1,7 @@
 package photos.model
 
+import sinty.rasters
+import photos.engine
 import sinty.cells
 import sinty.jsondoc
 import sinty.numeric
@@ -124,6 +126,13 @@ struct CurvePoints implements cells.Handle<CurvePoints> {
             if numeric.Abs(self.Xs().At(i) - o.Xs().At(i)) > 1e-9 || numeric.Abs(self.Ys().At(i) - o.Ys().At(i)) > 1e-9 return false
         }
         return true
+    }
+
+    /// Returns the table of the smoothest curve through the points, the one of an adjustment layer.
+    fn SmoothLut(self, size i32) samples.Singles {
+        var curve = engine.NewCurvePoints()
+        curve.SetPoints(numbersOf(self.Xs()), numbersOf(self.Ys()))
+        rasters.SinglesOf(curve.SmoothLut(size))
     }
 
     fn Lut(self, size i32) samples.Singles {
