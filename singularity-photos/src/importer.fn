@@ -460,7 +460,7 @@ fn PhotoImporterScanSource(source platform.File) cells.List<ImportCandidate> {
 fn PhotoImporterCandidateFor(f IndexedFile) ImportCandidate {
     const c = NewImportCandidate(platform.FileForPath(f.Path()))
     c.SetSize(f.Size())
-    const meta = model.MetadataReaderRead(c.File())
+    const meta = model.MetadataReaderReadApart(c.File())
     const taken = meta.DateTaken()
     if !taken.IsNull() {
         c.SetCaptured(taken.Clone())

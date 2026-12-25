@@ -439,7 +439,7 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
         fibers.Start(fn() void capture($source2, serial, $owner) {
             const found = PhotoImporterScanSource(source2)
             for cand in found.Items() {
-                cand.SetHash(cells.Or(CatalogFileHash(cells.OrEmpty(cand.File().GetPath())), ""))
+                cand.SetHash(cells.Or(model.FileHashApart(cells.OrEmpty(cand.File().GetPath())), ""))
             }
             if serial != owner.ScanSerial() || !owner.HasDlg() return
             owner.Spinner().SetSpinning(false)
@@ -498,7 +498,7 @@ struct ImportDialog implements cells.Handle<ImportDialog> {
         const path = cand.File().GetPath()
         const path2 = cells.CopyOption(path)
         fibers.Start(fn() void capture($path2, pic) {
-            const background = sinty.EnterBackgroundWork()
+            const background = model.LowerWork(.Some(pic.AsWidget()))
             var tex Option<sit.Texture> = .None
             var failure Option<values.Fault> = .None
             while true {

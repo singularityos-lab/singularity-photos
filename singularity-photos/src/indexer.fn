@@ -1,7 +1,6 @@
 package photos
 
 import photos.model
-import sinty
 import sinty.cells
 import sinty.fibers
 import sinty.numeric
@@ -370,7 +369,7 @@ struct LibraryIndexer implements cells.Handle<LibraryIndexer> {
         const c2 = c.Clone()
         const owner = self.Clone()
         fibers.Start(fn() void capture($scanRoots2, $c2, $owner) {
-            const background = sinty.EnterBackgroundWork()
+            const background = model.LowerWork(.None)
             const files = cells.Handles<IndexedFile>()
             for root in scanRoots2.Items() {
                 LibraryIndexerWalk(root, files, c2, 0)
@@ -490,38 +489,18 @@ fn LibraryIndexerIndexable(name String) bool {
 
 fn LibraryIndexerWalk(folder platform.File, result cells.List<IndexedFile>, cancellable streams.Cancellable, depth i32) void {
     if depth > 32 || !cancellable.IsNull() && cancellable.IsCancelled() return
-    if fibers.CanPause() { fibers.Yield() }
-    var failure Option<values.Fault> = .None
-    while true {
-        const got = platform.EnumerateChildren(folder, true) else fault {
-            failure = .Some(fault)
-            break
+    for entry in model.FolderEntries(cells.OrEmpty(folder.GetPath())).Items() {
+        if !cancellable.IsNull() && cancellable.IsCancelled() return
+        if entry.Folder {
+            LibraryIndexerWalk(platform.FileForPath(entry.Path), result, cancellable, depth + 1)
+            continue
         }
-        const e = got.Clone()
-        var info = platform.NoFileInfo()
-        while true {
-            info = e.NextFile()
-            if !(!info.IsNull()) break
-            const name = info.GetName()
-            if strings.StartsWith(name, ".") continue
-            const child = folder.GetChild(name)
-            if info.GetFileType() == platform.FileKind.Directory {
-                LibraryIndexerWalk(child, result, cancellable, depth + 1)
-            } else {
-                if info.GetFileType() == platform.FileKind.Regular && LibraryIndexerIndexable(name) {
-                    const f = NewIndexedFile()
-                    f.SetPath(cells.Or(child.GetPath(), ""))
-                    f.SetSize(info.GetSize())
-                    const dt = info.GetModificationDateTime()
-                    f.SetMtime(dt.ToUnix() if !dt.IsNull() else 0)
-                    f.SetEdited(model.EditStoreHasEdits(child, ""))
-                    if f.Path() != "" {
-                        result.Add(f.Clone())
-                    }
-                }
-            }
-        }
-        break
+        const f = NewIndexedFile()
+        f.SetPath(strings.Copy(entry.Path))
+        f.SetSize(entry.Size)
+        f.SetMtime(entry.Mtime)
+        f.SetEdited(entry.Edited)
+        result.Add(f.Clone())
     }
 }
 

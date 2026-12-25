@@ -16,12 +16,8 @@ import sit.gio
 import std.format
 import std.text as strings
 
-struct pickHandlerData {
-    run fn(f64, f64, f64, f64, f64) void
-}
-
 struct PickHandler implements cells.Handle<PickHandler> {
-    cell cells.Cell<pickHandlerData>
+    cell cells.Routine<fn(f64, f64, f64, f64, f64) void>
 
     fn Clone(self) PickHandler { PickHandler { cell = self.cell.Clone() } }
 
@@ -31,14 +27,12 @@ struct PickHandler implements cells.Handle<PickHandler> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, nx f64, ny f64, r f64, g f64, b f64) void { self.cell.With(fn(data pickHandlerData) void capture(nx, ny, r, g, b) { runPickHandler(data.run, nx, ny, r, g, b) }) }
+    fn Call(self, nx f64, ny f64, r f64, g f64, b f64) void { self.cell.With(fn(run fn(f64, f64, f64, f64, f64) void) void capture(nx, ny, r, g, b) { run(nx, ny, r, g, b) }) }
 }
 
-fn NoPickHandler() PickHandler { PickHandler { cell = cells.NullCell<pickHandlerData>() } }
+fn NoPickHandler() PickHandler { PickHandler { cell = cells.NullRoutine<fn(f64, f64, f64, f64, f64) void>() } }
 
-fn NewPickHandler($run fn(f64, f64, f64, f64, f64) void) PickHandler { PickHandler { cell = cells.NewCell<pickHandlerData>(pickHandlerData { run = run }) } }
-
-fn runPickHandler(call fn(f64, f64, f64, f64, f64) void, nx f64, ny f64, r f64, g f64, b f64) void { call(nx, ny, r, g, b) }
+fn NewPickHandler($run fn(f64, f64, f64, f64, f64) void) PickHandler { PickHandler { cell = cells.NewRoutine<fn(f64, f64, f64, f64, f64) void>($run) } }
 
 struct weakEditView {
     native Option<sit.Box>
@@ -408,7 +402,7 @@ struct EditView implements cells.Handle<EditView> {
                 return true
             }
         }
-        if !ctrl && !shift && !(!values.Must(self.base().GetRoot()).AsWindow().IsNone() && !values.Must(values.Must(values.Must(self.base().GetRoot()).AsWindow()).GetFocus()).AsEditable().IsNone()) {
+        if !ctrl && !shift && !TypesText(FocusAround(self.base())) {
             if keyval == sit.Keyd() {
                 self.ShowPage("adjust")
                 return true

@@ -1,0 +1,102 @@
+package photos.model
+
+import photos.engine
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.fibercore
+import sinty.fibers
+import sit
+import sit.gio
+
+struct loweredFiber {
+    fiber u64
+    bar Option<sit.WidgetRef>
+}
+
+@threadlocal
+var loweredFibers col.Vec<loweredFiber> = col.NewVec<loweredFiber>()
+
+/// The time in which the long calls of one running work have low priority.
+struct LoweredWork {
+    fiber u64
+
+    /// Gives the long calls that follow their normal priority back.
+    fn Finish(self) void {
+        const fiber = self.fiber
+        loweredFibers.Edit(fn(&held col.Vec<loweredFiber>) void capture(fiber) {
+            var index = held.Len() - 1
+            while index >= 0 {
+                var ours = false
+                held.Visit(index, fn(entry loweredFiber) void capture(fiber, &ours) { ours = entry.fiber == fiber })
+                if ours {
+                    discard held.RemoveAt(index)
+                    return
+                }
+                index -= 1
+            }
+        })
+    }
+}
+
+/// Runs the long calls of the running work at idle priority on their threads until Finish, and at normal priority while
+/// a widget they work for is in view. The interface thread keeps its priority.
+fn LowerWork(bar Option<sit.WidgetRef>) LoweredWork {
+    const fiber = fibercore.Current()
+    loweredFibers.Edit(fn(&held col.Vec<loweredFiber>) void capture(fiber, bar) { held.Push(loweredFiber { fiber = fiber bar = bar }) })
+    LoweredWork { fiber = fiber }
+}
+
+fn backgroundOfWork() Option<sinty.BackgroundWork> {
+    const fiber = fibercore.Current()
+    var lowered = false
+    var bar Option<sit.WidgetRef> = .None
+    loweredFibers.With(fn(held col.Vec<loweredFiber>) void capture(fiber, &lowered, &bar) {
+        held.Each(fn(index i32, entry loweredFiber) void capture(fiber, &lowered, &bar) {
+            if entry.fiber != fiber return
+            lowered = true
+            bar = entry.bar
+        })
+    })
+    if !lowered return .None
+    match bar {
+        Some(widget): .Some(sinty.NewBackgroundWork(widget))
+        None: .Some(sinty.ObserveBackgroundWork())
+    }
+}
+
+/// Runs work that computes for long: on another thread when the caller can pause, else at once.
+fn heavy<T transferable>($work transferable fn() T) T {
+    if !fibers.CanPause() return work()
+    const lowered = backgroundOfWork()
+    const background = lowered else { return fibers.InWorker<T>($work) }
+    fibers.InWorker<T>(fn() T capture($work, $background) {
+        background.Enter()
+        const made = work()
+        background.Finish()
+        made
+    })
+}
+
+fn hashOf(path String) Option<String> {
+    const sum = gio.ChecksumFile(.Sha256, path) else { return .None }
+    .Some(sum)
+}
+
+/// Returns the SHA-256 digest of a file, or nothing when it cannot be read.
+fn FileHash(path String) Option<String> { hashOf(path) }
+
+/// Returns the digest FileHash returns, computed on another thread when the caller can pause.
+fn FileHashApart(path String) Option<String> {
+    const name = path + ""
+    heavy<Option<String>>(fn() Option<String> capture($name) { hashOf(name) })
+}
+
+/// Lists the photos, the videos and the folders inside a folder, without the hidden ones.
+fn FolderEntries(folder String) cells.List<engine.FolderEntry> {
+    const path = folder + ""
+    const found = heavy<col.Vec<engine.FolderEntry>>(fn() col.Vec<engine.FolderEntry> capture($path) { engine.FolderEntries(path) })
+    const made = cells.NewList<engine.FolderEntry>(fn(value engine.FolderEntry) engine.FolderEntry { value.Clone() }, fn(left engine.FolderEntry, right engine.FolderEntry) bool { left.Path == right.Path })
+    found.Each(fn(index i32, entry engine.FolderEntry) void capture(made) { made.Add(entry.Clone()) })
+    made
+}

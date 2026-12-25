@@ -31,7 +31,7 @@ fn favoritePaths() cells.List<String> {
         index += 1
         const file = platform.FileForPath(entry) if text.StartsWith(entry, "/") else platform.FileForUri(entry)
         const path = file.GetPath() else { continue }
-        if values.IsRegularFile(path) { result.Add(path) }
+        if values.IsRegularFile(path) { result.Add(text.Copy(path)) }
     }
     result
 }
@@ -41,14 +41,14 @@ fn wantedLinks() cells.Map<String, String> {
     const wanted = cells.TextTable()
     for path in favoritePaths().Items() {
         const stem = values.BaseName(path)
-        const dot = cells.LastIndexOf(stem, ".", 0)
+        const dot = cells.LastIndexOf(stem, ".")
         var name = text.Copy(stem)
         var number = 2
         while wanted.Has(name) {
             name = numberedName(stem, dot, number)
             number += 1
         }
-        wanted.Set(name, path)
+        wanted.Set(text.Copy(name), text.Copy(path))
     }
     wanted
 }

@@ -1,6 +1,7 @@
 package photos.model
 
 import photos.engine
+import sinty
 import sinty.cells
 import sinty.collections as col
 import sinty.drawing
@@ -11,6 +12,9 @@ import sinty.rasters
 import sinty.samples
 import sinty.values
 import sit
+import std.bytes
+import std.concurrent
+import std.format
 
 /// Returns the colour space all work happens in.
 fn Primaries() rasters.Primaries { rasters.PrimariesOf(engine.WorkingPrimaries()) }
@@ -35,6 +39,33 @@ fn ToProfile(working rasters.FloatImage, target rasters.IccProfile, intent raste
     const profile = target.Profile()
     const how = intent.Intent()
     rasters.FloatImageOf(heavy<imaging.FloatImage>(fn() imaging.FloatImage capture($image, $profile, how) { engine.ToProfile(image, profile, how) }))
+}
+
+@concurrent.Transferable()
+struct surfaceBytes {
+    width i32
+    height i32
+    data numeric.Octets
+}
+
+fn surfaceBytesOf(image imaging.FloatImage) surfaceBytes {
+    surfaceBytes { width = image.Width height = image.Height data = image.ToSurfaceBytes() }
+}
+
+fn pictureOfSurfaceBytes(made surfaceBytes) drawing.Picture { drawing.PictureOfBytes(made.width, made.height, made.data) }
+
+/// Returns an encoded image as a picture to draw.
+fn ToSurface(encoded rasters.FloatImage) drawing.Picture {
+    const image = encoded.Image()
+    pictureOfSurfaceBytes(heavy<surfaceBytes>(fn() surfaceBytes capture($image) { surfaceBytesOf(image) }))
+}
+
+/// Returns a working image reduced to a side and encoded for sRGB, as a picture to draw.
+fn ToSrgbSurface(working rasters.FloatImage, maxSide i32) drawing.Picture {
+    const image = working.Image()
+    pictureOfSurfaceBytes(heavy<surfaceBytes>(fn() surfaceBytes capture($image, maxSide) {
+        surfaceBytesOf(engine.ToSrgbEncoded(image.ScaledToFit(maxSide)))
+    }))
 }
 
 /// Returns the texture that shows an image, in the colours of the display when it has a transform.
@@ -160,12 +191,38 @@ fn SaveWorking(working rasters.FloatImage, target platform.File) Result<bool, va
     fileResult(heavy<Result<void, engine.PhotoError>>(fn() Result<void, engine.PhotoError> capture($image, $path) { engine.SaveWorking(image, path) }))
 }
 
+fn packedPicture(path String, width i32, height i32) Result<own bytes.Bytes, engine.PhotoError> {
+    const image = engine.ScaledPicture(path, width, height) else error { return .Err(error) }
+    const rows = image.Data.ToBytes() else { return .Err(.Failed("cannot load " + path)) }
+    .Ok(sinty.PackScaledImage(sinty.ScaledImageFromPixels(image.Width, image.Height, $rows, values.UlongOfI32(image.Width * 4))))
+}
+
+fn scaledPicture(path String, width i32, height i32) Result<sinty.ScaledImage, engine.PhotoError> {
+    const stamp = sinty.ReadFileStamp(path) else problem { return .Err(.Failed(problem)) }
+    const id = path + "\n" + format.I64(stamp.Seconds) + "." + format.I32(stamp.Micros) + "\n" + format.I64(stamp.Size) + "\n" + format.I32(width) + "x" + format.I32(height)
+    const name = path + ""
+    const packed = sinty.SharedCompute().Call(6, sinty.ComputeKey("photos-scaled", bytes.FromText(id)), fn() own bytes.Bytes capture($name, width, height) {
+        const made = packedPicture(name, width, height) else { return bytes.FromText("") }
+        $made
+    })
+    match sinty.UnpackScaledImage(packed) {
+        Some(image): { return .Ok(image) }
+        None: {}
+    }
+    const again = packedPicture(path, width, height) else error { return .Err(error) }
+    const image = sinty.UnpackScaledImage(again) else { return .Err(.Failed("cannot load " + path)) }
+    .Ok(image)
+}
+
 /// Loads a picture upright, scaled to fit in a box.
 fn Scaled(path String, width i32, height i32) Result<drawing.Picture, values.Fault> {
     const name = path + ""
-    const made = heavy<Result<imaging.FloatImage, engine.PhotoError>>(fn() Result<imaging.FloatImage, engine.PhotoError> capture($name, width, height) { engine.ScaledPicture(name, width, height) })
-    const image = imageResult(made) else fault { return .Err(fault) }
-    .Ok(drawing.PictureOfRows(image.Width(), image.Height(), 4, image.ToRgba8(false)))
+    const made = heavy<Result<sinty.ScaledImage, engine.PhotoError>>(fn() Result<sinty.ScaledImage, engine.PhotoError> capture($name, width, height) { scaledPicture(name, width, height) })
+    const image = made else error { return .Err(FaultOf(error)) }
+    const texture = sinty.ScaledImageTexture(image) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem.Message)) }
+    const picture = drawing.PictureOfTexture(texture)
+    sit.ReleasePaintable(texture)
+    .Ok(picture)
 }
 
 fn CompressionNone() i32 { 0 }

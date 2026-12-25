@@ -2243,12 +2243,8 @@ fn NewHistoryPanel(host EditView) HistoryPanel {
     made
 }
 
-struct groupsCallbackData {
-    run fn(cells.List<String>, String) void
-}
-
 struct GroupsCallback implements cells.Handle<GroupsCallback> {
-    cell cells.Cell<groupsCallbackData>
+    cell cells.Routine<fn(cells.List<String>, String) void>
 
     fn Clone(self) GroupsCallback { GroupsCallback { cell = self.cell.Clone() } }
 
@@ -2258,14 +2254,12 @@ struct GroupsCallback implements cells.Handle<GroupsCallback> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, groups cells.List<String>, name String) void { self.cell.With(fn(data groupsCallbackData) void capture(groups, name) { runGroupsCallback(data.run, groups, name) }) }
+    fn Call(self, groups cells.List<String>, name String) void { self.cell.With(fn(run fn(cells.List<String>, String) void) void capture(groups, name) { run(groups, name) }) }
 }
 
-fn NoGroupsCallback() GroupsCallback { GroupsCallback { cell = cells.NullCell<groupsCallbackData>() } }
+fn NoGroupsCallback() GroupsCallback { GroupsCallback { cell = cells.NullRoutine<fn(cells.List<String>, String) void>() } }
 
-fn NewGroupsCallback($run fn(cells.List<String>, String) void) GroupsCallback { GroupsCallback { cell = cells.NewCell<groupsCallbackData>(groupsCallbackData { run = run }) } }
-
-fn runGroupsCallback(call fn(cells.List<String>, String) void, groups cells.List<String>, name String) void { call(groups, name) }
+fn NewGroupsCallback($run fn(cells.List<String>, String) void) GroupsCallback { GroupsCallback { cell = cells.NewRoutine<fn(cells.List<String>, String) void>($run) } }
 
 struct presetsPanelData {
     host weakEditView

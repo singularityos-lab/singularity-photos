@@ -7,6 +7,8 @@ target linux
 source src
 test_source tests
 dependency photos.engine 0.1.0 path ../engine
+dependency sinty 0.1.62 path ../../libsinty-own/repo/sinty
+dependency sinty.fibercore 0.1.0 path ../../libsinty-own/repo/fibercore
 dependency sinty.cells 0.1.0 path ../../libsinty-own/repo/cells
 dependency sinty.values 0.1.0 path ../../libsinty-own/repo/values
 dependency sinty.samples 0.1.0 path ../../libsinty-own/repo/samples
@@ -19,6 +21,7 @@ dependency sinty.fibers 0.1.0 path ../../libsinty-own/repo/fibers
 dependency sinty.drawing 0.1.0 path ../../libsinty-own/repo/drawing
 dependency sinty.numeric 0.1.4 path ../../libsinty-own/repo/numeric
 dependency sinty.imaging 0.1.2 path ../../libsinty-own/repo/imaging
+dependency sinty.appcore 0.1.0 path ../../libsinty-own/repo/appcore scope test
 dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
 dependency sinty.collections ^0.1.0 registry foundation
 dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit

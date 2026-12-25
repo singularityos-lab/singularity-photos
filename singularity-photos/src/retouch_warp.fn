@@ -216,6 +216,8 @@ struct RetouchLiquify implements cells.Handle<RetouchLiquify> {
         const owner = self.Clone()
         const outImg2 = outImg.Clone()
         rasters.Range(h, rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $owner, $outImg2, h) {
+            const outImg2Data = outImg2.Data()
+            const sourceData = owner.Source().Data()
             for y in range(start, end, 1) {
                 for x in range(0, w, 1) {
                     const gx = f64.From(x) / f64.From(owner.Step())
@@ -225,10 +227,10 @@ struct RetouchLiquify implements cells.Handle<RetouchLiquify> {
                     const d = outImg2.Offset(x, y)
                     if ox == 0.0 && oy == 0.0 {
                         const s = owner.Source().Offset(x, y)
-                        outImg2.Data().Set(values.IntOfU64(d), owner.Source().Data().At(values.IntOfU64(s)))
-                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 1)), owner.Source().Data().At(values.IntOfU64(values.AddU64(s, 1))))
-                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 2)), owner.Source().Data().At(values.IntOfU64(values.AddU64(s, 2))))
-                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 3)), owner.Source().Data().At(values.IntOfU64(values.AddU64(s, 3))))
+                        outImg2Data.Set(values.IntOfU64(d), sourceData.At(values.IntOfU64(s)))
+                        outImg2Data.Set(values.IntOfU64(values.AddU64(d, 1)), sourceData.At(values.IntOfU64(values.AddU64(s, 1))))
+                        outImg2Data.Set(values.IntOfU64(values.AddU64(d, 2)), sourceData.At(values.IntOfU64(values.AddU64(s, 2))))
+                        outImg2Data.Set(values.IntOfU64(values.AddU64(d, 3)), sourceData.At(values.IntOfU64(values.AddU64(s, 3))))
                         continue
                     }
                     var r = 0.0
@@ -238,17 +240,17 @@ struct RetouchLiquify implements cells.Handle<RetouchLiquify> {
                     const sx = f64.From(x) + 0.5 + ox
                     const sy = f64.From(y) + 0.5 + oy
                     if sx < 0.0 || sy < 0.0 || sx > f64.From(w) || sy > f64.From(h) {
-                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 3)), 0.0)
-                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 2)), outImg2.Data().At(values.IntOfU64(values.AddU64(d, 3))))
-                        outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 1)), outImg2.Data().At(values.IntOfU64(values.AddU64(d, 2))))
-                        outImg2.Data().Set(values.IntOfU64(d), outImg2.Data().At(values.IntOfU64(values.AddU64(d, 1))))
+                        outImg2Data.Set(values.IntOfU64(values.AddU64(d, 3)), 0.0)
+                        outImg2Data.Set(values.IntOfU64(values.AddU64(d, 2)), outImg2Data.At(values.IntOfU64(values.AddU64(d, 3))))
+                        outImg2Data.Set(values.IntOfU64(values.AddU64(d, 1)), outImg2Data.At(values.IntOfU64(values.AddU64(d, 2))))
+                        outImg2Data.Set(values.IntOfU64(d), outImg2Data.At(values.IntOfU64(values.AddU64(d, 1))))
                         continue
                     }
                     owner.Source().Sample(sx, sy, &r, &g, &b, &a)
-                    outImg2.Data().Set(values.IntOfU64(d), r)
-                    outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 1)), g)
-                    outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 2)), b)
-                    outImg2.Data().Set(values.IntOfU64(values.AddU64(d, 3)), a)
+                    outImg2Data.Set(values.IntOfU64(d), r)
+                    outImg2Data.Set(values.IntOfU64(values.AddU64(d, 1)), g)
+                    outImg2Data.Set(values.IntOfU64(values.AddU64(d, 2)), b)
+                    outImg2Data.Set(values.IntOfU64(values.AddU64(d, 3)), a)
                 }
             }
         }), 8)
@@ -399,6 +401,7 @@ fn Triangle(src rasters.FloatImage, dst rasters.FloatImage, ax f64, ay f64, au f
     const x1 = numeric.MinInt(dst.Width() - 1, values.IntOfF64(numeric.Ceil(numeric.Max(ax, numeric.Max(bx, cx)))))
     const y0 = numeric.MaxInt(0, values.IntOfF64(numeric.Floor(numeric.Min(ay, numeric.Min(by, cy)))))
     const y1 = numeric.MinInt(dst.Height() - 1, values.IntOfF64(numeric.Ceil(numeric.Max(ay, numeric.Max(by, cy)))))
+    const dstData = dst.Data()
     for y in range(y0, y1 + 1, 1) {
         const py = f64.From(y) + 0.5
         for x in range(x0, x1 + 1, 1) {
@@ -416,10 +419,10 @@ fn Triangle(src rasters.FloatImage, dst rasters.FloatImage, ax f64, ay f64, au f
             var a = 0.0
             src.Sample(u, v, &r, &g, &b, &a)
             const d = dst.Offset(x, y)
-            dst.Data().Set(values.IntOfU64(d), r)
-            dst.Data().Set(values.IntOfU64(values.AddU64(d, 1)), g)
-            dst.Data().Set(values.IntOfU64(values.AddU64(d, 2)), b)
-            dst.Data().Set(values.IntOfU64(values.AddU64(d, 3)), a)
+            dstData.Set(values.IntOfU64(d), r)
+            dstData.Set(values.IntOfU64(values.AddU64(d, 1)), g)
+            dstData.Set(values.IntOfU64(values.AddU64(d, 2)), b)
+            dstData.Set(values.IntOfU64(values.AddU64(d, 3)), a)
         }
     }
 }

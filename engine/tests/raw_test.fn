@@ -10,7 +10,7 @@ fn near(got f64, want f64, tolerance f64, what String) void {
     if num.Abs(got - want) > tolerance { panic(what + ": got " + num.Fixed(got, 6) + " want " + num.Fixed(want, 6)) }
 }
 
-fn note(line String) void { io.Print("# " + line + "\n") }
+fn note(line String) void { discard io.WriteStdoutText("# " + line + "\n") }
 
 fn pixel(r f64, g f64, b f64) imaging.Rgba { imaging.Rgba { R = r G = g B = b A = 1.0 } }
 

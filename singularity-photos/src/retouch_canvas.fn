@@ -248,6 +248,7 @@ struct RetouchCanvas implements cells.Handle<RetouchCanvas> {
             }))
         }
         self.SetFitted(true)
+        self.base.QueueAllocate()
         self.Invalidate()
     }
 
@@ -504,6 +505,8 @@ fn freshRetouchCanvas() RetouchCanvas {
 fn NewRetouchCanvas() RetouchCanvas {
     const made = freshRetouchCanvas()
     wireRetouchCanvas(made)
+    const ending = made.Clone()
+    discard made.base.OnDestroy(fn() void capture($ending) { ending.SetViewTexture(.None) })
     made.base.SetHexpand(true)
     made.base.SetVexpand(true)
     made.base.SetFocusable(true)

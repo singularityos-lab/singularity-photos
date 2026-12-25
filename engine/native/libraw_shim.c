@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include "compat.h"
 
 typedef void *(*lr_init_fn)(unsigned int);

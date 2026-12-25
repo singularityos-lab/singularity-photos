@@ -84,7 +84,7 @@ fn warmFilm(pixels *f32, width i32, height i32, amount f64) void {
     var strength = amount
     if strength < 0.0 { strength = 0.0 }
     if strength > 1.0 { strength = 1.0 }
-    const k = f32.From(strength)
+    const k = f32.From(strength) else { return }
     const count = usize.From(i64.From(width) * i64.From(height)) else { return }
     var index usize = 0
     while index < count {
@@ -143,7 +143,7 @@ extern c fn PluginDeliver(name *const u8, paths *const u8, stopped *const i32, p
 fn factOf(path String, field String) Option<String> {
     if field == "extension" {
         const name = values.BaseName(path)
-        const dot = cells.LastIndexOf(name, ".", 0)
+        const dot = cells.LastIndexOf(name, ".")
         if dot < 0 return .Some("")
         return .Some(values.Down(cells.Substring(name, dot + 1, -1)))
     }

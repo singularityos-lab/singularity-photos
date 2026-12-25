@@ -7,12 +7,8 @@ import sinty.values
 import sit
 import std.format
 
-struct keywordChosenData {
-    run fn(KeywordRecord) void
-}
-
 struct KeywordChosen implements cells.Handle<KeywordChosen> {
-    cell cells.Cell<keywordChosenData>
+    cell cells.Routine<fn(KeywordRecord) void>
 
     fn Clone(self) KeywordChosen { KeywordChosen { cell = self.cell.Clone() } }
 
@@ -22,14 +18,12 @@ struct KeywordChosen implements cells.Handle<KeywordChosen> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, keyword KeywordRecord) void { self.cell.With(fn(data keywordChosenData) void capture(keyword) { runKeywordChosen(data.run, keyword) }) }
+    fn Call(self, keyword KeywordRecord) void { self.cell.With(fn(run fn(KeywordRecord) void) void capture(keyword) { run(keyword) }) }
 }
 
-fn NoKeywordChosen() KeywordChosen { KeywordChosen { cell = cells.NullCell<keywordChosenData>() } }
+fn NoKeywordChosen() KeywordChosen { KeywordChosen { cell = cells.NullRoutine<fn(KeywordRecord) void>() } }
 
-fn NewKeywordChosen($run fn(KeywordRecord) void) KeywordChosen { KeywordChosen { cell = cells.NewCell<keywordChosenData>(keywordChosenData { run = run }) } }
-
-fn runKeywordChosen(call fn(KeywordRecord) void, keyword KeywordRecord) void { call(keyword) }
+fn NewKeywordChosen($run fn(KeywordRecord) void) KeywordChosen { KeywordChosen { cell = cells.NewRoutine<fn(KeywordRecord) void>($run) } }
 
 struct keywordManagerData {
     parent Option<sit.Window>

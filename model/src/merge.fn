@@ -2,12 +2,8 @@ package photos.model
 
 import sinty.cells
 
-struct mergeProgressData {
-    run fn(f64, String) void
-}
-
 struct MergeProgress implements cells.Handle<MergeProgress> {
-    cell cells.Cell<mergeProgressData>
+    cell cells.Routine<fn(f64, String) void>
 
     fn Clone(self) MergeProgress { MergeProgress { cell = self.cell.Clone() } }
 
@@ -17,14 +13,12 @@ struct MergeProgress implements cells.Handle<MergeProgress> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, fraction f64, stage String) void { self.cell.With(fn(data mergeProgressData) void capture(fraction, stage) { runMergeProgress(data.run, fraction, stage) }) }
+    fn Call(self, fraction f64, stage String) void { self.cell.With(fn(run fn(f64, String) void) void capture(fraction, stage) { run(fraction, stage) }) }
 }
 
-fn NoMergeProgress() MergeProgress { MergeProgress { cell = cells.NullCell<mergeProgressData>() } }
+fn NoMergeProgress() MergeProgress { MergeProgress { cell = cells.NullRoutine<fn(f64, String) void>() } }
 
-fn NewMergeProgress($run fn(f64, String) void) MergeProgress { MergeProgress { cell = cells.NewCell<mergeProgressData>(mergeProgressData { run = run }) } }
-
-fn runMergeProgress(call fn(f64, String) void, fraction f64, stage String) void { call(fraction, stage) }
+fn NewMergeProgress($run fn(f64, String) void) MergeProgress { MergeProgress { cell = cells.NewRoutine<fn(f64, String) void>($run) } }
 
 struct FaceBox {
     X f64

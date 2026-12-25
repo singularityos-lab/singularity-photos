@@ -86,6 +86,10 @@ struct OneDrivePhotosSource implements cells.Handle<OneDrivePhotosSource> {
     }
 
     fn Collect(self, first String, result cells.List<OnlinePhoto>, seen cells.Set<String>, cancellable streams.Cancellable, missingOk bool) Result<bool, values.Fault> {
+        streams.Settled<bool>(cancellable, self.collectWork(first, result, seen, cancellable, missingOk))
+    }
+
+    fn collectWork(self, first String, result cells.List<OnlinePhoto>, seen cells.Set<String>, cancellable streams.Cancellable, missingOk bool) Result<bool, values.Fault> {
         var next Option<String> = .Some(strings.Copy(first))
         var n = 0
         while n < 50 && !next.IsNone() {

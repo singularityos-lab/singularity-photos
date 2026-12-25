@@ -299,7 +299,7 @@ struct PhotoBookDocument implements cells.Handle<PhotoBookDocument> {
                 break
             }
             const r = got.Clone()
-            const s = PhotoPrintSourceToSurface(model.ToSrgbEncoded(r.Image().ScaledToFit(side)))
+            const s = model.ToSrgbSurface(r.Image(), side)
             self.Surfaces().Set(strings.Copy(key), s.Clone())
             return s
         }

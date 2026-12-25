@@ -15,12 +15,8 @@ import sit
 import std.format
 import std.text as strings
 
-struct slideshowProgressData {
-    run fn(f64) void
-}
-
 struct SlideshowProgress implements cells.Handle<SlideshowProgress> {
-    cell cells.Cell<slideshowProgressData>
+    cell cells.Routine<fn(f64) void>
 
     fn Clone(self) SlideshowProgress { SlideshowProgress { cell = self.cell.Clone() } }
 
@@ -30,14 +26,12 @@ struct SlideshowProgress implements cells.Handle<SlideshowProgress> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, fraction f64) void { self.cell.With(fn(data slideshowProgressData) void capture(fraction) { runSlideshowProgress(data.run, fraction) }) }
+    fn Call(self, fraction f64) void { self.cell.With(fn(run fn(f64) void) void capture(fraction) { run(fraction) }) }
 }
 
-fn NoSlideshowProgress() SlideshowProgress { SlideshowProgress { cell = cells.NullCell<slideshowProgressData>() } }
+fn NoSlideshowProgress() SlideshowProgress { SlideshowProgress { cell = cells.NullRoutine<fn(f64) void>() } }
 
-fn NewSlideshowProgress($run fn(f64) void) SlideshowProgress { SlideshowProgress { cell = cells.NewCell<slideshowProgressData>(slideshowProgressData { run = run }) } }
-
-fn runSlideshowProgress(call fn(f64) void, fraction f64) void { call(fraction) }
+fn NewSlideshowProgress($run fn(f64) void) SlideshowProgress { SlideshowProgress { cell = cells.NewRoutine<fn(f64) void>($run) } }
 
 struct slideshowSpecData {
     slideSeconds f64
@@ -161,8 +155,8 @@ struct SlideCompositor implements cells.Handle<SlideCompositor> {
     }
 
     fn AddImage(self, working rasters.FloatImage, caption String) void {
-        const fitted = working.ScaledToFit(values.IntOfF64(f64.From(numeric.MaxInt(self.Width(), self.Height())) * (1.15 if self.Spec().Transition() == "zoom" else 1.0)))
-        self.Slides().Add(PhotoPrintSourceToSurface(model.ToSrgbEncoded(fitted)))
+        const side = values.IntOfF64(f64.From(numeric.MaxInt(self.Width(), self.Height())) * (1.15 if self.Spec().Transition() == "zoom" else 1.0))
+        self.Slides().Add(model.ToSrgbSurface(working, side))
         self.Captions().Add(strings.Copy(caption))
     }
 

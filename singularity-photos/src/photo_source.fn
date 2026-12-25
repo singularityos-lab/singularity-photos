@@ -285,6 +285,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn List(self, viewValue String, cancellable streams.Cancellable) Result<cells.List<OnlinePhoto>, values.Fault> {
+        streams.Settled<cells.List<OnlinePhoto>>(cancellable, self.listWork(viewValue, cancellable))
+    }
+
+    fn listWork(self, viewValue String, cancellable streams.Cancellable) Result<cells.List<OnlinePhoto>, values.Fault> {
         if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().List(viewValue, cancellable)
         if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().List(viewValue, cancellable)
         if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().List(viewValue, cancellable)
@@ -292,6 +296,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn Albums(self, cancellable streams.Cancellable) Result<cells.List<PhotoAlbum>, values.Fault> {
+        streams.Settled<cells.List<PhotoAlbum>>(cancellable, self.albumsWork(cancellable))
+    }
+
+    fn albumsWork(self, cancellable streams.Cancellable) Result<cells.List<PhotoAlbum>, values.Fault> {
         if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().Albums(cancellable)
         if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().Albums(cancellable)
         if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().Albums(cancellable)
@@ -299,6 +307,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn Upload(self, local platform.File, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        streams.Settled<bool>(cancellable, self.uploadWork(local, cancellable))
+    }
+
+    fn uploadWork(self, local platform.File, cancellable streams.Cancellable) Result<bool, values.Fault> {
         if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().Upload(local, cancellable)
         if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().Upload(local, cancellable)
         if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().Upload(local, cancellable)
@@ -306,6 +318,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn UploadNamed(self, local platform.File, remoteName String, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
+        streams.Settled<String>(cancellable, self.uploadNamedWork(local, remoteName, replaceValue, cancellable))
+    }
+
+    fn uploadNamedWork(self, local platform.File, remoteName String, replaceValue bool, cancellable streams.Cancellable) Result<String, values.Fault> {
         if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().UploadNamed(local, remoteName, replaceValue, cancellable)
         self.ownUploadNamed(local, remoteName, replaceValue, cancellable)
     }
@@ -320,6 +336,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn FetchThumbnail(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        streams.Settled<values.Octets>(cancellable, self.fetchThumbnailWork(photo, size, cancellable))
+    }
+
+    fn fetchThumbnailWork(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
         if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().FetchThumbnail(photo, size, cancellable)
         if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().FetchThumbnail(photo, size, cancellable)
         if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().FetchThumbnail(photo, size, cancellable)
@@ -327,6 +347,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn FetchMedia(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        streams.Settled<values.Octets>(cancellable, self.fetchMediaWork(photo, cancellable))
+    }
+
+    fn fetchMediaWork(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
         if self.IsOneDrivePhotosSource() return self.AsOneDrivePhotosSource().FetchMedia(photo, cancellable)
         if self.IsNextcloudPhotosSource() return self.AsNextcloudPhotosSource().FetchMedia(photo, cancellable)
         if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().FetchMedia(photo, cancellable)
@@ -343,6 +367,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn Pick(self, cancellable streams.Cancellable) Result<i32, values.Fault> {
+        streams.Settled<i32>(cancellable, self.pickWork(cancellable))
+    }
+
+    fn pickWork(self, cancellable streams.Cancellable) Result<i32, values.Fault> {
         if self.IsGooglePhotosSource() return self.AsGooglePhotosSource().Pick(cancellable)
         self.ownPick(cancellable)
     }
@@ -381,6 +409,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn EnsureThumbnail(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<platform.File, values.Fault> {
+        streams.Settled<platform.File>(cancellable, self.ensureThumbnailWork(photo, size, cancellable))
+    }
+
+    fn ensureThumbnailWork(self, photo OnlinePhoto, size i32, cancellable streams.Cancellable) Result<platform.File, values.Fault> {
         const target = self.ThumbFile(photo)
         if target.QueryExists() return .Ok(target)
         const got = self.FetchThumbnail(photo, size, cancellable) else fault { return .Err(fault) }
@@ -391,6 +423,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn EnsureFull(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<platform.File, values.Fault> {
+        streams.Settled<platform.File>(cancellable, self.ensureFullWork(photo, cancellable))
+    }
+
+    fn ensureFullWork(self, photo OnlinePhoto, cancellable streams.Cancellable) Result<platform.File, values.Fault> {
         if photo.base.File().QueryExists() return .Ok(photo.base.File())
         const got = self.FetchMedia(photo, cancellable) else fault { return .Err(fault) }
         const data = got.Clone()
@@ -400,6 +436,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn GetPlain(self, url String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        streams.Settled<values.Octets>(cancellable, self.getPlainWork(url, cancellable))
+    }
+
+    fn getPlainWork(self, url String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
         const msg = appcore.NewHttpMessage("GET", url)
         if msg.IsNull() {
             return .Err(values.NewFault("Singularity.Accounts.AccountsError.INVALID", i18n.Fill1(i18n.TrIn("singularity-photos", "The address %s is not valid"), url)))
@@ -433,6 +473,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn SendOk(self, method String, url String, contentType Option<String>, body values.Octets, headers cells.Map<String, String>, cancellable streams.Cancellable) Result<accountweb.HttpResponse, values.Fault> {
+        streams.Settled<accountweb.HttpResponse>(cancellable, self.sendOkWork(method, url, contentType, body, headers, cancellable))
+    }
+
+    fn sendOkWork(self, method String, url String, contentType Option<String>, body values.Octets, headers cells.Map<String, String>, cancellable streams.Cancellable) Result<accountweb.HttpResponse, values.Fault> {
         var failure Option<values.Fault> = .None
         while true {
             const got = self.Http().SendOk(method, url, contentType, body, headers, cancellable) else fault {
@@ -462,6 +506,10 @@ struct PhotoSource implements cells.Handle<PhotoSource> {
     }
 
     fn GetAuthorized(self, url String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
+        streams.Settled<values.Octets>(cancellable, self.getAuthorizedWork(url, cancellable))
+    }
+
+    fn getAuthorizedWork(self, url String, cancellable streams.Cancellable) Result<values.Octets, values.Fault> {
         const got = self.SendOk("GET", url, .None, values.NoOctets(), cells.NullMap<String, String>(), cancellable) else fault { return .Err(fault) }
         const response = got.Clone()
         return .Ok(response.Body())
@@ -523,6 +571,10 @@ fn PhotoSourceSafeName(name String) String {
 }
 
 fn PhotoSourceWriteFile(target platform.File, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
+    streams.Settled<bool>(cancellable, photoSourceWriteFileWork(target, data, cancellable))
+}
+
+fn photoSourceWriteFileWork(target platform.File, data values.Octets, cancellable streams.Cancellable) Result<bool, values.Fault> {
     const parent = target.GetParent()
     if !parent.IsNull() && !parent.QueryExists() {
         const got = platform.MakeDirectoryWithParents(parent) else fault { return .Err(fault) }

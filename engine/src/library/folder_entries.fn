@@ -1,0 +1,47 @@
+package photos.engine
+
+import sinty.collections as col
+import sit.gio
+import std.text
+import texts
+
+/// A photo, a video or a folder found inside a folder.
+struct FolderEntry {
+    Path String
+    Folder bool
+    Size i64
+    Mtime i64
+    Edited bool
+
+    fn Clone(self) FolderEntry {
+        FolderEntry { Path = text.Copy(self.Path) Folder = self.Folder Size = self.Size Mtime = self.Mtime Edited = self.Edited }
+    }
+}
+
+fn isLibraryName(name String) bool {
+    if IsSupportedName(name) return true
+    const lower = Down(name)
+    text.EndsWith(lower, ".mp4") || text.EndsWith(lower, ".mov") || text.EndsWith(lower, ".webm") || text.EndsWith(lower, ".mkv")
+}
+
+/// Lists the photos, the videos and the folders inside a folder, without the hidden ones.
+fn FolderEntries(folder String) col.Vec<FolderEntry> {
+    var found = col.NewVec<FolderEntry>()
+    const names = DirectoryNames(folder)
+    for index in range(0, names.Len(), 1) {
+        const name = names.At(index)
+        if text.StartsWith(name, ".") continue
+        const path = gio.BuildFilename(folder, name)
+        const facts = gio.Stat(path) else { continue }
+        const kind = facts.Mode & 61440
+        if kind == 16384 {
+            found.Push(FolderEntry { Path = path Folder = true Size = 0 Mtime = 0 Edited = false })
+            continue
+        }
+        if kind != 32768 || !isLibraryName(name) continue
+        const size = i64.From(facts.Size) else { continue }
+        const edited = HasEdits(path, "")
+        found.Push(FolderEntry { Path = path Folder = false Size = size Mtime = facts.Mtime Edited = edited })
+    }
+    found
+}

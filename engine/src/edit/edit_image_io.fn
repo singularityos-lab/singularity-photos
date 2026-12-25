@@ -123,15 +123,22 @@ fn RenderToCache(original String, params Option<EditParams>, variant String) Opt
     if settle(partial, cache) { .Some(cache) } else { .None }
 }
 
-/// Loads a picture upright and scaled to fit in a box.
-fn ScaledPicture(path String, width i32, height i32) Result<imaging.FloatImage, PhotoError> {
-    const texture = uprightTexture(path) else error { return .Err(error) }
-    const image = pixelsOf(texture, false)
-    const f = num.Min(num.Real(width) / num.Real(image.Width), num.Real(height) / num.Real(image.Height))
-    const w = num.MaxInt(1, num.RoundInt(num.Real(image.Width) * f))
-    const h = num.MaxInt(1, num.RoundInt(num.Real(image.Height) * f))
-    if w == image.Width && h == image.Height return .Ok(image)
-    .Ok(image.Resized(w, h))
+/// Loads a picture scaled to fit in a box, then turned upright.
+fn ScaledPicture(path String, width i32, height i32) Result<EditImage, PhotoError> {
+    const source = sit.NewTextureFromFilenameAt(path, width, height, false) else error { return .Err(.Failed(text.Copy(error.Message))) }
+    const f = num.Min(num.Real(width) / num.Real(source.GetWidth()), num.Real(height) / num.Real(source.GetHeight()))
+    const w = num.MaxInt(1, num.RoundInt(num.Real(source.GetWidth()) * f))
+    const h = num.MaxInt(1, num.RoundInt(num.Real(source.GetHeight()) * f))
+    const scaled = source.Scaled(w, h)
+    sit.ReleasePaintable(source)
+    const small = scaled else { return .Err(.Failed("cannot load " + path)) }
+    const orientation = orientationOfFile(path)
+    if orientation != 1 return .Ok(EditImageOf(ApplyOrientation(pixelsOf(small, false), orientation)))
+    const pixels = small.Download(.R8G8B8A8)
+    sit.ReleasePaintable(small)
+    const found = pixels else problem { return .Err(.Failed(text.Copy(problem.Message))) }
+    const data = num.OctetsOf(found.Data) else { return .Err(.Failed("cannot load " + path)) }
+    .Ok(EditImage { Width = w Height = h Data = data })
 }
 
 /// Loads the picture that shows a photo with its edits, upright.

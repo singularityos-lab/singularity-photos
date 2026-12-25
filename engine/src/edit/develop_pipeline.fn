@@ -432,7 +432,7 @@ fn baseImage(photo DecodedPhoto, p EditParams, o RenderOptions, &cache DevelopCa
     const m = WhiteBalanceMultipliers(photo, p)
     const profile = p.Develop.GetText("camera.profile", "")
     const mode = text.Copy(o.HighlightMode)
-    const key = joinedKey([m.R, m.G, m.B], [mode, profile])
+    const key = joinedKey([m.R, m.G, m.B], [mode, text.Copy(profile)])
     match keptFor(cache.RawBase, cache.RawKey, key) {
         Some(kept): { return kept }
         None: {}

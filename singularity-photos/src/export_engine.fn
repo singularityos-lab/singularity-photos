@@ -13,12 +13,8 @@ import sinty.values
 import std.format
 import std.text as strings
 
-struct exportProgressData {
-    run fn(i32, i32, platform.File) void
-}
-
 struct ExportProgress implements cells.Handle<ExportProgress> {
-    cell cells.Cell<exportProgressData>
+    cell cells.Routine<fn(i32, i32, platform.File) void>
 
     fn Clone(self) ExportProgress { ExportProgress { cell = self.cell.Clone() } }
 
@@ -28,14 +24,12 @@ struct ExportProgress implements cells.Handle<ExportProgress> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, done i32, total i32, current platform.File) void { self.cell.With(fn(data exportProgressData) void capture(done, total, current) { runExportProgress(data.run, done, total, current) }) }
+    fn Call(self, done i32, total i32, current platform.File) void { self.cell.With(fn(run fn(i32, i32, platform.File) void) void capture(done, total, current) { run(done, total, current) }) }
 }
 
-fn NoExportProgress() ExportProgress { ExportProgress { cell = cells.NullCell<exportProgressData>() } }
+fn NoExportProgress() ExportProgress { ExportProgress { cell = cells.NullRoutine<fn(i32, i32, platform.File) void>() } }
 
-fn NewExportProgress($run fn(i32, i32, platform.File) void) ExportProgress { ExportProgress { cell = cells.NewCell<exportProgressData>(exportProgressData { run = run }) } }
-
-fn runExportProgress(call fn(i32, i32, platform.File) void, done i32, total i32, current platform.File) void { call(done, total, current) }
+fn NewExportProgress($run fn(i32, i32, platform.File) void) ExportProgress { ExportProgress { cell = cells.NewRoutine<fn(i32, i32, platform.File) void>($run) } }
 
 struct exportResultData {
     source platform.File
@@ -153,8 +147,9 @@ fn Sharpen(img rasters.FloatImage, target String, amount String, ppi i32) void {
     const w = img.Width()
     const lum = samples.NewSingles(values.IntOfU64(img.PixelCount()))
     var i u64 = 0
+    const imgData = img.Data()
     while i < values.UlongOfI32(lum.Size()) {
-        const y = model.WorkingSpaceLuminance(img.Data().At(values.IntOfU64(values.MulU64(i, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))))
+        const y = model.WorkingSpaceLuminance(imgData.At(values.IntOfU64(values.MulU64(i, 4))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))))
         lum.Set(values.IntOfU64(i), rasters.LinearToSrgb(values.Single(numeric.Max(y, 0.0))))
         i = values.AddU64(i, 1)
     }
@@ -165,6 +160,7 @@ fn Sharpen(img rasters.FloatImage, target String, amount String, ppi i32) void {
     const img2 = img.Clone()
     rasters.Range(img.Height(), rasters.NewRangeFunc(fn(start i32, end i32) void capture(w, $lum2, amountF, $blur2, $img2) {
         var i2 = values.MulU64(values.UlongOfI32(start), values.UlongOfI32(w))
+        const img2Data = img2.Data()
         while i2 < values.MulU64(values.UlongOfI32(end), values.UlongOfI32(w)) {
             const e = lum2.At(values.IntOfU64(i2))
             const sharp = numeric.Clamp(values.Single(e + values.Single(amountF * values.Single(e - blur2.At(values.IntOfU64(i2))))), 0.0, 1.0)
@@ -173,7 +169,7 @@ fn Sharpen(img rasters.FloatImage, target String, amount String, ppi i32) void {
             var ratio = values.Single(linNew / linOld) if linOld > 9.999999747378752e-06 else 1.0
             ratio = numeric.Clamp(ratio, 0.0, 4.0)
             for c in range(0, 3, 1) {
-                img2.Data().Set(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), values.UlongOfI32(c))), values.Single(img2.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), values.UlongOfI32(c)))) * ratio))
+                img2Data.Set(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), values.UlongOfI32(c))), values.Single(img2Data.At(values.IntOfU64(values.AddU64(values.MulU64(i2, 4), values.UlongOfI32(c)))) * ratio))
             }
             i2 = values.AddU64(i2, 1)
         }
@@ -240,19 +236,20 @@ fn WatermarkLayer(s ExportSettings, width i32, height i32) rasters.FloatImage {
     const stride = w * 4
     const px = surface.Load().Octets()
     const img = rasters.NewFloatImage(w, h)
+    const imgData = img.Data()
     for y in range(0, h, 1) {
         for x in range(0, w, 1) {
             const o = y * stride + x * 4
             const a = values.Single(f64.From(px.At(o + 3)) / 255.0)
             const d = img.Offset(x, y)
             if a <= 0.0 {
-                img.Data().Set(values.IntOfU64(values.AddU64(d, 3)), 0.0)
+                imgData.Set(values.IntOfU64(values.AddU64(d, 3)), 0.0)
                 continue
             }
-            img.Data().Set(values.IntOfU64(d), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o + 2)) / 255.0) / a)))
-            img.Data().Set(values.IntOfU64(values.AddU64(d, 1)), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o + 1)) / 255.0) / a)))
-            img.Data().Set(values.IntOfU64(values.AddU64(d, 2)), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o)) / 255.0) / a)))
-            img.Data().Set(values.IntOfU64(values.AddU64(d, 3)), a)
+            imgData.Set(values.IntOfU64(d), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o + 2)) / 255.0) / a)))
+            imgData.Set(values.IntOfU64(values.AddU64(d, 1)), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o + 1)) / 255.0) / a)))
+            imgData.Set(values.IntOfU64(values.AddU64(d, 2)), rasters.SrgbToLinear(values.Single(values.Single(f64.From(px.At(o)) / 255.0) / a)))
+            imgData.Set(values.IntOfU64(values.AddU64(d, 3)), a)
         }
     }
     model.FromLinearSrgb(img)

@@ -17,12 +17,8 @@ import sit
 import std.format
 import std.text as strings
 
-struct fileReadyData {
-    run fn(platform.File) void
-}
-
 struct FileReady implements cells.Handle<FileReady> {
-    cell cells.Cell<fileReadyData>
+    cell cells.Routine<fn(platform.File) void>
 
     fn Clone(self) FileReady { FileReady { cell = self.cell.Clone() } }
 
@@ -32,14 +28,12 @@ struct FileReady implements cells.Handle<FileReady> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, file platform.File) void { self.cell.With(fn(data fileReadyData) void capture(file) { runFileReady(data.run, file) }) }
+    fn Call(self, file platform.File) void { self.cell.With(fn(run fn(platform.File) void) void capture(file) { run(file) }) }
 }
 
-fn NoFileReady() FileReady { FileReady { cell = cells.NullCell<fileReadyData>() } }
+fn NoFileReady() FileReady { FileReady { cell = cells.NullRoutine<fn(platform.File) void>() } }
 
-fn NewFileReady($run fn(platform.File) void) FileReady { FileReady { cell = cells.NewCell<fileReadyData>(fileReadyData { run = run }) } }
-
-fn runFileReady(call fn(platform.File) void, file platform.File) void { call(file) }
+fn NewFileReady($run fn(platform.File) void) FileReady { FileReady { cell = cells.NewRoutine<fn(platform.File) void>($run) } }
 
 struct viewRefData {
     accountId String

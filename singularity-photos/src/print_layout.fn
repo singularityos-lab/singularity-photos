@@ -410,7 +410,7 @@ struct PhotoPrintSource implements cells.Handle<PhotoPrintSource> {
                 encoded = model.ToProfile(working, printer, self.Intent())
             }
         }
-        const surface = PhotoPrintSourceToSurface(encoded)
+        const surface = model.ToSurface(encoded)
         cache.Set(strings.Copy(key), surface.Clone())
         return surface
     }
@@ -530,30 +530,6 @@ fn PhotoPrintSourceProfileDirs() cells.List<String> {
         dirs.Add(values.JoinPath([strings.Copy(d), "color", "icc"]))
     }
     return dirs.Copy()
-}
-
-fn premultiplied(value f64, alpha f64) u32 {
-    u32.From(values.ByteOfF64(values.Single(values.Single(values.Single(numeric.Clamp(value, 0.0, 1.0) * alpha) * 255.0) + 0.5)))
-}
-
-fn PhotoPrintSourceToSurface(encoded rasters.FloatImage) drawing.Picture {
-    const w = encoded.Width()
-    const h = encoded.Height()
-    const surface = drawing.NewPicture(w, h)
-    const px = surface.Load()
-    const data = encoded.Data()
-    for y in range(0, h, 1) {
-        for x in range(0, w, 1) {
-            const s = values.IntOfU64(encoded.Offset(x, y))
-            const a = numeric.Clamp(data.At(s + 3), 0.0, 1.0)
-            const red = premultiplied(data.At(s), a)
-            const green = premultiplied(data.At(s + 1), a)
-            const blue = premultiplied(data.At(s + 2), a)
-            px.Set(x, y, (premultiplied(1.0, a) << 24) | (red << 16) | (green << 8) | blue)
-        }
-    }
-    surface.Store(px)
-    return surface
 }
 
 fn Gap() f64 { 9.0 }

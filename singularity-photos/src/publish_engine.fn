@@ -10,12 +10,8 @@ import sinty.values
 import std.format
 import std.text as strings
 
-struct publishProgressData {
-    run fn(i32, i32, String) void
-}
-
 struct PublishProgress implements cells.Handle<PublishProgress> {
-    cell cells.Cell<publishProgressData>
+    cell cells.Routine<fn(i32, i32, String) void>
 
     fn Clone(self) PublishProgress { PublishProgress { cell = self.cell.Clone() } }
 
@@ -25,14 +21,12 @@ struct PublishProgress implements cells.Handle<PublishProgress> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, done i32, total i32, current String) void { self.cell.With(fn(data publishProgressData) void capture(done, total, current) { runPublishProgress(data.run, done, total, current) }) }
+    fn Call(self, done i32, total i32, current String) void { self.cell.With(fn(run fn(i32, i32, String) void) void capture(done, total, current) { run(done, total, current) }) }
 }
 
-fn NoPublishProgress() PublishProgress { PublishProgress { cell = cells.NullCell<publishProgressData>() } }
+fn NoPublishProgress() PublishProgress { PublishProgress { cell = cells.NullRoutine<fn(i32, i32, String) void>() } }
 
-fn NewPublishProgress($run fn(i32, i32, String) void) PublishProgress { PublishProgress { cell = cells.NewCell<publishProgressData>(publishProgressData { run = run }) } }
-
-fn runPublishProgress(call fn(i32, i32, String) void, done i32, total i32, current String) void { call(done, total, current) }
+fn NewPublishProgress($run fn(i32, i32, String) void) PublishProgress { PublishProgress { cell = cells.NewRoutine<fn(i32, i32, String) void>($run) } }
 
 struct davPublishTargetData {
     dav WebDav

@@ -3,7 +3,6 @@ package photos.model
 import photos.engine
 import sinty.cells
 import sinty.collections as col
-import sinty.fibers
 import sinty.imaging
 import sinty.numeric
 import sinty.platform
@@ -14,12 +13,6 @@ import sit.gio
 import std.bytes
 import std.text as strings
 import texts
-
-/// Runs work that computes for long: on another thread when the caller can pause, else at once.
-fn heavy<T transferable>($work transferable fn() T) T {
-    if fibers.CanPause() return fibers.InWorker<T>($work)
-    work()
-}
 
 /// Returns an error of the engine as a fault with the code GLib gives it.
 fn FaultOf(error engine.PhotoError) values.Fault {

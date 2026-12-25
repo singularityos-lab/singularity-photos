@@ -21,12 +21,8 @@ import sit.gio as gio
 import std.format
 import std.text as strings
 
-struct sourceFuncData {
-    run fn() bool
-}
-
 struct SourceFunc implements cells.Handle<SourceFunc> {
-    cell cells.Cell<sourceFuncData>
+    cell cells.Routine<fn() bool>
 
     fn Clone(self) SourceFunc { SourceFunc { cell = self.cell.Clone() } }
 
@@ -36,21 +32,15 @@ struct SourceFunc implements cells.Handle<SourceFunc> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) bool { cells.Read(self.cell, fn(data sourceFuncData) bool { runSourceFunc(data.run) }) }
+    fn Call(self) bool { cells.Invoke<fn() bool, bool>(self.cell, fn(run fn() bool) bool { run() }) }
 }
 
-fn NoSourceFunc() SourceFunc { SourceFunc { cell = cells.NullCell<sourceFuncData>() } }
+fn NoSourceFunc() SourceFunc { SourceFunc { cell = cells.NullRoutine<fn() bool>() } }
 
-fn NewSourceFunc($run fn() bool) SourceFunc { SourceFunc { cell = cells.NewCell<sourceFuncData>(sourceFuncData { run = run }) } }
-
-fn runSourceFunc(call fn() bool) bool { call() }
-
-struct bubbleActionData {
-    run fn() void
-}
+fn NewSourceFunc($run fn() bool) SourceFunc { SourceFunc { cell = cells.NewRoutine<fn() bool>($run) } }
 
 struct BubbleAction implements cells.Handle<BubbleAction> {
-    cell cells.Cell<bubbleActionData>
+    cell cells.Routine<fn() void>
 
     fn Clone(self) BubbleAction { BubbleAction { cell = self.cell.Clone() } }
 
@@ -60,21 +50,15 @@ struct BubbleAction implements cells.Handle<BubbleAction> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) void { self.cell.With(fn(data bubbleActionData) void { runBubbleAction(data.run) }) }
+    fn Call(self) void { self.cell.With(fn(run fn() void) void { run() }) }
 }
 
-fn NoBubbleAction() BubbleAction { BubbleAction { cell = cells.NullCell<bubbleActionData>() } }
+fn NoBubbleAction() BubbleAction { BubbleAction { cell = cells.NullRoutine<fn() void>() } }
 
-fn NewBubbleAction($run fn() void) BubbleAction { BubbleAction { cell = cells.NewCell<bubbleActionData>(bubbleActionData { run = run }) } }
-
-fn runBubbleAction(call fn() void) void { call() }
-
-struct menuFillerData {
-    run fn(sinty.ContextMenu) void
-}
+fn NewBubbleAction($run fn() void) BubbleAction { BubbleAction { cell = cells.NewRoutine<fn() void>($run) } }
 
 struct MenuFiller implements cells.Handle<MenuFiller> {
-    cell cells.Cell<menuFillerData>
+    cell cells.Routine<fn(sinty.ContextMenu) void>
 
     fn Clone(self) MenuFiller { MenuFiller { cell = self.cell.Clone() } }
 
@@ -84,21 +68,15 @@ struct MenuFiller implements cells.Handle<MenuFiller> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, menu sinty.ContextMenu) void { self.cell.With(fn(data menuFillerData) void capture(menu) { runMenuFiller(data.run, menu) }) }
+    fn Call(self, menu sinty.ContextMenu) void { self.cell.With(fn(run fn(sinty.ContextMenu) void) void capture(menu) { run(menu) }) }
 }
 
-fn NoMenuFiller() MenuFiller { MenuFiller { cell = cells.NullCell<menuFillerData>() } }
+fn NoMenuFiller() MenuFiller { MenuFiller { cell = cells.NullRoutine<fn(sinty.ContextMenu) void>() } }
 
-fn NewMenuFiller($run fn(sinty.ContextMenu) void) MenuFiller { MenuFiller { cell = cells.NewCell<menuFillerData>(menuFillerData { run = run }) } }
-
-fn runMenuFiller(call fn(sinty.ContextMenu) void, menu sinty.ContextMenu) void { call(menu) }
-
-struct editParamFuncData {
-    run fn(EditView, appcore.Variant) void
-}
+fn NewMenuFiller($run fn(sinty.ContextMenu) void) MenuFiller { MenuFiller { cell = cells.NewRoutine<fn(sinty.ContextMenu) void>($run) } }
 
 struct EditParamFunc implements cells.Handle<EditParamFunc> {
-    cell cells.Cell<editParamFuncData>
+    cell cells.Routine<fn(EditView, appcore.Variant) void>
 
     fn Clone(self) EditParamFunc { EditParamFunc { cell = self.cell.Clone() } }
 
@@ -108,21 +86,15 @@ struct EditParamFunc implements cells.Handle<EditParamFunc> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, viewValue EditView, param appcore.Variant) void { self.cell.With(fn(data editParamFuncData) void capture(viewValue, param) { runEditParamFunc(data.run, viewValue, param) }) }
+    fn Call(self, viewValue EditView, param appcore.Variant) void { self.cell.With(fn(run fn(EditView, appcore.Variant) void) void capture(viewValue, param) { run(viewValue, param) }) }
 }
 
-fn NoEditParamFunc() EditParamFunc { EditParamFunc { cell = cells.NullCell<editParamFuncData>() } }
+fn NoEditParamFunc() EditParamFunc { EditParamFunc { cell = cells.NullRoutine<fn(EditView, appcore.Variant) void>() } }
 
-fn NewEditParamFunc($run fn(EditView, appcore.Variant) void) EditParamFunc { EditParamFunc { cell = cells.NewCell<editParamFuncData>(editParamFuncData { run = run }) } }
-
-fn runEditParamFunc(call fn(EditView, appcore.Variant) void, viewValue EditView, param appcore.Variant) void { call(viewValue, param) }
-
-struct recordFuncData {
-    run fn(PhotoRecord) void
-}
+fn NewEditParamFunc($run fn(EditView, appcore.Variant) void) EditParamFunc { EditParamFunc { cell = cells.NewRoutine<fn(EditView, appcore.Variant) void>($run) } }
 
 struct RecordFunc implements cells.Handle<RecordFunc> {
-    cell cells.Cell<recordFuncData>
+    cell cells.Routine<fn(PhotoRecord) void>
 
     fn Clone(self) RecordFunc { RecordFunc { cell = self.cell.Clone() } }
 
@@ -132,14 +104,12 @@ struct RecordFunc implements cells.Handle<RecordFunc> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, r PhotoRecord) void { self.cell.With(fn(data recordFuncData) void capture(r) { runRecordFunc(data.run, r) }) }
+    fn Call(self, r PhotoRecord) void { self.cell.With(fn(run fn(PhotoRecord) void) void capture(r) { run(r) }) }
 }
 
-fn NoRecordFunc() RecordFunc { RecordFunc { cell = cells.NullCell<recordFuncData>() } }
+fn NoRecordFunc() RecordFunc { RecordFunc { cell = cells.NullRoutine<fn(PhotoRecord) void>() } }
 
-fn NewRecordFunc($run fn(PhotoRecord) void) RecordFunc { RecordFunc { cell = cells.NewCell<recordFuncData>(recordFuncData { run = run }) } }
-
-fn runRecordFunc(call fn(PhotoRecord) void, r PhotoRecord) void { call(r) }
+fn NewRecordFunc($run fn(PhotoRecord) void) RecordFunc { RecordFunc { cell = cells.NewRoutine<fn(PhotoRecord) void>($run) } }
 
 struct photosAppData {
     mainWindow PhotosWindow
@@ -2184,7 +2154,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const item2 = item.Clone()
         const owner = self.Clone()
         fibers.Start(fn() void capture($path2, $varId2, px, img, $item2, $owner, spinner) {
-            const background = sinty.EnterBackgroundWork()
+            const background = model.LowerWork(.Some(img.AsWidget()))
             var pb = drawing.NoPicture()
             var failure Option<values.Fault> = .None
             while true {
@@ -2990,7 +2960,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn EditParamAction(self, name String, typeValue String, func EditParamFunc) sit.SimpleAction {
-        const act = sit.NewSimpleAction(name, .Some(strings.Copy(typeValue)))
+        const act = sit.NewSimpleAction(name, ParameterType(typeValue))
         const owner = self.Clone()
         const func2 = func.Clone()
         const chosen = fn(param appcore.Variant) void capture($owner, $func2) {
@@ -3141,6 +3111,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const owner = self.Clone()
         discard sinty.Conceal(values.Must(host), sinty.Preset.Fade, 0).OnDone(fn() void capture($owner, host) {
             owner.ContentOverlay().RemoveOverlay(values.Must(host))
+            sit.ReleaseWidget(values.Must(host))
         })
         if changed {
             const photo = self.CurrentPhoto()
@@ -4146,7 +4117,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
 
     fn HandleLibraryKey(self, keyval u32, stateValue u32) bool {
         const focus = self.MainWindow().base().Window.GetFocus()
-        if !values.Must(focus).AsEditable().IsNone() || !values.Must(focus).AsText().IsNone() return false
+        if TypesText(focus) return false
         const ctrl = (stateValue & sit.ModifierTypeControlMask()) != 0
         const alt = (stateValue & sit.ModifierTypeAltMask()) != 0
         if alt return false
@@ -4232,7 +4203,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn LibAction(self, name String, func BubbleAction, typeValue String) sit.SimpleAction {
-        const act = sit.NewSimpleAction(name, .Some(strings.Copy(typeValue)))
+        const act = sit.NewSimpleAction(name, ParameterType(typeValue))
         const func2 = func.Clone()
         const chosen = fn(parameter appcore.Variant) void capture($func2) {
             func2.Call()
@@ -4922,6 +4893,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const v = self.CompareView()
         self.SetCompareView(NoCompareView())
         self.ContentOverlay().RemoveOverlay(v.base())
+        sit.ReleaseWidget(v.base())
         self.MainWindow().AllowSide(true)
         if !self.FilterRevealer().IsNone() {
             values.Must(self.FilterRevealer()).SetVisible(values.Must(self.FilterRevealer()).GetRevealChild())
@@ -4994,6 +4966,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const owner = self.Clone()
         discard sinty.Conceal(values.Must(host), sinty.Preset.Fade, 0).OnDone(fn() void capture($owner, host) {
             owner.ContentOverlay().RemoveOverlay(values.Must(host))
+            sit.ReleaseWidget(values.Must(host))
         })
         if saved {
             self.ScheduleReindex()
@@ -5158,4 +5131,20 @@ fn PhotosAppViewId(viewValue String) i64 {
 fn boundsWhenKnown(place Option<sit.WidgetBounds>) Option<sinty.Bounds> {
     const known = place else { return .None }
     .Some(sinty.Bounds { X = known.X Y = known.Y Width = known.Width Height = known.Height })
+}
+
+/// Returns the parameter type of an action, none for an empty text.
+fn ParameterType(typeValue String) Option<String> { .None if typeValue == "" else .Some(strings.Copy(typeValue)) }
+
+/// Returns the widget with the focus in the window that holds a widget.
+fn FocusAround(widget sit.Widget) Option<sit.WidgetRef> {
+    const root = widget.GetRoot() else { return .None }
+    const window = root.AsWindow() else { return .None }
+    window.GetFocus()
+}
+
+/// Tells whether the widget with the focus takes typed text.
+fn TypesText(focus Option<sit.WidgetRef>) bool {
+    const found = focus else { return false }
+    !found.AsEditable().IsNone() || !found.AsText().IsNone()
 }

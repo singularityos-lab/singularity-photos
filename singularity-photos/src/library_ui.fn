@@ -275,12 +275,8 @@ fn NewLabelBar() LabelBar {
     made
 }
 
-struct actionData {
-    run fn() void
-}
-
 struct Action implements cells.Handle<Action> {
-    cell cells.Cell<actionData>
+    cell cells.Routine<fn() void>
 
     fn Clone(self) Action { Action { cell = self.cell.Clone() } }
 
@@ -290,21 +286,15 @@ struct Action implements cells.Handle<Action> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) void { self.cell.With(fn(data actionData) void { runAction(data.run) }) }
+    fn Call(self) void { self.cell.With(fn(run fn() void) void { run() }) }
 }
 
-fn NoAction() Action { Action { cell = cells.NullCell<actionData>() } }
+fn NoAction() Action { Action { cell = cells.NullRoutine<fn() void>() } }
 
-fn NewAction($run fn() void) Action { Action { cell = cells.NewCell<actionData>(actionData { run = run }) } }
-
-fn runAction(call fn() void) void { call() }
-
-struct textActionData {
-    run fn(String) void
-}
+fn NewAction($run fn() void) Action { Action { cell = cells.NewRoutine<fn() void>($run) } }
 
 struct TextAction implements cells.Handle<TextAction> {
-    cell cells.Cell<textActionData>
+    cell cells.Routine<fn(String) void>
 
     fn Clone(self) TextAction { TextAction { cell = self.cell.Clone() } }
 
@@ -314,14 +304,12 @@ struct TextAction implements cells.Handle<TextAction> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, text String) void { self.cell.With(fn(data textActionData) void capture(text) { runTextAction(data.run, text) }) }
+    fn Call(self, text String) void { self.cell.With(fn(run fn(String) void) void capture(text) { run(text) }) }
 }
 
-fn NoTextAction() TextAction { TextAction { cell = cells.NullCell<textActionData>() } }
+fn NoTextAction() TextAction { TextAction { cell = cells.NullRoutine<fn(String) void>() } }
 
-fn NewTextAction($run fn(String) void) TextAction { TextAction { cell = cells.NewCell<textActionData>(textActionData { run = run }) } }
-
-fn runTextAction(call fn(String) void, text String) void { call(text) }
+fn NewTextAction($run fn(String) void) TextAction { TextAction { cell = cells.NewRoutine<fn(String) void>($run) } }
 
 fn LibraryDialogsMake(parent sit.Window, title String, width i32) sinty.AppDialog {
     const dlg = sinty.NewApplicationDialog(sinty.DefaultApplication(), "", -1, true)

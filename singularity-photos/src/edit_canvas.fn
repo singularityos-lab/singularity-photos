@@ -290,6 +290,20 @@ struct EditCanvas implements cells.Handle<EditCanvas> {
         self.EmitNotice("mask-overlay")
     }
 
+    /// Gives back the pictures shown when the view ends.
+    fn ReleaseTextures(self) void {
+        FreeTexture(self.Edited())
+        FreeTexture(self.Before())
+        FreeTexture(self.Uncropped())
+        FreeTexture(self.MaskOverlay())
+        self.cell.Edit(fn(&data editCanvasData) void {
+            data.edited = .None
+            data.before = .None
+            data.uncropped = .None
+            data.maskOverlay = .None
+        })
+    }
+
     fn ShowOverlay(self) bool { cells.Read(self.cell, fn(data editCanvasData) bool { data.showOverlay }) }
 
     fn SetShowOverlay(self, value bool) void {
@@ -1420,6 +1434,8 @@ fn freshEditCanvas() EditCanvas {
 fn NewEditCanvas() EditCanvas {
     const made = freshEditCanvas()
     wireEditCanvas(made)
+    const ending = made.Clone()
+    discard made.base.OnDestroy(fn() void capture($ending) { ending.ReleaseTextures() })
     made.base.SetHexpand(true)
     made.base.SetVexpand(true)
     made.base.AddCssClass("photo-edit-canvas")

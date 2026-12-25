@@ -162,6 +162,10 @@ struct GooglePhotosSource implements cells.Handle<GooglePhotosSource> {
     }
 
     fn Collect(self, method String, urlBase String, bodyBase jsondoc.Builder, result cells.List<OnlinePhoto>, cancellable streams.Cancellable) Result<bool, values.Fault> {
+        streams.Settled<bool>(cancellable, self.collectWork(method, urlBase, bodyBase, result, cancellable))
+    }
+
+    fn collectWork(self, method String, urlBase String, bodyBase jsondoc.Builder, result cells.List<OnlinePhoto>, cancellable streams.Cancellable) Result<bool, values.Fault> {
         var token = ""
         for n in range(0, 50, 1) {
             var response = accountweb.NoHttpResponse()
@@ -246,6 +250,10 @@ struct GooglePhotosSource implements cells.Handle<GooglePhotosSource> {
     }
 
     fn AppAlbum(self, cancellable streams.Cancellable) Result<String, values.Fault> {
+        streams.Settled<String>(cancellable, self.appAlbumWork(cancellable))
+    }
+
+    fn appAlbumWork(self, cancellable streams.Cancellable) Result<String, values.Fault> {
         const got = self.Albums(cancellable) else fault { return .Err(fault) }
         for a in got.Items() {
             if a.Title() == GooglePhotosSourceAppAlbum() return .Ok(a.IdValue())

@@ -12,12 +12,8 @@ import sinty.values
 import sit
 import std.text as strings
 
-struct mergeDoneData {
-    run fn(platform.File, Option<String>) void
-}
-
 struct MergeDone implements cells.Handle<MergeDone> {
-    cell cells.Cell<mergeDoneData>
+    cell cells.Routine<fn(platform.File, Option<String>) void>
 
     fn Clone(self) MergeDone { MergeDone { cell = self.cell.Clone() } }
 
@@ -27,14 +23,12 @@ struct MergeDone implements cells.Handle<MergeDone> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, result platform.File, error Option<String>) void { self.cell.With(fn(data mergeDoneData) void capture(result, error) { runMergeDone(data.run, result, error) }) }
+    fn Call(self, result platform.File, error Option<String>) void { self.cell.With(fn(run fn(platform.File, Option<String>) void) void capture(result, error) { run(result, error) }) }
 }
 
-fn NoMergeDone() MergeDone { MergeDone { cell = cells.NullCell<mergeDoneData>() } }
+fn NoMergeDone() MergeDone { MergeDone { cell = cells.NullRoutine<fn(platform.File, Option<String>) void>() } }
 
-fn NewMergeDone($run fn(platform.File, Option<String>) void) MergeDone { MergeDone { cell = cells.NewCell<mergeDoneData>(mergeDoneData { run = run }) } }
-
-fn runMergeDone(call fn(platform.File, Option<String>) void, result platform.File, error Option<String>) void { call(result, error) }
+fn NewMergeDone($run fn(platform.File, Option<String>) void) MergeDone { MergeDone { cell = cells.NewRoutine<fn(platform.File, Option<String>) void>($run) } }
 
 fn Title(kind String) String {
     if kind == "hdr" return i18n.TrIn("singularity-photos", "HDR")

@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include "compat.h"
 #include <math.h>
 #include <zlib.h>

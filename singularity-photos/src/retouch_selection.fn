@@ -307,6 +307,7 @@ fn QuickSelect(img rasters.FloatImage, existing samples.Singles, stroke samples.
     var sb2 = 0.0
     var n = 0
     const pts = stroke.Size() / 2
+    const imgData = img.Data()
     for k in range(0, pts, 1) {
         const cx = values.IntOfF64(stroke.At(k * 2))
         const cy = values.IntOfF64(stroke.At(k * 2 + 1))
@@ -328,7 +329,7 @@ fn QuickSelect(img rasters.FloatImage, existing samples.Singles, stroke samples.
                 var er = 0.0
                 var eg = 0.0
                 var eb = 0.0
-                model.PixelToEncoded(img.Data().At(values.IntOfU64(values.MulU64(idx, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(idx, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(idx, 4), 2))), &er, &eg, &eb)
+                model.PixelToEncoded(imgData.At(values.IntOfU64(values.MulU64(idx, 4))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(idx, 4), 1))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(idx, 4), 2))), &er, &eg, &eb)
                 sr += er
                 sg += eg
                 sb += eb
@@ -528,11 +529,12 @@ fn LuminanceRange(img rasters.FloatImage, lo f64, hi f64, soft f64) samples.Sing
     const h = img.Height()
     const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
     var i u64 = 0
+    const imgData = img.Data()
     while i < values.UlongOfI32(plane.Size()) {
         var er = 0.0
         var eg = 0.0
         var eb = 0.0
-        model.PixelToEncoded(img.Data().At(values.IntOfU64(values.MulU64(i, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))), &er, &eg, &eb)
+        model.PixelToEncoded(imgData.At(values.IntOfU64(values.MulU64(i, 4))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))), &er, &eg, &eb)
         const l = model.LumaEncoded(er, eg, eb)
         const a = numeric.Clamp((l - (lo - soft)) / soft, 0.0, 1.0) if soft > 0.0 else f64.From(1 if l >= lo else 0)
         const b = numeric.Clamp((hi + soft - l) / soft, 0.0, 1.0) if soft > 0.0 else f64.From(1 if l <= hi else 0)
@@ -548,11 +550,12 @@ fn ColorRange(img rasters.FloatImage, r f64, g f64, b f64, fuzziness f64) sample
     const plane = samples.NewSingles(values.IntOfU64(values.MulU64(values.UlongOfI32(w), values.UlongOfI32(h))))
     const f = values.Single(numeric.Max(0.01, fuzziness))
     var i u64 = 0
+    const imgData = img.Data()
     while i < values.UlongOfI32(plane.Size()) {
         var er = 0.0
         var eg = 0.0
         var eb = 0.0
-        model.PixelToEncoded(img.Data().At(values.IntOfU64(values.MulU64(i, 4))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), img.Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))), &er, &eg, &eb)
+        model.PixelToEncoded(imgData.At(values.IntOfU64(values.MulU64(i, 4))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 1))), imgData.At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), 2))), &er, &eg, &eb)
         const d = values.Single(numeric.Sqrt(values.Single(values.Single(values.Single(values.Single(er - r) * values.Single(er - r)) + values.Single(values.Single(eg - g) * values.Single(eg - g))) + values.Single(values.Single(eb - b) * values.Single(eb - b)))))
         plane.Set(values.IntOfU64(i), numeric.Clamp(values.Single(1.0 - values.Single(d / f)), 0.0, 1.0))
         i = values.AddU64(i, 1)

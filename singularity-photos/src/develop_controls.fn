@@ -14,12 +14,8 @@ struct developControlsBeginChange {
     coalesce bool
 }
 
-struct valueGetterData {
-    run fn() f64
-}
-
 struct ValueGetter implements cells.Handle<ValueGetter> {
-    cell cells.Cell<valueGetterData>
+    cell cells.Routine<fn() f64>
 
     fn Clone(self) ValueGetter { ValueGetter { cell = self.cell.Clone() } }
 
@@ -29,21 +25,15 @@ struct ValueGetter implements cells.Handle<ValueGetter> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) f64 { cells.Read(self.cell, fn(data valueGetterData) f64 { runValueGetter(data.run) }) }
+    fn Call(self) f64 { cells.Invoke<fn() f64, f64>(self.cell, fn(run fn() f64) f64 { run() }) }
 }
 
-fn NoValueGetter() ValueGetter { ValueGetter { cell = cells.NullCell<valueGetterData>() } }
+fn NoValueGetter() ValueGetter { ValueGetter { cell = cells.NullRoutine<fn() f64>() } }
 
-fn NewValueGetter($run fn() f64) ValueGetter { ValueGetter { cell = cells.NewCell<valueGetterData>(valueGetterData { run = run }) } }
-
-fn runValueGetter(call fn() f64) f64 { call() }
-
-struct valueSetterData {
-    run fn(f64) void
-}
+fn NewValueGetter($run fn() f64) ValueGetter { ValueGetter { cell = cells.NewRoutine<fn() f64>($run) } }
 
 struct ValueSetter implements cells.Handle<ValueSetter> {
-    cell cells.Cell<valueSetterData>
+    cell cells.Routine<fn(f64) void>
 
     fn Clone(self) ValueSetter { ValueSetter { cell = self.cell.Clone() } }
 
@@ -53,21 +43,15 @@ struct ValueSetter implements cells.Handle<ValueSetter> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, v f64) void { self.cell.With(fn(data valueSetterData) void capture(v) { runValueSetter(data.run, v) }) }
+    fn Call(self, v f64) void { self.cell.With(fn(run fn(f64) void) void capture(v) { run(v) }) }
 }
 
-fn NoValueSetter() ValueSetter { ValueSetter { cell = cells.NullCell<valueSetterData>() } }
+fn NoValueSetter() ValueSetter { ValueSetter { cell = cells.NullRoutine<fn(f64) void>() } }
 
-fn NewValueSetter($run fn(f64) void) ValueSetter { ValueSetter { cell = cells.NewCell<valueSetterData>(valueSetterData { run = run }) } }
-
-fn runValueSetter(call fn(f64) void, v f64) void { call(v) }
-
-struct valueFormatData {
-    run fn(f64) String
-}
+fn NewValueSetter($run fn(f64) void) ValueSetter { ValueSetter { cell = cells.NewRoutine<fn(f64) void>($run) } }
 
 struct ValueFormat implements cells.Handle<ValueFormat> {
-    cell cells.Cell<valueFormatData>
+    cell cells.Routine<fn(f64) String>
 
     fn Clone(self) ValueFormat { ValueFormat { cell = self.cell.Clone() } }
 
@@ -77,21 +61,15 @@ struct ValueFormat implements cells.Handle<ValueFormat> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, v f64) String { cells.Read(self.cell, fn(data valueFormatData) String capture(v) { runValueFormat(data.run, v) }) }
+    fn Call(self, v f64) String { cells.Invoke<fn(f64) String, String>(self.cell, fn(run fn(f64) String) String capture(v) { run(v) }) }
 }
 
-fn NoValueFormat() ValueFormat { ValueFormat { cell = cells.NullCell<valueFormatData>() } }
+fn NoValueFormat() ValueFormat { ValueFormat { cell = cells.NullRoutine<fn(f64) String>() } }
 
-fn NewValueFormat($run fn(f64) String) ValueFormat { ValueFormat { cell = cells.NewCell<valueFormatData>(valueFormatData { run = run }) } }
-
-fn runValueFormat(call fn(f64) String, v f64) String { call(v) }
-
-struct editActionData {
-    run fn() void
-}
+fn NewValueFormat($run fn(f64) String) ValueFormat { ValueFormat { cell = cells.NewRoutine<fn(f64) String>($run) } }
 
 struct EditAction implements cells.Handle<EditAction> {
-    cell cells.Cell<editActionData>
+    cell cells.Routine<fn() void>
 
     fn Clone(self) EditAction { EditAction { cell = self.cell.Clone() } }
 
@@ -101,14 +79,12 @@ struct EditAction implements cells.Handle<EditAction> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) void { self.cell.With(fn(data editActionData) void { runEditAction(data.run) }) }
+    fn Call(self) void { self.cell.With(fn(run fn() void) void { run() }) }
 }
 
-fn NoEditAction() EditAction { EditAction { cell = cells.NullCell<editActionData>() } }
+fn NoEditAction() EditAction { EditAction { cell = cells.NullRoutine<fn() void>() } }
 
-fn NewEditAction($run fn() void) EditAction { EditAction { cell = cells.NewCell<editActionData>(editActionData { run = run }) } }
-
-fn runEditAction(call fn() void) void { call() }
+fn NewEditAction($run fn() void) EditAction { EditAction { cell = cells.NewRoutine<fn() void>($run) } }
 
 struct sliderBindingData {
     scale Option<sit.Scale>
@@ -667,9 +643,8 @@ struct DevelopSection implements cells.Handle<DevelopSection> {
         }
         var child = self.Group().Root.GetFirstChild()
         while !child.IsNone() {
-            if !values.Must(child).AsListBox().IsNone() {
-                values.Must(child).SetVisible(valueValue)
-            }
+            const shown = values.Must(child)
+            if !shown.AsListBox().IsNone() { shown.SetVisible(valueValue) }
             child = values.Must(child).GetNextSibling()
         }
         self.Toggle().SetIconName("go-up-symbolic" if valueValue else "go-down-symbolic")

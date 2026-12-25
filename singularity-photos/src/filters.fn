@@ -598,7 +598,7 @@ fn SmartRulesRuleMatches(rule SmartRule, r PhotoRecord, catalog Catalog) bool {
     if subject == "date" {
         if r.Captured() <= 0 return false
         if rule.Op() == "within-days" {
-            const days = numeric.ParseInt64(rule.Value())
+            const days = values.ParseLong(rule.Value(), 0)
             const now = values.RealMicros() / 1000000
             return now - r.Captured() <= days * 86400
         }

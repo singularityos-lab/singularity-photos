@@ -17,12 +17,8 @@ import sit
 import std.format
 import std.text as strings
 
-struct windowActionFuncData {
-    run fn(appcore.Variant) void
-}
-
 struct WindowActionFunc implements cells.Handle<WindowActionFunc> {
-    cell cells.Cell<windowActionFuncData>
+    cell cells.Routine<fn(appcore.Variant) void>
 
     fn Clone(self) WindowActionFunc { WindowActionFunc { cell = self.cell.Clone() } }
 
@@ -32,21 +28,15 @@ struct WindowActionFunc implements cells.Handle<WindowActionFunc> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, p appcore.Variant) void { self.cell.With(fn(data windowActionFuncData) void capture(p) { runWindowActionFunc(data.run, p) }) }
+    fn Call(self, p appcore.Variant) void { self.cell.With(fn(run fn(appcore.Variant) void) void capture(p) { run(p) }) }
 }
 
-fn NoWindowActionFunc() WindowActionFunc { WindowActionFunc { cell = cells.NullCell<windowActionFuncData>() } }
+fn NoWindowActionFunc() WindowActionFunc { WindowActionFunc { cell = cells.NullRoutine<fn(appcore.Variant) void>() } }
 
-fn NewWindowActionFunc($run fn(appcore.Variant) void) WindowActionFunc { WindowActionFunc { cell = cells.NewCell<windowActionFuncData>(windowActionFuncData { run = run }) } }
-
-fn runWindowActionFunc(call fn(appcore.Variant) void, p appcore.Variant) void { call(p) }
-
-struct sliderChangedData {
-    run fn(f64) void
-}
+fn NewWindowActionFunc($run fn(appcore.Variant) void) WindowActionFunc { WindowActionFunc { cell = cells.NewRoutine<fn(appcore.Variant) void>($run) } }
 
 struct SliderChanged implements cells.Handle<SliderChanged> {
-    cell cells.Cell<sliderChangedData>
+    cell cells.Routine<fn(f64) void>
 
     fn Clone(self) SliderChanged { SliderChanged { cell = self.cell.Clone() } }
 
@@ -56,21 +46,15 @@ struct SliderChanged implements cells.Handle<SliderChanged> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, v f64) void { self.cell.With(fn(data sliderChangedData) void capture(v) { runSliderChanged(data.run, v) }) }
+    fn Call(self, v f64) void { self.cell.With(fn(run fn(f64) void) void capture(v) { run(v) }) }
 }
 
-fn NoSliderChanged() SliderChanged { SliderChanged { cell = cells.NullCell<sliderChangedData>() } }
+fn NoSliderChanged() SliderChanged { SliderChanged { cell = cells.NullRoutine<fn(f64) void>() } }
 
-fn NewSliderChanged($run fn(f64) void) SliderChanged { SliderChanged { cell = cells.NewCell<sliderChangedData>(sliderChangedData { run = run }) } }
-
-fn runSliderChanged(call fn(f64) void, v f64) void { call(v) }
-
-struct chipSelectedData {
-    run fn(String) void
-}
+fn NewSliderChanged($run fn(f64) void) SliderChanged { SliderChanged { cell = cells.NewRoutine<fn(f64) void>($run) } }
 
 struct ChipSelected implements cells.Handle<ChipSelected> {
-    cell cells.Cell<chipSelectedData>
+    cell cells.Routine<fn(String) void>
 
     fn Clone(self) ChipSelected { ChipSelected { cell = self.cell.Clone() } }
 
@@ -80,21 +64,15 @@ struct ChipSelected implements cells.Handle<ChipSelected> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, id String) void { self.cell.With(fn(data chipSelectedData) void capture(id) { runChipSelected(data.run, id) }) }
+    fn Call(self, id String) void { self.cell.With(fn(run fn(String) void) void capture(id) { run(id) }) }
 }
 
-fn NoChipSelected() ChipSelected { ChipSelected { cell = cells.NullCell<chipSelectedData>() } }
+fn NoChipSelected() ChipSelected { ChipSelected { cell = cells.NullRoutine<fn(String) void>() } }
 
-fn NewChipSelected($run fn(String) void) ChipSelected { ChipSelected { cell = cells.NewCell<chipSelectedData>(chipSelectedData { run = run }) } }
-
-fn runChipSelected(call fn(String) void, id String) void { call(id) }
-
-struct switchChangedData {
-    run fn(bool) void
-}
+fn NewChipSelected($run fn(String) void) ChipSelected { ChipSelected { cell = cells.NewRoutine<fn(String) void>($run) } }
 
 struct SwitchChanged implements cells.Handle<SwitchChanged> {
-    cell cells.Cell<switchChangedData>
+    cell cells.Routine<fn(bool) void>
 
     fn Clone(self) SwitchChanged { SwitchChanged { cell = self.cell.Clone() } }
 
@@ -104,21 +82,15 @@ struct SwitchChanged implements cells.Handle<SwitchChanged> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, v bool) void { self.cell.With(fn(data switchChangedData) void capture(v) { runSwitchChanged(data.run, v) }) }
+    fn Call(self, v bool) void { self.cell.With(fn(run fn(bool) void) void capture(v) { run(v) }) }
 }
 
-fn NoSwitchChanged() SwitchChanged { SwitchChanged { cell = cells.NullCell<switchChangedData>() } }
+fn NoSwitchChanged() SwitchChanged { SwitchChanged { cell = cells.NullRoutine<fn(bool) void>() } }
 
-fn NewSwitchChanged($run fn(bool) void) SwitchChanged { SwitchChanged { cell = cells.NewCell<switchChangedData>(switchChangedData { run = run }) } }
-
-fn runSwitchChanged(call fn(bool) void, v bool) void { call(v) }
-
-struct threadWorkData {
-    run fn() void
-}
+fn NewSwitchChanged($run fn(bool) void) SwitchChanged { SwitchChanged { cell = cells.NewRoutine<fn(bool) void>($run) } }
 
 struct ThreadWork implements cells.Handle<ThreadWork> {
-    cell cells.Cell<threadWorkData>
+    cell cells.Routine<fn() void>
 
     fn Clone(self) ThreadWork { ThreadWork { cell = self.cell.Clone() } }
 
@@ -128,14 +100,12 @@ struct ThreadWork implements cells.Handle<ThreadWork> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) void { self.cell.With(fn(data threadWorkData) void { runThreadWork(data.run) }) }
+    fn Call(self) void { self.cell.With(fn(run fn() void) void { run() }) }
 }
 
-fn NoThreadWork() ThreadWork { ThreadWork { cell = cells.NullCell<threadWorkData>() } }
+fn NoThreadWork() ThreadWork { ThreadWork { cell = cells.NullRoutine<fn() void>() } }
 
-fn NewThreadWork($run fn() void) ThreadWork { ThreadWork { cell = cells.NewCell<threadWorkData>(threadWorkData { run = run }) } }
-
-fn runThreadWork(call fn() void) void { call() }
+fn NewThreadWork($run fn() void) ThreadWork { ThreadWork { cell = cells.NewRoutine<fn() void>($run) } }
 
 struct retouchViewData {
     canvas RetouchCanvas
@@ -389,7 +359,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
     }
 
     fn WindowAction(self, win sit.ApplicationWindow, name String, typeValue String, func WindowActionFunc) void {
-        const act = sit.NewSimpleAction(name, .Some(strings.Copy(typeValue)))
+        const act = sit.NewSimpleAction(name, ParameterType(typeValue))
         const func2 = func.Clone()
         const chosen = fn(p appcore.Variant) void capture($func2) {
             func2.Call(p)
@@ -2436,8 +2406,8 @@ struct RetouchView implements cells.Handle<RetouchView> {
 
     fn OnKey(self, keyval u32, keycode u32, stateValue u32) bool {
         if self.Document().IsNull() return false
-        const focus = values.Must(values.Must(self.base().GetRoot()).AsWindow()).GetFocus() if !self.base().GetRoot().IsNone() else .None
-        if !values.Must(focus).AsText().IsNone() || !values.Must(focus).AsTextView().IsNone() return false
+        const focus = FocusAround(self.base())
+        if !focus.IsNone() && (!values.Must(focus).AsText().IsNone() || !values.Must(focus).AsTextView().IsNone()) return false
         const ctrl = (stateValue & sit.ModifierTypeControlMask()) != 0
         const shift = (stateValue & sit.ModifierTypeShiftMask()) != 0
         if ctrl {

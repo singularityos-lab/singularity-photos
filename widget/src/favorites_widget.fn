@@ -201,20 +201,25 @@ struct decodedPhoto {
 fn loadPicture(picture sit.Picture, path String, asked String, width i32, height i32) void {
     if path == "" || !gio.FileTest(path, gio.FileTestExists()) return
     const wanted = text.Copy(path)
+    const source = text.Copy(asked)
     discard sinty.RunWithResult<decodedPhoto>(fn() decodedPhoto capture($wanted, width, height) {
         match sinty.LoadScaledImage(wanted, width, height, true) {
             Ok(image): decodedPhoto { image = .Some(image) problem = "" }
             Err(error): decodedPhoto { image = .None problem = text.Copy(error.Message) }
         }
-    }, fn(answer decodedPhoto) void capture(picture, asked) {
-        match answer.image {
-            Some(image): {
-                const texture = sinty.ScaledImageTexture(image) else { return }
-                if picture.IsAlive() { picture.SetPaintable(texture) }
-            }
-            None: sit.Warning("", "photos widget: cannot load " + asked + ": " + answer.problem)
+    }, fn(answer decodedPhoto) void capture(picture, $source) { showPicture(picture, source, answer.image, answer.problem) })
+}
+
+/// Shows a decoded photo, or says why there is none.
+fn showPicture(picture sit.Picture, source String, decoded Option<sinty.ScaledImage>, problem String) void {
+    match decoded {
+        Some(image): {
+            const texture = sinty.ScaledImageTexture(image) else { return }
+            if picture.IsAlive() { picture.SetPaintable(texture) }
+            sit.ReleasePaintable(texture)
         }
-    })
+        None: sit.Warning("", "photos widget: cannot load " + text.Copy(source) + ": " + text.Copy(problem))
+    }
 }
 
 fn newFavoritesInstance(size sinty.WidgetSize) sit.WidgetRef {

@@ -15,12 +15,8 @@ import sit
 import std.format
 import std.text as strings
 
-struct facesChangedData {
-    run fn() void
-}
-
 struct FacesChanged implements cells.Handle<FacesChanged> {
-    cell cells.Cell<facesChangedData>
+    cell cells.Routine<fn() void>
 
     fn Clone(self) FacesChanged { FacesChanged { cell = self.cell.Clone() } }
 
@@ -30,14 +26,12 @@ struct FacesChanged implements cells.Handle<FacesChanged> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self) void { self.cell.With(fn(data facesChangedData) void { runFacesChanged(data.run) }) }
+    fn Call(self) void { self.cell.With(fn(run fn() void) void { run() }) }
 }
 
-fn NoFacesChanged() FacesChanged { FacesChanged { cell = cells.NullCell<facesChangedData>() } }
+fn NoFacesChanged() FacesChanged { FacesChanged { cell = cells.NullRoutine<fn() void>() } }
 
-fn NewFacesChanged($run fn() void) FacesChanged { FacesChanged { cell = cells.NewCell<facesChangedData>(facesChangedData { run = run }) } }
-
-fn runFacesChanged(call fn() void) void { call() }
+fn NewFacesChanged($run fn() void) FacesChanged { FacesChanged { cell = cells.NewRoutine<fn() void>($run) } }
 
 struct faceScanResultData {
     photoId i64
@@ -490,7 +484,7 @@ struct PeopleView implements cells.Handle<PeopleView> {
         const paths2 = paths.Clone()
         const owner2 = self.Clone()
         fibers.Start(fn() void capture(total, $c2, $ids2, $paths2, $owner2, quiet) {
-            const background = sinty.EnterBackgroundWork()
+            const background = model.LowerWork(.Some(owner2.Status().AsWidget()))
             var found = 0
             var i = 0
             while i < total && !c2.IsCancelled() {

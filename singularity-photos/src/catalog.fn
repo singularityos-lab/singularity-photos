@@ -4,10 +4,8 @@ import photos.model
 import sinty.cells
 import sinty.i18n
 import sinty.numeric
-import sinty.platform
 import sinty.samples
 import sinty.sqlite
-import sinty.streams
 import sinty.values
 import std.format
 import std.text as strings
@@ -1718,37 +1716,7 @@ fn CatalogKindFor(name String) String {
     return "photo"
 }
 
-fn CatalogFileHash(path String) Option<String> {
-    var failure Option<values.Fault> = .None
-    while true {
-        const file = platform.FileForPath(path)
-        const got = streams.OpenFile(cells.OrEmpty(file.GetPath())) else fault {
-            failure = .Some(fault)
-            break
-        }
-        const stream = got.Clone()
-        const sum = platform.NewChecksum(platform.ChecksumType.Sha256)
-        const buf = values.NewOctets(65536)
-        var n i64 = 0
-        while true {
-            const got2 = stream.Read(buf, streams.NoCancellable()) else fault {
-                failure = .Some(fault)
-                break
-            }
-            n = got2
-            if !(n > 0) break
-            sum.Update(buf, values.IntOfI64(n))
-        }
-        return .Some(sum.GetString())
-    }
-    match failure {
-        Some(e): {
-            return .None
-        }
-        None: {}
-    }
-    panic("not reached")
-}
+fn CatalogFileHash(path String) Option<String> { model.FileHash(path) }
 
 fn CatalogEncodeFloats(v samples.Singles) String {
     const sb = cells.NewWriter()

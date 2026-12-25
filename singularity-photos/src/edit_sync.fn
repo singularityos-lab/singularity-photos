@@ -8,12 +8,8 @@ import sinty.values
 import sit
 import std.text as strings
 
-struct groupsChosenData {
-    run fn(cells.List<String>) void
-}
-
 struct GroupsChosen implements cells.Handle<GroupsChosen> {
-    cell cells.Cell<groupsChosenData>
+    cell cells.Routine<fn(cells.List<String>) void>
 
     fn Clone(self) GroupsChosen { GroupsChosen { cell = self.cell.Clone() } }
 
@@ -23,14 +19,12 @@ struct GroupsChosen implements cells.Handle<GroupsChosen> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, groups cells.List<String>) void { self.cell.With(fn(data groupsChosenData) void capture(groups) { runGroupsChosen(data.run, groups) }) }
+    fn Call(self, groups cells.List<String>) void { self.cell.With(fn(run fn(cells.List<String>) void) void capture(groups) { run(groups) }) }
 }
 
-fn NoGroupsChosen() GroupsChosen { GroupsChosen { cell = cells.NullCell<groupsChosenData>() } }
+fn NoGroupsChosen() GroupsChosen { GroupsChosen { cell = cells.NullRoutine<fn(cells.List<String>) void>() } }
 
-fn NewGroupsChosen($run fn(cells.List<String>) void) GroupsChosen { GroupsChosen { cell = cells.NewCell<groupsChosenData>(groupsChosenData { run = run }) } }
-
-fn runGroupsChosen(call fn(cells.List<String>) void, groups cells.List<String>) void { call(groups) }
+fn NewGroupsChosen($run fn(cells.List<String>) void) GroupsChosen { GroupsChosen { cell = cells.NewRoutine<fn(cells.List<String>) void>($run) } }
 
 fn EditSyncChooseGroups(parent sit.Window, title String, actionLabel String, done GroupsChosen) void {
     const dlg = LibraryDialogsMake(parent, title, 420)

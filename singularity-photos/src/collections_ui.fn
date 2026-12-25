@@ -8,12 +8,8 @@ import sit
 import std.format
 import std.text as strings
 
-struct collectionDoneData {
-    run fn(CollectionRecord) void
-}
-
 struct CollectionDone implements cells.Handle<CollectionDone> {
-    cell cells.Cell<collectionDoneData>
+    cell cells.Routine<fn(CollectionRecord) void>
 
     fn Clone(self) CollectionDone { CollectionDone { cell = self.cell.Clone() } }
 
@@ -23,14 +19,12 @@ struct CollectionDone implements cells.Handle<CollectionDone> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, collection CollectionRecord) void { self.cell.With(fn(data collectionDoneData) void capture(collection) { runCollectionDone(data.run, collection) }) }
+    fn Call(self, collection CollectionRecord) void { self.cell.With(fn(run fn(CollectionRecord) void) void capture(collection) { run(collection) }) }
 }
 
-fn NoCollectionDone() CollectionDone { CollectionDone { cell = cells.NullCell<collectionDoneData>() } }
+fn NoCollectionDone() CollectionDone { CollectionDone { cell = cells.NullRoutine<fn(CollectionRecord) void>() } }
 
-fn NewCollectionDone($run fn(CollectionRecord) void) CollectionDone { CollectionDone { cell = cells.NewCell<collectionDoneData>(collectionDoneData { run = run }) } }
-
-fn runCollectionDone(call fn(CollectionRecord) void, collection CollectionRecord) void { call(collection) }
+fn NewCollectionDone($run fn(CollectionRecord) void) CollectionDone { CollectionDone { cell = cells.NewRoutine<fn(CollectionRecord) void>($run) } }
 
 fn ParentDropdown(catalog Catalog, selected i64, &sets cells.List<CollectionRecord>) IndexChoiceRow {
     sets = cells.Handles<CollectionRecord>()
