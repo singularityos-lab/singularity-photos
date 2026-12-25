@@ -106,7 +106,8 @@ fn SaveOra(document RetouchDocument) Result<num.Octets, PhotoError> {
     out.xml = out.xml + ">\n  <stack>\n"
     out.writeList(document, document.Layers, 2)
     out.xml = out.xml + "  </stack>\n</image>\n"
-    out.zip.AddText("stack.xml", out.xml, true)
+    const stack = replace out.xml with ""
+    out.zip.AddText("stack.xml", stack, true)
     out.put("mergedimage.png", PngOfWorking(document.Composite, false))
     out.put("Thumbnails/thumbnail.png", PngOfWorking(document.Composite.ScaledToFit(256), false))
     const problem = replace out.problem with .None
