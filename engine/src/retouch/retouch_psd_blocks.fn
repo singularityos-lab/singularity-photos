@@ -1,0 +1,426 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+/// Tells whether the length of a block takes eight bytes in a large document.
+fn hasLongLength(key String) bool {
+    oneOf(key, ["LMsk", "Lr16", "Lr32", "Layr", "Mt16", "Mt32", "Mtrn", "Alph", "FMsk", "lnk2", "FEid", "FXid", "PxSD"])
+}
+
+fn doubleAt(data num.Octets, at i32) f64 {
+    const high = num.UnsignedOf(be32(data, at))
+    const low = num.UnsignedOf(be32(data, at + 4))
+    doubleFromBits((u64.From(high) << 32) | u64.From(low))
+}
+
+/// Finds a value of a descriptor by its key and type, written one after the
+/// other; returns where the value starts, or -1.
+fn descriptorValue(data num.Octets, from i32, to i32, name String) i32 {
+    var i = from
+    while i + 12 <= to {
+        if matches(data, i, name) return i + 8
+        i += 1
+    }
+    -1
+}
+
+fn descriptorReal(data num.Octets, from i32, to i32, name String) Option<f64> {
+    const at = descriptorValue(data, from, to, name)
+    if at < 0 || at + 8 > to return .None
+    .Some(doubleAt(data, at))
+}
+
+fn descriptorWhole(data num.Octets, from i32, to i32, name String, fallback f64) f64 {
+    const at = descriptorValue(data, from, to, name)
+    if at < 0 || at + 4 > to return fallback
+    num.Real(num.IntOfWrapping(be32(data, at)))
+}
+
+/// Returns the encoded colour of a solid colour layer.
+fn solidColor(data num.Octets, from i32, to i32) Option<imaging.Rgba> {
+    match descriptorReal(data, from, to, "Rd  doub") {
+        Some(red): {
+            const green = descriptorReal(data, from, to, "Grn doub") else { return .None }
+            const blue = descriptorReal(data, from, to, "Bl  doub") else { return .None }
+            return .Some(imaging.Rgba { R = unit(red / 255.0) G = unit(green / 255.0) B = unit(blue / 255.0) A = 1.0 })
+        }
+        None: {}
+    }
+    match descriptorReal(data, from, to, "Cyn doub") {
+        Some(cyan): {
+            const magenta = descriptorReal(data, from, to, "Mgntdoub") else { return .None }
+            const yellow = descriptorReal(data, from, to, "Ylw doub") else { return .None }
+            const black = descriptorReal(data, from, to, "Blckdoub") else { return .None }
+            return .Some(inkColor(1.0 - cyan / 100.0, 1.0 - magenta / 100.0, 1.0 - yellow / 100.0, 1.0 - black / 100.0, 1.0))
+        }
+        None: {}
+    }
+    const ink = descriptorReal(data, from, to, "Gry doub") else { return .None }
+    .Some(grayWith(unit(1.0 - ink / 100.0), 1.0))
+}
+
+/// Mixes the four inks of a print; 1 stands for no ink.
+fn inkColor(c f64, m f64, y f64, k f64, alpha f64) imaging.Rgba {
+    imaging.Rgba { R = unit(c * k) G = unit(m * k) B = unit(y * k) A = alpha }
+}
+
+fn labCube(v f64) f64 {
+    if v > 6.0 / 29.0 { v * v * v } else { (v - 16.0 / 116.0) * 108.0 / 841.0 }
+}
+
+/// Turns a Lab colour under D50 light into encoded sRGB.
+fn labColor(l f64, a f64, b f64, alpha f64) imaging.Rgba {
+    const fy = (l + 16.0) / 116.0
+    const x = labCube(fy + a / 500.0) * 0.9642
+    const y = labCube(fy)
+    const z = labCube(fy - b / 200.0) * 0.8249
+    imaging.Rgba {
+        R = unit(imaging.LinearToSrgb(unit(3.1338561 * x - 1.6168667 * y - 0.4906146 * z)))
+        G = unit(imaging.LinearToSrgb(unit(1.9161415 * y - 0.9787684 * x + 0.0334540 * z)))
+        B = unit(imaging.LinearToSrgb(unit(0.0719453 * x - 0.2289914 * y + 1.4052427 * z)))
+        A = alpha
+    }
+}
+
+/// Reads an adjustment layer; nothing when the kind is not known here.
+fn adjustmentFromBlock(key String, data num.Octets, from i32, to i32) Option<RetouchAdjustment> {
+    var r = psdReader { data = data.Share() pos = from broken = false large = false }
+    if key == "nvrt" return .Some(NewRetouchAdjustment("invert"))
+    if key == "thrs" {
+        var out = NewRetouchAdjustment("threshold")
+        out.Put("level", num.Real(r.u16()) / 255.0)
+        return .Some(out)
+    }
+    if key == "expA" && to - from >= 14 {
+        var out = NewRetouchAdjustment("exposure")
+        r.skip(2)
+        out.Put("exposure", floatFromBits(r.u32()))
+        out.Put("offset", floatFromBits(r.u32()))
+        out.Put("gamma", floatFromBits(r.u32()))
+        return .Some(out)
+    }
+    if key == "brit" && to - from >= 4 {
+        var out = NewRetouchAdjustment("brightness-contrast")
+        out.Put("brightness", num.Real(r.i16()) / 127.5)
+        out.Put("contrast", num.Real(r.i16()) / 100.0)
+        return .Some(out)
+    }
+    if key == "CgEd" {
+        var out = NewRetouchAdjustment("brightness-contrast")
+        out.Put("brightness", descriptorWhole(data, from, to, "Brghlong", 0.0) / 127.5)
+        out.Put("contrast", descriptorWhole(data, from, to, "Cntrlong", 0.0) / 100.0)
+        return .Some(out)
+    }
+    if key == "blwh" {
+        var out = NewRetouchAdjustment("black-white")
+        out.Put("reds", descriptorWhole(data, from, to, "Rd  long", 40.0) / 100.0)
+        out.Put("yellows", descriptorWhole(data, from, to, "Yllwlong", 60.0) / 100.0)
+        out.Put("greens", descriptorWhole(data, from, to, "Grn long", 40.0) / 100.0)
+        out.Put("cyans", descriptorWhole(data, from, to, "Cyn long", 60.0) / 100.0)
+        out.Put("blues", descriptorWhole(data, from, to, "Bl  long", 20.0) / 100.0)
+        out.Put("magentas", descriptorWhole(data, from, to, "Mgntlong", 80.0) / 100.0)
+        return .Some(out)
+    }
+    if key == "hue2" && to - from >= 16 return .Some(hueFromBlock(&r))
+    if key == "levl" && to - from >= 42 return .Some(levelsFromBlock(&r))
+    if key == "curv" && to - from >= 7 return curvesFromBlock(&r, to)
+    .None
+}
+
+fn hueFromBlock(&r psdReader) RetouchAdjustment {
+    var out = NewRetouchAdjustment("hue-saturation")
+    r.skip(2)
+    const colorize = r.u8() != 0
+    r.skip(if colorize { 1 } else { 7 })
+    const hue = num.Real(r.i16())
+    const saturation = num.Real(r.i16()) / 100.0
+    out.Put("hue", if hue > 180.0 { hue - 360.0 } else { hue })
+    out.Put("saturation", if colorize { saturation * 2.0 - 1.0 } else { saturation })
+    out.Put("lightness", num.Real(r.i16()) / 100.0)
+    if colorize { out.Put("colorize", 1.0) }
+    out
+}
+
+/// The five numbers of the levels of one channel.
+struct levelStep {
+    Low f64
+    High f64
+    OutLow f64
+    OutHigh f64
+    Gamma f64
+
+    fn plain(self) bool {
+        self.Low == 0.0 && self.High == 1.0 && self.OutLow == 0.0 && self.OutHigh == 1.0 && self.Gamma == 1.0
+    }
+
+    fn curve(self) CurvePoints {
+        var x = num.NewNumbers()
+        var y = num.NewNumbers()
+        var i = 0
+        while i <= 16 {
+            const v = num.Real(i) / 16.0
+            x.Push(v)
+            y.Push(self.OutLow + (self.OutHigh - self.OutLow) * num.Pow(unit((v - self.Low) / num.Max(0.0001, self.High - self.Low)), 1.0 / num.Max(0.1, self.Gamma)))
+            i += 1
+        }
+        var out = NewCurvePoints()
+        out.SetPoints(x, y)
+        out
+    }
+}
+
+fn readLevelStep(&r psdReader) levelStep {
+    const low = num.Real(r.u16()) / 255.0
+    const high = num.Real(r.u16()) / 255.0
+    const outLow = num.Real(r.u16()) / 255.0
+    const outHigh = num.Real(r.u16()) / 255.0
+    levelStep { Low = low High = high OutLow = outLow OutHigh = outHigh Gamma = num.Real(r.u16()) / 100.0 }
+}
+
+fn levelsFromBlock(&r psdReader) RetouchAdjustment {
+    r.skip(2)
+    const all = readLevelStep(&r)
+    const red = readLevelStep(&r)
+    const green = readLevelStep(&r)
+    const blue = readLevelStep(&r)
+    if red.plain() && green.plain() && blue.plain() {
+        var out = NewRetouchAdjustment("levels")
+        out.Put("input-black", all.Low)
+        out.Put("input-white", all.High)
+        out.Put("output-black", all.OutLow)
+        out.Put("output-white", all.OutHigh)
+        out.Put("gamma", all.Gamma)
+        return out
+    }
+    var out = NewRetouchAdjustment("curves")
+    if !all.plain() { out.SetCurve(0, all.curve()) }
+    if !red.plain() { out.SetCurve(1, red.curve()) }
+    if !green.plain() { out.SetCurve(2, green.curve()) }
+    if !blue.plain() { out.SetCurve(3, blue.curve()) }
+    out
+}
+
+fn curvesFromBlock(&r psdReader, end i32) Option<RetouchAdjustment> {
+    var out = NewRetouchAdjustment("curves")
+    const mapped = r.u8() != 0
+    const version = r.u16()
+    const marks = num.IntOfWrapping(r.u32())
+    var channel = 0
+    while channel < 4 {
+        const present = if version == 1 { ((marks >> channel) & 1) == 1 } else { channel < marks }
+        if present {
+            const curve = readCurveBlock(&r, mapped)
+            if r.broken || r.pos > end return .None
+            out.SetCurve(channel, curve)
+        }
+        channel += 1
+    }
+    .Some(out)
+}
+
+fn readCurveBlock(&r psdReader, mapped bool) CurvePoints {
+    var x = num.NewNumbers()
+    var y = num.NewNumbers()
+    if mapped {
+        var i = 0
+        while i < 256 {
+            const v = r.u8()
+            if i % 15 == 0 {
+                x.Push(num.Real(i) / 255.0)
+                y.Push(num.Real(v) / 255.0)
+            }
+            i += 1
+        }
+    } else {
+        const count = r.u16()
+        var last = 0.0
+        var i = 0
+        while i < count && !r.broken {
+            last = num.Real(r.u16()) / 255.0
+            const at = num.Real(r.u16()) / 255.0
+            if i == 0 && at > 0.0 {
+                x.Push(0.0)
+                y.Push(last)
+            }
+            x.Push(at)
+            y.Push(last)
+            i += 1
+        }
+        if x.Len() > 0 && x.Last() < 1.0 {
+            x.Push(1.0)
+            y.Push(last)
+        }
+    }
+    var out = NewCurvePoints()
+    out.SetPoints(x, y)
+    out
+}
+
+/// One run of straight edges, two numbers for each point.
+struct pathRun implements col.Cloner<pathRun> {
+    Points num.Numbers
+    Rule i32
+
+    fn Clone(self) pathRun { pathRun { Points = self.Points.Copy() Rule = self.Rule } }
+}
+
+fn pathNumber(&r psdReader) f64 { num.Real(r.i32At()) / 16777216.0 }
+
+/// Reads the outlines of a vector mask, in pixels of the document.
+fn readPathRuns(&r psdReader, end i32, w i32, h i32) col.Vec<pathRun> {
+    var runs = col.NewVec<pathRun>()
+    var rule = 1
+    while r.pos + 26 <= end && !r.broken {
+        const start = r.pos
+        const kind = r.u16()
+        if kind == 0 || kind == 3 {
+            const knots = r.u16()
+            const found = r.i16()
+            if found >= 0 || runs.Len() == 0 { rule = found }
+            const next = if found < 0 && runs.Len() > 0 { -1 } else { rule }
+            r.seek(start + 26)
+            const points = readKnots(&r, knots, end, num.Real(w), num.Real(h))
+            if points.Len() >= 6 { runs.Push(pathRun { Points = points Rule = next }) }
+        } else {
+            r.seek(start + 26)
+        }
+    }
+    runs
+}
+
+fn readKnots(&r psdReader, count i32, end i32, w f64, h f64) num.Numbers {
+    var knots = num.NewNumbers()
+    var i = 0
+    while i < count && r.pos + 26 <= end {
+        r.skip(2)
+        var k = 0
+        while k < 3 {
+            const y = pathNumber(&r) * h
+            knots.Push(pathNumber(&r) * w)
+            knots.Push(y)
+            k += 1
+        }
+        i += 1
+    }
+    const total = knots.Len() / 6
+    var out = num.NewNumbers()
+    i = 0
+    while i < total {
+        const a = i * 6
+        const b = ((i + 1) % total) * 6
+        var step = 0
+        while step < 16 {
+            const t = num.Real(step) / 16.0
+            out.Push(bezierAt(knots.At(a + 2), knots.At(a + 4), knots.At(b), knots.At(b + 2), t))
+            out.Push(bezierAt(knots.At(a + 3), knots.At(a + 5), knots.At(b + 1), knots.At(b + 3), t))
+            step += 1
+        }
+        i += 1
+    }
+    out
+}
+
+fn bezierAt(a f64, b f64, c f64, d f64, t f64) f64 {
+    const u = 1.0 - t
+    u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+}
+
+/// Adds the part of a row between two places to its coverage.
+fn coverSpan(&row num.Floats, from f64, to f64, weight f64) void {
+    const low = num.Max(0.0, from)
+    const high = num.Min(num.Real(row.Len()), to)
+    if high <= low return
+    var x = num.Int(low)
+    while x < row.Len() && num.Real(x) < high {
+        const part = num.Min(high, num.Real(x + 1)) - num.Max(low, num.Real(x))
+        row.Set(x, row.At(x) + part * weight)
+        x += 1
+    }
+}
+
+/// Adds the inside of a run to a row, with every crossing turning it over.
+fn crossingsOf(run pathRun, y f64, &out num.Numbers) void {
+    const count = run.Points.Len() / 2
+    var i = 0
+    while i < count {
+        const j = (i + 1) % count
+        const y0 = run.Points.At(i * 2 + 1)
+        const y1 = run.Points.At(j * 2 + 1)
+        if (y0 <= y) != (y1 <= y) {
+            const x0 = run.Points.At(i * 2)
+            const x = x0 + (run.Points.At(j * 2) - x0) * (y - y0) / (y1 - y0)
+            var at = out.Len()
+            out.Push(x)
+            while at > 0 && out.At(at - 1) > x {
+                out.Set(at, out.At(at - 1))
+                at -= 1
+            }
+            out.Set(at, x)
+        }
+        i += 1
+    }
+}
+
+/// Joins the coverage of one group of outlines to what is already there.
+fn joinCoverage(before f64, now f64, rule i32) f64 {
+    if rule == 2 return before * (1.0 - now)
+    if rule == 3 return before * now
+    if rule == 0 return before + now - 2.0 * before * now
+    before + now - before * now
+}
+
+fn ruleAt(runs col.Vec<pathRun>, index i32) i32 {
+    var rule = 0
+    runs.Visit(index, fn(run pathRun) void capture(&rule) { rule = run.Rule })
+    rule
+}
+
+/// Draws the outlines of a vector mask as a plane as large as the document.
+fn drawPathRuns(runs col.Vec<pathRun>, w i32, h i32, inverted bool) num.Floats {
+    var out = num.NewFloats(w * h)
+    var first = 0
+    var started = false
+    while first < runs.Len() {
+        var last = first + 1
+        while last < runs.Len() && ruleAt(runs, last) < 0 {
+            last += 1
+        }
+        const rule = ruleAt(runs, first)
+        if !started && (rule == 2 || rule == 3) { out.Fill(1.0) }
+        started = true
+        var y = 0
+        while y < h {
+            var row = num.NewFloats(w)
+            var part = 0
+            while part < 4 {
+                var crossings = num.NewNumbers()
+                var i = first
+                while i < last {
+                    runs.Visit(i, fn(run pathRun) void capture(&crossings, y, part) { crossingsOf(run, num.Real(y) + (num.Real(part) + 0.5) / 4.0, &crossings) })
+                    i += 1
+                }
+                i = 0
+                while i + 1 < crossings.Len() {
+                    coverSpan(&row, crossings.At(i), crossings.At(i + 1), 0.25)
+                    i += 2
+                }
+                part += 1
+            }
+            var x = 0
+            while x < w {
+                out.Set(y * w + x, joinCoverage(out.At(y * w + x), unit(row.At(x)), rule))
+                x += 1
+            }
+            y += 1
+        }
+        first = last
+    }
+    var i = 0
+    while inverted && i < w * h {
+        out.Set(i, 1.0 - out.At(i))
+        i += 1
+    }
+    out
+}

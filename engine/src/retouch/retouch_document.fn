@@ -198,6 +198,10 @@ struct RetouchLayer implements col.Cloner<RetouchLayer> {
     Visible bool
     Locked bool
     MaskEnabled bool
+    /// Tells whether the layer shows only where the one below does.
+    Clipped bool
+    /// Tells whether the layers of a group are drawn straight on what is below.
+    Through bool
     Expanded bool
     Pixels Option<imaging.FloatImage>
     X i32
@@ -222,6 +226,8 @@ struct RetouchLayer implements col.Cloner<RetouchLayer> {
             Visible = self.Visible
             Locked = self.Locked
             MaskEnabled = self.MaskEnabled
+            Clipped = self.Clipped
+            Through = self.Through
             Expanded = self.Expanded
             Pixels = copyOptional<imaging.FloatImage>(self.Pixels, shareImage)
             X = self.X
@@ -286,6 +292,8 @@ fn NewRetouchLayer(name String, kind RetouchLayerKind) RetouchLayer {
         Visible = true
         Locked = false
         MaskEnabled = true
+        Clipped = false
+        Through = false
         Expanded = true
         Pixels = .None
         X = 0
@@ -649,14 +657,56 @@ struct RetouchDocument {
     }
 
     fn compositeList(self, list col.Vec<RetouchLayer>, &canvas imaging.FloatImage, box PixelRect) void {
-        list.Each(fn(_index i32, layer RetouchLayer) void capture(self, &canvas, box) {
-            if layer.Visible { self.compositeLayer(layer, &canvas, box) }
-        })
+        var i = 0
+        while i < list.Len() {
+            var next = i + 1
+            while next < list.Len() && clippedAt(list, next) {
+                next += 1
+            }
+            list.Visit(i, fn(layer RetouchLayer) void capture(self, list, i, next, &canvas, box) {
+                if !layer.Visible return
+                if next == i + 1 || layer.Kind.IsAdjustment() {
+                    self.compositeLayer(layer, &canvas, box)
+                } else {
+                    self.compositeClipped(layer, list, i + 1, next, &canvas, box)
+                }
+            })
+            i = next
+        }
+    }
+
+    /// Draws a layer with the ones clipped to it, which show only where the
+    /// layer does.
+    fn compositeClipped(self, base RetouchLayer, list col.Vec<RetouchLayer>, from i32, to i32, &canvas imaging.FloatImage, box PixelRect) void {
+        var inner = imaging.NewFloatImage(canvas.Width, canvas.Height)
+        var alone = base.ShallowCopy()
+        alone.Opacity = 1.0
+        alone.Mode = .Normal
+        alone.Through = false
+        self.compositeLayer(alone, &inner, box)
+        const shape = TakeShape(&inner)
+        var i = from
+        while i < to {
+            list.Visit(i, fn(layer RetouchLayer) void capture(self, &inner, box) { if layer.Visible { self.compositeLayer(layer, &inner, box) } })
+            i += 1
+        }
+        inner.SetChannel(3, shape)
+        imaging.Composite(&canvas, inner, 0, 0, layeringOf(base, num.NewFloats(0)))
     }
 
     fn compositeLayer(self, layer RetouchLayer, &canvas imaging.FloatImage, box PixelRect) void {
         const masked = layer.MaskEnabled && layer.HasMask()
         const mask = if masked { CropPlane(layer.MaskPlane(), self.Width, box) } else { num.NewFloats(0) }
+        if layer.Kind.IsGroup() && layer.Through {
+            if !masked && layer.Opacity >= 1.0 {
+                self.compositeList(layer.Children, &canvas, box)
+                return
+            }
+            var after = canvas.Copy()
+            self.compositeList(layer.Children, &after, box)
+            BlendTowards(&canvas, after, layer.Opacity, mask)
+            return
+        }
         if layer.Kind.IsGroup() {
             var inner = imaging.NewFloatImage(canvas.Width, canvas.Height)
             self.compositeList(layer.Children, &inner, box)
@@ -666,7 +716,11 @@ struct RetouchDocument {
         if layer.Kind.IsAdjustment() {
             var adjusted = canvas.Copy()
             peek(layer.Adjustment, fn(adjustment RetouchAdjustment) void capture(&adjusted) { adjustment.ApplyEncoded(&adjusted) })
-            if layer.Adjustment.IsSome() { imaging.Composite(&canvas, adjusted, 0, 0, layeringOf(layer, mask)) }
+            if !layer.Adjustment.IsSome() return
+            discard TakeShape(&adjusted)
+            const shape = TakeShape(&canvas)
+            imaging.Composite(&canvas, adjusted, 0, 0, layeringOf(layer, mask))
+            canvas.SetChannel(3, shape)
             return
         }
         const source = self.LayerSource(layer) else { return }
@@ -785,9 +839,11 @@ struct RetouchDocument {
         var base = self.layerCopy(below)
         base.Opacity = 1.0
         base.Mode = .Normal
-        self.compositeLayer(base, &merged, box)
-        const above = self.layerCopy(id)
-        if above.Visible { self.compositeLayer(above, &merged, box) }
+        base.Visible = true
+        var pair = col.NewVec<RetouchLayer>()
+        pair.Push($base)
+        pair.Push(self.layerCopy(id))
+        self.compositeList(pair, &merged, box)
         EncodedToWorking(&merged)
         discard self.EditLayer(below, fn(&layer RetouchLayer) void capture(merged) {
             layer.Pixels = .Some(merged.Share())
@@ -841,6 +897,43 @@ fn shareMade(made col.Map<madePixels>) col.Map<madePixels> {
     var out = col.NewMap<madePixels>()
     made.Each(fn(key String, value madePixels) void capture(&out) { out.Set(key, madePixels { Key = text.Copy(value.Key) Image = value.Image.Share() }) })
     out
+}
+
+fn clippedAt(list col.Vec<RetouchLayer>, index i32) bool {
+    var found = false
+    list.Visit(index, fn(layer RetouchLayer) void capture(&found) { found = layer.Clipped })
+    found
+}
+
+/// Returns how opaque every pixel is and makes them all opaque.
+fn TakeShape(&image imaging.FloatImage) num.Floats {
+    const shape = image.Channel(3)
+    var i = 3
+    while i < image.Data.Len() {
+        image.Data.Set(i, 1.0)
+        i += 4
+    }
+    shape
+}
+
+/// Moves an image towards another one, by the opacity and the mask; an empty
+/// mask counts everywhere.
+fn BlendTowards(&image imaging.FloatImage, target imaging.FloatImage, opacity f64, mask num.Floats) void {
+    const masked = mask.Len() > 0
+    var i = 0
+    while i < image.PixelCount() {
+        const part = if masked { opacity * mask.At(i) } else { opacity }
+        const was = image.Data.At(i * 4 + 3) * (1.0 - part)
+        const now = target.Data.At(i * 4 + 3) * part
+        const alpha = was + now
+        var c = 0
+        while c < 3 && alpha > 0.000001 {
+            image.Data.Set(i * 4 + c, (image.Data.At(i * 4 + c) * was + target.Data.At(i * 4 + c) * now) / alpha)
+            c += 1
+        }
+        image.Data.Set(i * 4 + 3, alpha)
+        i += 1
+    }
 }
 
 fn layeringOf(layer RetouchLayer, mask num.Floats) imaging.Layering {

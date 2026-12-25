@@ -744,7 +744,7 @@ struct RetouchView implements cells.Handle<RetouchView> {
             row.SetIconName(self.KindIcon(layer))
             const row2 = row
             row2.Row.SetActivatable(true)
-            row2.Row.SetMarginStart(depths.At(i) * 16)
+            row2.Row.SetMarginStart((depths.At(i) + if layer.Clipped() { 1 } else { 0 }) * 16)
             if layer.Same(self.Controller().Active()) {
                 row2.Row.AddCssClass("photo-retouch-layer-active")
             }
@@ -1212,6 +1212,25 @@ struct RetouchView implements cells.Handle<RetouchView> {
             owner4.Document().MarkModified()
             owner4.RebuildLayers()
         })).AsWidget())
+        if layer.Kind() == model.RetouchLayerKind.Group {
+            const group = layer.Clone()
+            const owner8 = self.Clone()
+            self.PropertiesGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Blend with Layers Below"), layer.Through(), NewSwitchChanged(fn(v bool) void capture($group, $owner8) {
+                owner8.Document().RecordStructure(i18n.TrIn("singularity-photos", "Blend with Layers Below"))
+                group.SetThrough(v)
+                owner8.Document().Recomposite()
+            })).AsWidget())
+        }
+        if !self.Document().LayerBelow(layer).IsNull() {
+            const layer7 = layer.Clone()
+            const owner8 = self.Clone()
+            self.PropertiesGroup().AddRow(self.SwitchRow(i18n.TrIn("singularity-photos", "Clip to Layer Below"), layer.Clipped(), NewSwitchChanged(fn(v bool) void capture($layer7, $owner8) {
+                owner8.Document().RecordStructure(i18n.TrIn("singularity-photos", "Clip to Layer Below"))
+                layer7.SetClipped(v)
+                owner8.Document().Recomposite()
+                owner8.RebuildLayers()
+            })).AsWidget())
+        }
         if layer.Mask().IsNull() {
             const owner5 = self.Clone()
             self.PropertiesGroup().AddRow(self.ActionRow(i18n.TrIn("singularity-photos", "Add Layer Mask"), "singularity-retouch-mask-symbolic", NewBubbleAction(fn() void capture($owner5) {

@@ -62,6 +62,8 @@ struct oraWriter {
         out = out + labelled("composite-op", imaging.BlendModeOraKey(layer.Mode)) + labelled("sinty:blend", imaging.BlendModeKey(layer.Mode))
         out = out + labelled("sinty:kind", layer.Kind.Key())
         if layer.Locked { out = out + labelled("edit-locked", "true") }
+        if layer.Clipped { out = out + labelled("sinty:clipped", "true") }
+        if layer.Through { out = out + labelled("isolation", "auto") }
         if !layer.HasMask() return out
         const name = self.next("mask")
         self.put(name, maskPng(layer.MaskPlane(), document.Width, document.Height))
@@ -157,6 +159,8 @@ fn readOraLayer(zip RetouchZipReader, node xml.Node, w i32, h i32) Result<Option
     layer.Opacity = unit(ParseDouble(propOr(node, "opacity", "1")))
     layer.Visible = propOr(node, "visibility", "visible") != "hidden"
     layer.Locked = propOr(node, "edit-locked", "false") == "true"
+    layer.Clipped = propOr(node, "clipped", "false") == "true"
+    layer.Through = layer.Kind.IsGroup() && propOr(node, "isolation", "isolate") == "auto"
     layer.Mode = imaging.BlendModeFromKey(propOr(node, "blend", propOr(node, "composite-op", "svg:src-over")))
     const mask = propOr(node, "mask", "")
     if mask != "" && zip.Has(mask) {

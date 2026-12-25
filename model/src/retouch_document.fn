@@ -282,6 +282,8 @@ struct retouchLayerData {
     visible bool
     locked bool
     maskEnabled bool
+    clipped bool
+    through bool
     expanded bool
 }
 
@@ -368,6 +370,16 @@ struct RetouchLayer implements cells.Handle<RetouchLayer> {
 
     fn SetMaskEnabled(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.maskEnabled = value }) }
 
+    /// Tells whether the layer shows only where the one below does.
+    fn Clipped(self) bool { cells.Read(self.cell, fn(data retouchLayerData) bool { data.clipped }) }
+
+    fn SetClipped(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.clipped = value }) }
+
+    /// Tells whether the layers of a group are drawn straight on what is below.
+    fn Through(self) bool { cells.Read(self.cell, fn(data retouchLayerData) bool { data.through }) }
+
+    fn SetThrough(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.through = value }) }
+
     fn Expanded(self) bool { cells.Read(self.cell, fn(data retouchLayerData) bool { data.expanded }) }
 
     fn SetExpanded(self, value bool) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.expanded = value }) }
@@ -380,6 +392,8 @@ struct RetouchLayer implements cells.Handle<RetouchLayer> {
         l.SetVisible(self.Visible())
         l.SetLocked(self.Locked())
         l.SetMaskEnabled(self.MaskEnabled())
+        l.SetClipped(self.Clipped())
+        l.SetThrough(self.Through())
         l.SetExpanded(self.Expanded())
         l.SetPixels(self.Pixels())
         l.SetX(self.X())
@@ -447,6 +461,8 @@ fn retouchLayerFields() retouchLayerData {
         visible = true
         locked = false
         maskEnabled = true
+        clipped = false
+        through = false
         expanded = true
     }
 }
@@ -948,57 +964,102 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
     }
 
     fn CompositeList(self, list cells.List<RetouchLayer>, canvas rasters.FloatImage, rx i32, ry i32) void {
-        for layer in list.Items() {
+        var i = 0
+        while i < list.Size() {
+            const layer = list.At(i)
+            var next = i + 1
+            while next < list.Size() && list.At(next).Clipped() {
+                next += 1
+            }
+            const above = list.Slice(i + 1, next)
+            i = next
             if !layer.Visible() continue
-            const mask = RetouchDocumentCropPlane(layer.Mask(), self.Width(), rx, ry, canvas.Width(), canvas.Height()) if layer.MaskEnabled() && !layer.Mask().IsNull() else samples.NoSingles()
-            const subject = layer.Kind()
-            match subject {
-                Group: {
-                    const sub = rasters.NewFloatImage(canvas.Width(), canvas.Height())
-                    sub.Fill(0.0, 0.0, 0.0, 0.0)
-                    self.CompositeList(layer.Children(), sub, rx, ry)
-                    rasters.Composite(canvas, sub, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
+            if above.Size() == 0 || layer.Kind() == RetouchLayerKind.Adjustment {
+                self.CompositeLayer(layer, canvas, rx, ry)
+                continue
+            }
+            const inner = rasters.NewFloatImage(canvas.Width(), canvas.Height())
+            inner.Fill(0.0, 0.0, 0.0, 0.0)
+            const alone = layer.ShallowCopy()
+            alone.SetOpacity(1.0)
+            alone.SetMode(rasters.BlendMode.Normal)
+            alone.SetThrough(false)
+            self.CompositeLayer(alone, inner, rx, ry)
+            var image = inner.Image()
+            const shape = engine.TakeShape(&image)
+            for clipped in above.Items() {
+                if clipped.Visible() { self.CompositeLayer(clipped, inner, rx, ry) }
+            }
+            image.SetChannel(3, shape)
+            rasters.Composite(canvas, inner, 0, 0, layer.Mode(), layer.Opacity(), samples.NoSingles(), false)
+        }
+    }
+
+    fn CompositeLayer(self, layer RetouchLayer, canvas rasters.FloatImage, rx i32, ry i32) void {
+        const mask = RetouchDocumentCropPlane(layer.Mask(), self.Width(), rx, ry, canvas.Width(), canvas.Height()) if layer.MaskEnabled() && !layer.Mask().IsNull() else samples.NoSingles()
+        if layer.Kind() == RetouchLayerKind.Group && layer.Through() {
+            if mask.IsNull() && layer.Opacity() >= 1.0 {
+                self.CompositeList(layer.Children(), canvas, rx, ry)
+                return
+            }
+            const after = canvas.Copy()
+            self.CompositeList(layer.Children(), after, rx, ry)
+            var image = canvas.Image()
+            engine.BlendTowards(&image, after.Image(), layer.Opacity(), if mask.IsNull() { numeric.NewFloats(0) } else { rasters.FloatsOf(mask) })
+            return
+        }
+        const subject = layer.Kind()
+        match subject {
+            Group: {
+                const sub = rasters.NewFloatImage(canvas.Width(), canvas.Height())
+                sub.Fill(0.0, 0.0, 0.0, 0.0)
+                self.CompositeList(layer.Children(), sub, rx, ry)
+                rasters.Composite(canvas, sub, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
+            }
+            Adjustment: {
+                while true {
+                    if layer.Adjustment().IsNull() break
+                    const adjusted = canvas.Copy()
+                    layer.Adjustment().ApplyEncoded(adjusted, 0, 0, adjusted.Width(), adjusted.Height())
+                    var changed = adjusted.Image()
+                    discard engine.TakeShape(&changed)
+                    var image = canvas.Image()
+                    const shape = engine.TakeShape(&image)
+                    rasters.Composite(canvas, adjusted, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
+                    image.SetChannel(3, shape)
+                    break
                 }
-                Adjustment: {
-                    while true {
-                        if layer.Adjustment().IsNull() break
-                        const adjusted = canvas.Copy()
-                        layer.Adjustment().ApplyEncoded(adjusted, 0, 0, adjusted.Width(), adjusted.Height())
-                        rasters.Composite(canvas, adjusted, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
-                        break
+            }
+            _: {
+                while true {
+                    const src = self.LayerSource(layer)
+                    if src.IsNull() break
+                    const lx = layer.X() if layer.Kind() == RetouchLayerKind.Raster || layer.Kind() == RetouchLayerKind.Embedded else 0
+                    const ly = layer.Y() if layer.Kind() == RetouchLayerKind.Raster || layer.Kind() == RetouchLayerKind.Embedded else 0
+                    var sx = rx - lx
+                    var sy = ry - ly
+                    var sw = canvas.Width()
+                    var sh = canvas.Height()
+                    var ox = 0
+                    var oy = 0
+                    if sx < 0 {
+                        ox = -sx
+                        sw += sx
+                        sx = 0
                     }
-                }
-                _: {
-                    while true {
-                        const src = self.LayerSource(layer)
-                        if src.IsNull() break
-                        const lx = layer.X() if layer.Kind() == RetouchLayerKind.Raster || layer.Kind() == RetouchLayerKind.Embedded else 0
-                        const ly = layer.Y() if layer.Kind() == RetouchLayerKind.Raster || layer.Kind() == RetouchLayerKind.Embedded else 0
-                        var sx = rx - lx
-                        var sy = ry - ly
-                        var sw = canvas.Width()
-                        var sh = canvas.Height()
-                        var ox = 0
-                        var oy = 0
-                        if sx < 0 {
-                            ox = -sx
-                            sw += sx
-                            sx = 0
-                        }
-                        if sy < 0 {
-                            oy = -sy
-                            sh += sy
-                            sy = 0
-                        }
-                        sw = numeric.MinInt(sw, src.Width() - sx)
-                        sh = numeric.MinInt(sh, src.Height() - sy)
-                        if sw <= 0 || sh <= 0 break
-                        const piece = src.Cropped(sx, sy, sw, sh)
-                        WorkingToEncoded(piece, 0, 0, -1, -1)
-                        const pieceMask = RetouchDocumentCropPlane(mask, canvas.Width(), ox, oy, sw, sh) if !mask.IsNull() else samples.NoSingles()
-                        rasters.Composite(canvas, piece, ox, oy, layer.Mode(), layer.Opacity(), pieceMask, false)
-                        break
+                    if sy < 0 {
+                        oy = -sy
+                        sh += sy
+                        sy = 0
                     }
+                    sw = numeric.MinInt(sw, src.Width() - sx)
+                    sh = numeric.MinInt(sh, src.Height() - sy)
+                    if sw <= 0 || sh <= 0 break
+                    const piece = src.Cropped(sx, sy, sw, sh)
+                    WorkingToEncoded(piece, 0, 0, -1, -1)
+                    const pieceMask = RetouchDocumentCropPlane(mask, canvas.Width(), ox, oy, sw, sh) if !mask.IsNull() else samples.NoSingles()
+                    rasters.Composite(canvas, piece, ox, oy, layer.Mode(), layer.Opacity(), pieceMask, false)
+                    break
                 }
             }
         }

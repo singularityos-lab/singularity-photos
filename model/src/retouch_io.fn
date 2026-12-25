@@ -18,6 +18,8 @@ fn plainLayer(layer RetouchLayer) engine.RetouchLayer {
     made.Visible = layer.Visible()
     made.Locked = layer.Locked()
     made.MaskEnabled = layer.MaskEnabled()
+    made.Clipped = layer.Clipped()
+    made.Through = layer.Through()
     made.Expanded = layer.Expanded()
     if !layer.Pixels().IsNull() { made.Pixels = .Some(layer.Pixels().Image()) }
     made.X = layer.X()
@@ -61,6 +63,8 @@ fn sharedLayer(layer engine.RetouchLayer) RetouchLayer {
     made.SetVisible(layer.Visible)
     made.SetLocked(layer.Locked)
     made.SetMaskEnabled(layer.MaskEnabled)
+    made.SetClipped(layer.Clipped)
+    made.SetThrough(layer.Through)
     made.SetExpanded(layer.Expanded)
     made.SetPixels(imageOr(layer.Pixels))
     made.SetX(layer.X)
