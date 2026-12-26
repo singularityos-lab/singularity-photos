@@ -12,7 +12,7 @@ package linux 0.2.20 sha256:887a0da74bf6ea129168806b16dbd9c2d13f0626cb306fba11c3
 package photos.engine 0.1.0 sha256:da8dd25f474984603543690e6cb35ff7a0acd745c33adb555f5040a67625c5f7 path ../engine
 package photos.model 0.1.0 sha256:b3858f9e6f4f4a1aadc016e998386257adcf2785c551ade119e1c32dfcd550d0 path ../model
 package reals 0.1.5 sha256:d3367b4b3f477dd2f021b2acf5dca46ae6a6b8dfa79ae07d300cbed926de5551 registry foundation
-package sinty 0.2.5 sha256:20974e3ca2631fe973f3891d995a7741a88b7d10ca4045d0901f024e137136d4 registry foundation
+package sinty 0.2.6 sha256:658d7dcd93c0bd375d0e020edf7d207f6dee6f0c1e1e2f5d901038730a4a12d9 registry foundation
 package sinty.accountweb 0.1.0 sha256:9e302e3a71682bdc1c635e7c2f3712bcce688b4c4d9b10ac58430e14c32b6caf registry foundation
 package sinty.appcore 0.1.1 sha256:51ef60eea4f888a4617c65906f62ea7800d35f8626a5fcf532dde41d9658531f registry foundation
 package sinty.cells 0.1.0 sha256:f4a6fe95099508ad411842af5cd98e5c57b36fe2a867324acbea0d72c6791cf4 registry foundation
@@ -41,9 +41,9 @@ package sinty.rasters 0.1.1 sha256:d42e1655b10a947a32ab0ce04c70a7d8ace82cf55d06a
 package sinty.samples 0.1.0 sha256:9ac953104d0548d63715f7a8485f7ef5d402c444b60f9c99b06f91052f888533 registry foundation
 package sinty.services 0.2.6 sha256:4debe7b1255893e0c24d4a34049a8ca94314cf141dafb6fa84f37a89b54a82da registry foundation
 package sinty.sqlite 0.1.0 sha256:a323e89b84baf8562c9141bc4f6f81dc52a247a9fc3dd2f718dc5d2d2002036a registry foundation
-package sinty.streams 0.1.0 sha256:f9876f79fd7036de216211d8210ebaf50c32143a5597ec32c7c1d6d121ab1ec8 registry foundation
+package sinty.streams 0.1.1 sha256:ff6006640190a2791aec22cfdb110ba17503dc06074d9413ecc63fbeaff9dcc6 registry foundation
 package sinty.style 0.1.2 sha256:077093773d82de489ea2cb465d8277e1937a04993d8b4506bf6fab55713f4a47 registry foundation
-package sinty.system 0.2.0 sha256:25c70cb30b1204e85fd9dbdef7c3d9edc5101c5cdd6c2f5d714d468f651175b1 registry foundation
+package sinty.system 0.2.1 sha256:4c69f553f693b744c97faa825d30cea2b0ea5e9f28a45896144b8fc75983373b registry foundation
 package sinty.textrecognition 0.2.0 sha256:c3ec44461d6826028ee06d5665893dd328b592554e7618f8bdafc89abc430688 registry foundation
 package sinty.values 0.1.1 sha256:0b5e76e03566e29170d8fcbeb8270e27d514fb2681c50979b7f7914a1391f2dc registry foundation
 package sinty.websocket 0.1.0 sha256:045064d094200425fb6069e75bae8165b9b3846f63b3d1b2113cb75c9248addb registry foundation
