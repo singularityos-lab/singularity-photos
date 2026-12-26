@@ -261,11 +261,12 @@ struct PhotoPrintSource implements cells.Handle<PhotoPrintSource> {
         const gamut = o.AddSwitch("gamut", i18n.TrIn("singularity-photos", "Mark Out-of-Gamut Colors"), .None, false)
         gamut.SetReflow(false)
         o.ShowWhen("gamut", "proof", cells.TextsOf(["true"]))
-        const owner = self.Clone()
-        discard o.OnChanged(fn(key String, reflow bool) void capture($owner) {
+        const printed = self.PrintCache()
+        const proofs = self.ProofCache()
+        discard o.OnChanged(fn(key String, reflow bool) void capture($printed, $proofs) {
             if key == "profile" || key == "intent" || key == "gamut" || key == "proof" {
-                owner.PrintCache().Clear()
-                owner.ProofCache().Clear()
+                printed.Clear()
+                proofs.Clear()
             }
         })
         self.base.SetExtraOptions(o.Clone())

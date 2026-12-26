@@ -1067,6 +1067,11 @@ photos_jpeg_encode (const uint8_t *rgb, int32_t width, int32_t height, int32_t q
   info.in_color_space = JCS_RGB;
   jpeg_set_defaults (&info);
   jpeg_set_quality (&info, quality, TRUE);
+  if (quality >= 90)
+    {
+      info.comp_info[0].h_samp_factor = 1;
+      info.comp_info[0].v_samp_factor = 1;
+    }
   info.smoothing_factor = 0;
   info.optimize_coding = TRUE;
   jpeg_start_compress (&info, TRUE);

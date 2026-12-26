@@ -519,19 +519,19 @@ fn exportExportEngine() void {
     const dng = ExportEngineRun(files, s, streams.NoCancellable(), NoExportProgress())
     values.Assert(dng.At(0).Ok() && strings.EndsWith(cells.OrEmpty(dng.At(0).Target().GetBasename()), ".dng"))
     const got4 = model.CodecsLoad(dng.At(0).Target(), 0) else fault { panic(fault.Message) }
-    const photo = got4.Clone()
+    const raw = got4.Clone()
     const got5 = model.CodecsLoad(platform.FileForPath(sourcePath), 0) else fault { panic(fault.Message) }
-    const direct = got5.Clone()
-    values.Assert(photo.Image().Width() == 200 && photo.Image().Height() == 100)
+    const source = got5.Clone()
+    values.Assert(raw.Image().Width() == 200 && raw.Image().Height() == 100)
     var err = 0.0
-    var i u64 = 0
-    while i < photo.Image().PixelCount() {
+    i = 0
+    while i < raw.Image().PixelCount() {
         for c in range(0, 3, 1) {
-            err += numeric.Abs(values.Single(photo.Image().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))) - direct.Image().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))))
+            err += numeric.Abs(values.Single(raw.Image().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c)))) - source.Image().Data().At(values.IntOfU64(values.AddU64(values.MulU64(i, 4), values.UlongOfI32(c))))))
         }
         i = values.AddU64(i, 1)
     }
-    err = err / values.RealOfU64(values.MulU64(photo.Image().PixelCount(), 3))
+    err = err / values.RealOfU64(values.MulU64(raw.Image().PixelCount(), 3))
     values.Print("# dng mean error " + i18n.FormatFixed(err, 6) + "\n")
     values.Assert(err < 0.01)
     const items2 = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })

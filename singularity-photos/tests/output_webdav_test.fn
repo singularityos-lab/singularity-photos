@@ -38,7 +38,7 @@ fn webdavNewAsyncStep($run fn(fibers.MainLoop) void) AsyncStep { AsyncStep { cel
 fn webdavRunAsyncStep(call fn(fibers.MainLoop) void, loop fibers.MainLoop) void { call(loop) }
 
 struct mockDavData {
-    server Option<appcore.HttpServer>
+    servers cells.List<appcore.HttpServer>
     files cells.Map<String, values.Octets>
     etags cells.Map<String, String>
     collections cells.Set<String>
@@ -59,9 +59,9 @@ struct MockDav implements cells.Handle<MockDav> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Server(self) appcore.HttpServer { cells.Read(self.cell, fn(data mockDavData) appcore.HttpServer { values.Must(cells.Kept(data.server)) }) }
+    fn Server(self) appcore.HttpServer { cells.Read(self.cell, fn(data mockDavData) appcore.HttpServer { data.servers.At(0) }) }
 
-    fn SetServer(self, value appcore.HttpServer) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.server = .Some(value.Clone()) }) }
+    fn SetServer(self, value appcore.HttpServer) void { self.cell.Edit(fn(&data mockDavData) void capture(value) { data.servers.Add(value.Clone()) }) }
 
     fn Files(self) cells.Map<String, values.Octets> { cells.Read(self.cell, fn(data mockDavData) cells.Map<String, values.Octets> { data.files.Clone() }) }
 
@@ -190,7 +190,7 @@ fn webdavNoMockDav() MockDav { MockDav { cell = cells.NullCell<mockDavData>() } 
 fn webdavMockDavFields() mockDavData {
 
     mockDavData {
-        server = .None
+        servers = cells.NewList<appcore.HttpServer>(fn(value appcore.HttpServer) appcore.HttpServer { value.Clone() }, fn(left appcore.HttpServer, right appcore.HttpServer) bool { left.Same(right) })
         files = cells.TextMap<values.Octets>(fn(value values.Octets) values.Octets { value.Clone() })
         etags = cells.TextTable()
         collections = cells.TextSet()
@@ -210,8 +210,11 @@ fn webdavNewMockDav() Result<MockDav, values.Fault> {
     const made = webdavFreshMockDav()
     made.SetServer(appcore.NewHttpServer("mock-dav"))
     discard made.Collections().Add("/")
-    const answering = made.Clone()
-    made.Server().AddHandler("", fn(msg appcore.ServerMessage, rawPath String, _query cells.Map<String, String>) void capture($answering) { answering.Handle(msg, rawPath) })
+    const answering = made.cell.Weak()
+    made.Server().AddHandler("", fn(msg appcore.ServerMessage, rawPath String, _query cells.Map<String, String>) void capture($answering) {
+        const mock = MockDav { cell = answering.Get() }
+        if !mock.IsNull() { mock.Handle(msg, rawPath) }
+    })
     const listening = made.Server().ListenLocal(0, false) else fault { return .Err(fault) }
     discard listening
     for u in made.Server().GetUris().Items() {

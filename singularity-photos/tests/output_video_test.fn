@@ -22,8 +22,7 @@ fn videoMakeVideo(name String, mux String, seconds f64) String {
 
 fn videoVideoTools() void {
     const clip = platform.FileForPath(videoMakeVideo("VID_0001.mp4", "mp4mux", 3.0))
-    const got = Probe(clip) else fault { panic(fault.Message) }
-    const info = got.Clone()
+    const info = Probe(clip) else fault { panic(fault.Message) }
     values.Print("# probe video=" + format.Bool(info.HasVideo) + " audio=" + format.Bool(info.HasAudio) + " " + format.I32(info.Width) + "x" + format.I32(info.Height) + "\n")
     values.Assert(info.HasVideo && info.HasAudio && info.Width == 320 && info.Height == 240)
     values.Assert(numeric.Abs(values.RealOfI64(info.Duration) / 1e9 - 3.0) < 0.2)
@@ -41,8 +40,7 @@ fn videoVideoTools() void {
     const got3 = Trim(clip, 1000000000, 2500000000, platform.NoFile(), streams.NoCancellable()) else fault { panic(fault.Message) }
     const trimmed = got3.Clone()
     values.Assert(cells.IsText(trimmed.GetBasename(), "VID_0001 (Trimmed).mp4"))
-    const got4 = Probe(trimmed) else fault { panic(fault.Message) }
-    const tinfo = got4.Clone()
+    const tinfo = Probe(trimmed) else fault { panic(fault.Message) }
     values.Print("# trimmed duration " + i18n.FormatFixed(values.RealOfI64(tinfo.Duration) / 1e9, 2) + " s\n")
     values.Assert(numeric.Abs(values.RealOfI64(tinfo.Duration) / 1e9 - 1.5) < 0.25)
     values.Assert(tinfo.HasAudio && tinfo.Width == 320)

@@ -69,7 +69,7 @@ fn builtExif(m model.PhotoMetadata, width i32, height i32, ppi i32, camera bool,
     facts.Latitude = m.Latitude()
     facts.Longitude = m.Longitude()
     facts.Altitude = m.Altitude()
-    facts.DateTaken = engine.ParseIsoDate(cells.OrEmpty(m.DateTaken().Format("%Y-%m-%dT%H:%M:%S")))
+    facts.DateTaken = engine.ParseIsoDate(m.DateTaken().Format("%Y-%m-%dT%H:%M:%S"))
     appOctets(engine.ExifTiff(facts, width, height, ppi, camera, location, rights))
 }
 

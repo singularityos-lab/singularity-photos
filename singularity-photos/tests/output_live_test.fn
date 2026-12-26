@@ -24,10 +24,8 @@ fn liveLive() void {
     values.Assert(EmbeddedVideoOffset(jpeg) == -1)
     const extracted = PlayableFor(platform.FileForPath(mp))
     values.Assert(!extracted.IsNull())
-    var got = values.NoOctets()
-    const got2 = values.ReadFile(cells.OrEmpty(extracted.GetPath())) else fault { panic(fault.Message) }
-    got = got2.Clone()
-    values.Assert(got.Size() == mp4.Size() && values.CompareBytes(got, 0, mp4, 0, mp4.Size()) == 0)
+    const clip = values.ReadFile(cells.OrEmpty(extracted.GetPath())) else fault { panic(fault.Message) }
+    values.Assert(clip.Size() == mp4.Size() && values.CompareBytes(clip, 0, mp4, 0, mp4.Size()) == 0)
     const still = values.JoinPath([liveTmpDir(), "IMG_0001.HEIC"])
     const mov = values.JoinPath([liveTmpDir(), "IMG_0001.MOV"])
     const done3 = values.WriteFile(still, jpeg) else fault { panic(fault.Message) }

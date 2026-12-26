@@ -130,16 +130,15 @@ fn propOr(node xml.Node, name String, fallback String) String {
 
 fn loadPng(zip RetouchZipReader, name String) Result<imaging.FloatImage, PhotoError> {
     const data = zip.Read(name) else error { return .Err(error) }
-    const texture = TextureOfOctets(data) else error { return .Err(error) }
-    const image = WorkingFromTexture(texture)
-    sit.ReleasePaintable(texture)
+    const found = PixelsOfOctets(data, true) else error { return .Err(error) }
+    var image = $found
+    FromLinearSrgb(&image)
     .Ok(image)
 }
 
 fn loadMask(zip RetouchZipReader, name String, w i32, h i32) Result<num.Floats, PhotoError> {
     const data = zip.Read(name) else error { return .Err(error) }
-    const texture = TextureOfOctets(data) else error { return .Err(error) }
-    const image = pixelsOf(texture, false)
+    const image = PixelsOfOctets(data, false) else error { return .Err(error) }
     var plane = num.NewFloats(w * h)
     var y = 0
     while y < num.MinInt(h, image.Height) {

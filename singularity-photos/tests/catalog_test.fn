@@ -43,6 +43,7 @@ fn catalogWritePng(path String, shade u8) void {
 
 fn catalogOpenCatalog(dir String) Catalog {
     const got = NewCatalog(values.JoinPath([strings.Copy(dir), "catalog.db"])) else fault { panic(fault.Message) }
+    got.Adopt(got.ReadAll())
     got
 }
 

@@ -1,0 +1,27 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+
+test "PNG files keep 16 bits a channel" {
+    var image = imaging.NewFloatImage(37, 11)
+    for i in range(0, 37 * 11, 1) {
+        for c in range(0, 4, 1) {
+            image.Data.Set(i * 4 + c, num.Real((i * 7919 + c * 1237) % 65536) / 65535.0)
+        }
+    }
+    const nothing = num.NewOctets(0)
+    const back = imaging.DecodeDeepPng(EncodePng(image, 16, nothing, nothing, "", 72)) else { panic("the file is not read") }
+    expect(back.Width == 37 && back.Height == 11)
+    for i in range(0, 37 * 11 * 4, 1) {
+        expect(num.Abs(back.Data.At(i) - image.Data.At(i)) < 0.000001)
+    }
+}
+
+test "other PNG files are left to the common reader" {
+    const nothing = num.NewOctets(0)
+    const image = imaging.NewFloatImage(4, 4)
+    expect(imaging.DecodeDeepPng(EncodePng(image, 8, nothing, nothing, "", 72)).IsNone())
+    const whole = EncodePng(image, 16, nothing, nothing, "", 72)
+    expect(imaging.DecodeDeepPng(whole.Slice(0, 60)).IsNone())
+}

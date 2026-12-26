@@ -52,7 +52,7 @@ fn pluginsPlugins() void {
     loop.Run()
     values.Assert(values.FileExists(values.JoinPath([pluginsTmpDir(), "delivered", "x.png"])))
     const facts = host.MetadataProviders().At(0)
-    values.Assert(cells.IsText(facts.Read(platform.FileForPath(p), "extension"), "png"))
+    values.Assert(cells.IsText(facts.ReadField(platform.FileForPath(p), "extension"), "png"))
     const s = NewExportSettings()
     s.SetFilter("sample-warm-film")
     s.SetFilterAmount(1.0)

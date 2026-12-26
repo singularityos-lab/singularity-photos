@@ -98,13 +98,30 @@ fn PngOfWorking(working imaging.FloatImage, deep bool) Result<num.Octets, PhotoE
 }
 
 fn PngOfImage(image imaging.FloatImage, deep bool, encode bool) Result<num.Octets, PhotoError> {
-    const made = if deep { imaging.ToTexture16(image, encode) } else { imaging.ToTexture(image, encode) }
-    const texture = made else { return .Err(.Failed("The image cannot be encoded")) }
+    if deep {
+        var encoded = image.Copy()
+        if encode { encodeSrgb(&encoded) }
+        const nothing = num.NewOctets(0)
+        return .Ok(EncodePng(encoded, 16, nothing, nothing, "", 0))
+    }
+    const texture = imaging.ToTexture(image, encode) else { return .Err(.Failed("The image cannot be encoded")) }
     const packed = texture.SaveToPngBytes()
     sit.ReleasePaintable(texture)
     const data = packed else { return .Err(.Failed("The image cannot be encoded")) }
     const out = num.OctetsOf(data) else { return .Err(.Failed("The image cannot be encoded")) }
     .Ok(out)
+}
+
+fn encodeSrgb(&image imaging.FloatImage) void {
+    for i in range(0, image.PixelCount(), 1) {
+        for c in range(0, 3, 1) { image.Data.Set(i * 4 + c, imaging.LinearToSrgb(image.Data.At(i * 4 + c))) }
+    }
+}
+
+/// Decodes a picture file, with all the bits of a PNG that has 16.
+fn PixelsOfOctets(data num.Octets, linearize bool) Result<imaging.FloatImage, PhotoError> {
+    const image = imaging.FromData(data, linearize) else { return .Err(.Invalid("The image cannot be read")) }
+    .Ok(image)
 }
 
 /// Decodes the bytes of a picture file.

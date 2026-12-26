@@ -365,6 +365,8 @@ struct RetouchCanvas implements cells.Handle<RetouchCanvas> {
         const lut2 = lut.Clone()
         const sel2 = sel.Clone()
         rasters.Range(self.ViewH(), rasters.NewRangeFunc(fn(start i32, end i32) void capture(vw, ox, scale, $owner, oy, samplesValue, inv, dw, dh, $comp2, m0, m1, m2, m3, m4, m5, m6, m7, m8, $ovl2, $px2, $lut2, $sel2, phase) {
+            const comp2Data = comp2.Data()
+            const comp2Width = comp2.Width()
             for ty in range(start, end, 1) {
                 for tx in range(0, vw, 1) {
                     const dxs = (ox + (f64.From(tx) + 0.5) / f64.From(scale)) / owner.Zoom()
@@ -379,11 +381,11 @@ struct RetouchCanvas implements cells.Handle<RetouchCanvas> {
                             const ix = values.IntOfF64(dxs + (f64.From(sx) - f64.From(samplesValue - 1) / 2.0) * inv)
                             const iy = values.IntOfF64(dys + (f64.From(sy) - f64.From(samplesValue - 1) / 2.0) * inv)
                             if ix < 0 || iy < 0 || ix >= dw || iy >= dh continue
-                            const i = comp2.Offset(ix, iy)
-                            const ca = comp2.Data().At(values.IntOfU64(values.AddU64(i, 3)))
-                            r = values.Single(r + values.Single(comp2.Data().At(values.IntOfU64(i)) * ca))
-                            g = values.Single(g + values.Single(comp2.Data().At(values.IntOfU64(values.AddU64(i, 1))) * ca))
-                            b = values.Single(b + values.Single(comp2.Data().At(values.IntOfU64(values.AddU64(i, 2))) * ca))
+                            const i = values.UlongOfI32((iy * comp2Width + ix) * 4)
+                            const ca = comp2Data.At(values.IntOfU64(values.AddU64(i, 3)))
+                            r = values.Single(r + values.Single(comp2Data.At(values.IntOfU64(i)) * ca))
+                            g = values.Single(g + values.Single(comp2Data.At(values.IntOfU64(values.AddU64(i, 1))) * ca))
+                            b = values.Single(b + values.Single(comp2Data.At(values.IntOfU64(values.AddU64(i, 2))) * ca))
                             a = values.Single(a + ca)
                             n += 1
                         }

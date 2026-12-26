@@ -16,7 +16,7 @@ fn tetherDetect() void {
         values.Print("# cameras detected: " + format.I32(cams.Size()) + "\n")
     }
     const bogus = model.NewTetherSession(model.NewTetherCamera("No Such Camera 9000", "usb:999,999"))
-    match bogus.Open(TetherWords()) {
+    match bogus.CameraFiles(TetherWords()) {
         Ok(_): { panic("not reached") }
         Err(e): { values.Assert(e.Message != "") }
     }
@@ -61,8 +61,6 @@ fn tetherDirectoryCamera() void {
     const done3 = values.WriteFile(values.JoinPath([strings.Copy(card), "notes.txt"]), values.OctetsOfText("x")) else fault { panic(fault.Message) }
     discard done3
     const session = model.NewTetherSession(model.NewTetherCamera("Directory Browse", "disk:" + values.JoinPath([tetherTmpDir(), "card"])))
-    const done4 = session.Open(TetherWords()) else fault { panic(fault.Message) }
-    discard done4
     const got = session.CameraFiles(TetherWords()) else fault { panic(fault.Message) }
     const files = got.Clone()
     values.Print("# camera files: " + cells.Join(", ", files) + "\n")
