@@ -180,7 +180,8 @@ fn exportPng() void {
         const got = appcore.ReadTexture(p) else fault { panic(fault.Message) }
         const tex = got
         values.Assert(tex.GetWidth() == 40 && tex.GetHeight() == 30)
-        const back = rasters.FloatImageFromTexture(tex, false)
+        const read = engine.PixelsOfOctets(engineOctets(data), false) else { panic("the picture cannot be read back") }
+        const back = rasters.FloatImageOf(read)
         const tol = 0.5 / 255.0 + 1e-6 if depth == 8 else 1.0 / 65535.0 + 1e-6
         for y in range(0, 30, 1) {
             for x in range(0, 40, 1) {
