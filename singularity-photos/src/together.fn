@@ -1,0 +1,211 @@
+package photos
+
+import photos.model
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.live
+import sinty.platform
+import sinty.values
+import sit
+import sit.gio as gio
+import std.format
+import std.text as strings
+
+/// The photo two people work on: its small copy travels with the edits, so nobody needs the original.
+struct sharedPhoto {
+    shared live.SharedDocument
+    joining bool
+    name String
+    picture String
+    button Option<sit.WidgetRef>
+}
+
+@threadlocal
+var together sharedPhoto = sharedPhoto { shared = live.NoSharedDocument() joining = false name = "" picture = "" button = .None }
+
+fn togetherKind() String { "Photo" }
+
+fn togetherOf() live.SharedDocument { together.With(fn(now sharedPhoto) live.SharedDocument { now.shared.Clone() }) }
+
+/// Returns the edits of a photo as the document that is shared.
+fn SharedPhotoText(params model.EditParams, name String, picture String) String {
+    const made = jsondoc.NewObject()
+    const parsed = jsondoc.Parse(params.ToJson(false)) else { return "{}" }
+    made.SetObjectMember("edits", parsed.GetObject())
+    made.SetStringMember("name", name)
+    made.SetStringMember("picture", picture)
+    jsondoc.ToIndentedString(jsondoc.ObjectNode(made), false, 0)
+}
+
+/// Reads the edits out of a shared document.
+fn SharedPhotoEdits(source String) Result<model.EditParams, values.Fault> {
+    const root = jsondoc.FromText(source) else fault { return .Err(fault) }
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object || !root.GetObject().HasMember("edits") {
+        return .Err(values.NewFault("GLib.IOError.INVALID_DATA", i18n.TrIn("singularity-photos", "This is not a shared photo.")))
+    }
+    model.EditParamsFromJson(jsondoc.ToIndentedString(root.GetObject().GetMember("edits"), false, 0))
+}
+
+/// Writes the picture of a shared document in a folder, beside the ones that are there.
+fn SaveSharedPicture(source String, folder platform.File) Result<platform.File, values.Fault> {
+    const root = jsondoc.FromText(source) else fault { return .Err(fault) }
+    const held = root.GetObject()
+    const picture = values.DecodeBase64(held.GetStringMember("picture"))
+    if picture.Size() == 0 {
+        return .Err(values.NewFault("GLib.IOError.INVALID_DATA", i18n.TrIn("singularity-photos", "The shared photo did not arrive.")))
+    }
+    const wanted = platform.FileForPath("/" + held.GetStringMember("name"))
+    const plain = cells.Or(wanted.GetBasename(), "")
+    const stem = if plain == "" || plain == "/" { i18n.TrIn("singularity-photos", "Shared Photo") } else { strings.Copy(plain) }
+    discard gio.MkdirWithParents(cells.OrEmpty(folder.GetPath()), 493)
+    var target = folder.GetChild(stem + ".jpg")
+    var number = 2
+    while target.QueryExists() {
+        target = folder.GetChild(stem + " " + format.I32(number) + ".jpg")
+        number += 1
+    }
+    const done = target.ReplaceContents(picture) else fault { return .Err(fault) }
+    discard done
+    .Ok(target)
+}
+
+fn smallPicture(viewed EditView) String {
+    if viewed.Photo().IsNull() return ""
+    const packed = model.EncodeJpeg(model.ToSrgbEncoded(viewed.Photo().Image()), 85, values.NewOctets(0), values.NewOctets(0), "", 72) else fault {
+        values.Warn("shared photo: " + fault.Message)
+        return ""
+    }
+    values.EncodeBase64(packed)
+}
+
+fn stemOf(file platform.File) String {
+    const name = cells.Or(file.GetBasename(), "")
+    const extension = model.Extension(name)
+    if extension == "" return name
+    cells.Substring(name, 0, cells.Length(name) - cells.Length(extension) - 1)
+}
+
+fn newSharedPhoto(app PhotosApp) live.SharedDocument {
+    const reader = app.Clone()
+    const writer = app.Clone()
+    const worker = app.Clone()
+    const teller = app.Clone()
+    live.NewSharedDocument(togetherKind(), "photos-live", cells.TextsOf(["version"]), live.SharedDocumentHooks {
+        Read = fn() String capture($reader) {
+            if reader.EditView().IsNull() return "{}"
+            const params = reader.EditView().Params()
+            together.With(fn(now sharedPhoto) String capture(params) { SharedPhotoText(params, now.name, now.picture) })
+        }
+        Write = fn(source String) Result<bool, values.Fault> capture($writer) { takeShared(writer, source) }
+        Title = fn() String { together.With(fn(now sharedPhoto) String { strings.Copy(now.name) }) }
+        Busy = fn() bool capture($worker) { !worker.EditView().IsNull() && worker.EditView().CoalesceId() != 0 }
+        Claim = fn(floor i32) void { discard floor }
+        Tell = fn(message String) void capture($teller) { teller.Say(message) }
+    })
+}
+
+fn takeShared(app PhotosApp, source String) Result<bool, values.Fault> {
+    const joining = together.Edit(fn(&now sharedPhoto) bool {
+        const first = now.joining
+        now.joining = false
+        first
+    })
+    if joining {
+        const file = SaveSharedPicture(source, app.LibraryFolder().GetChild(i18n.TrIn("singularity-photos", "Shared"))) else fault { return .Err(fault) }
+        const root = jsondoc.FromText(source) else fault { return .Err(fault) }
+        const name = root.GetObject().GetStringMember("name")
+        const picture = root.GetObject().GetStringMember("picture")
+        together.Edit(fn(&now sharedPhoto) void capture(name, picture) {
+            now.name = strings.Copy(name)
+            now.picture = strings.Copy(picture)
+        })
+        const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { left.Equal(right) })
+        files.Add($file)
+        app.OpenFiles(files)
+        app.OpenEditor()
+    }
+    if app.EditView().IsNull() return .Err(values.NewFault("GLib.IOError.FAILED", i18n.TrIn("singularity-photos", "The shared photo cannot be opened.")))
+    const params = SharedPhotoEdits(source) else fault { return .Err(fault) }
+    app.EditView().TakeShared(params)
+    .Ok(true)
+}
+
+/// Returns the shared photo of the open editor, made anew when the last one ended.
+fn TogetherOf(app PhotosApp) live.SharedDocument {
+    const viewed = app.EditView()
+    if viewed.IsNull() || viewed.Photo().IsNull() return live.NoSharedDocument()
+    const held = togetherOf()
+    if !held.IsNull() && !held.Ended() return held
+    const name = stemOf(viewed.File())
+    const picture = smallPicture(viewed)
+    const made = newSharedPhoto(app)
+    together.Edit(fn(&now sharedPhoto) void capture(made, name, picture) {
+        now.shared = made.Clone()
+        now.joining = false
+        now.name = strings.Copy(name)
+        now.picture = strings.Copy(picture)
+    })
+    made
+}
+
+/// Opens the photo another person shares.
+fn TogetherJoin(app PhotosApp, session String, snapshot String, from String) void {
+    app.Activate()
+    if !app.EditView().IsNull() || !app.RetouchView().IsNull() {
+        app.Say(i18n.Fill1(i18n.TrIn("singularity-photos", "Finish this edit first, then ask %s to invite you again."), from))
+        return
+    }
+    TogetherLeave()
+    const made = newSharedPhoto(app)
+    together.Edit(fn(&now sharedPhoto) void capture(made) {
+        now.shared = made.Clone()
+        now.joining = true
+    })
+    made.Join(session, snapshot, from)
+}
+
+/// Tells the others that this person changed the edits.
+fn TogetherChanged() void {
+    const shared = togetherOf()
+    if !shared.IsNull() { shared.Changed() }
+}
+
+/// Notes a state of the undo list, so that going back to it keeps what the others did.
+fn TogetherRemember(params model.EditParams) void {
+    const shared = togetherOf()
+    if !shared.IsNull() && shared.Active() { shared.Remember(SharedPhotoText(params, "", "")) }
+}
+
+/// Returns a state of the undo list with the changes that others made since.
+fn TogetherRebase(params model.EditParams) model.EditParams {
+    const shared = togetherOf()
+    if shared.IsNull() || !shared.Active() return params.Clone()
+    const rebased = SharedPhotoEdits(shared.Rebase(SharedPhotoText(params, "", ""))) else { return params.Clone() }
+    rebased
+}
+
+/// Leaves the shared photo; the edits stay as they are.
+fn TogetherLeave() void {
+    const shared = togetherOf()
+    if shared.IsNull() return
+    together.Edit(fn(&now sharedPhoto) void {
+        now.shared = live.NoSharedDocument()
+        now.joining = false
+        now.picture = ""
+    })
+    shared.Stop()
+}
+
+/// Adds the button of the editor that shares its photo.
+fn TogetherAddButton(app PhotosApp) void {
+    const sharer = app.Clone()
+    const made = live.AddWorkTogether(app.MainWindow().base(), fn() live.SharedDocument capture($sharer) { TogetherOf(sharer) })
+    together.Edit(fn(&now sharedPhoto) void capture(made) { now.button = made })
+    TogetherShowButton(false)
+}
+
+fn TogetherShowButton(shown bool) void {
+    const button = together.With(fn(now sharedPhoto) Option<sit.WidgetRef> { now.button }) else { return }
+    button.SetVisible(shown)
+}

@@ -6,7 +6,6 @@ import sinty.platform
 import sinty.rasters
 import sinty.values
 import sinty.xmldoc
-import sinty.xmldoc
 import std.format
 import std.text as strings
 

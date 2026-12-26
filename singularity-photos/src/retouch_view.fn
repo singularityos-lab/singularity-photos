@@ -1191,6 +1191,18 @@ struct RetouchView implements cells.Handle<RetouchView> {
             layer3.SetOpacity(values.Single(v / 100.0))
             owner2.ScheduleRecomposite()
         })))
+        const filled = values.NewFlagVar(false)
+        const fillTaken = filled.Clone()
+        const fillOwner = self.Clone()
+        const fillLayer = layer.Clone()
+        self.PropertiesGroup().AddRow(self.SliderRow(i18n.TrIn("singularity-photos", "Fill"), 0.0, 100.0, 1.0, values.Single(layer.Fill() * 100.0), 0, NewSliderChanged(fn(v f64) void capture($fillTaken, $fillOwner, $fillLayer) {
+            if !fillTaken.Get() {
+                fillOwner.Document().RecordStructure(i18n.TrIn("singularity-photos", "Fill"))
+                fillTaken.Set(true)
+            }
+            fillLayer.SetFill(values.Single(v / 100.0))
+            fillOwner.ScheduleRecomposite()
+        })))
         var modes = cells.Texts()
         for i in range(0, rasters.BlendModeCount(), 1) {
             modes.Add(rasters.BlendModeOf(i).Label())

@@ -1605,6 +1605,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             zoom.SetVisible(false)
         }
         values.Must(self.InfoBubble()).SetVisible(false)
+        TogetherAddButton(self)
         const cancelling = self.Clone()
         self.EditBubbles().Add(self.MainWindow().base().AddBubbleAction(i18n.TrIn("singularity-photos", "Cancel"), fn() void capture($cancelling) {
             if !cancelling.EditView().IsNull() {
@@ -3057,6 +3058,8 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         })
         const owner2 = self.Clone()
         discard self.EditView().OnNotify("can-revert", fn() void capture($owner2) { discard owner2.UpdateEditBubbles() })
+        discard self.EditView().OnParamsChanged(fn() void { TogetherChanged() })
+        TogetherShowButton(true)
         const target = self.EditView()
         const owner3 = self.Clone()
         const target2 = target.Clone()
@@ -3088,8 +3091,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         values.Must(self.RevertBubble()).SetVisible(!self.EditView().IsNull() && self.EditView().CanRevert())
     }
 
+    fn Say(self, message String) void { self.MainWindow().base().AddLiveToast(sinty.NewLiveToast(message)) }
+
     fn CloseEditor(self, viewValue EditView, changed bool) void {
         if !self.EditView().Same(viewValue) return
+        TogetherLeave()
+        TogetherShowButton(false)
         const host = self.EditHost()
         self.SetEditView(NoEditView())
         self.SetEditHost(.None)

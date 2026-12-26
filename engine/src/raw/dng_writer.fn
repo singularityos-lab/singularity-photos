@@ -107,11 +107,13 @@ struct TiffWriter {
         const count = self.tags.Len()
         const start = 8 + 2 + count * 12 + 4
         var length = 0
-        self.tags.Each(fn(index i32, tag tiffTag) void capture(&length) {
+        var stripped = false
+        self.tags.Each(fn(index i32, tag tiffTag) void capture(&length, &stripped) {
             discard index
             if tag.Bytes.Len() > 4 { length += evenSize(tag.Bytes.Len()) }
+            if tag.Tag == 273 { stripped = true }
         })
-        self.SetLong(273, [wide(start + length)])
+        if stripped { self.SetLong(273, [wide(start + length)]) }
         var out = octetsOfInts([73, 73, 42, 0])
         pushLe32(&out, 8)
         pushLe16(&out, count)

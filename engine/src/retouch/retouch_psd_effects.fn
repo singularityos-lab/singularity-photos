@@ -1,0 +1,611 @@
+package photos.engine
+
+import sinty.collections as col
+import sit.gio
+import sinty.imaging
+import sinty.numeric as num
+
+enum psdEffectKind { Shadow Glow InnerShadow InnerGlow Paint Gradient Outline Pattern }
+
+/// Tells whether the effect is drawn under the layer.
+fn isUnder(kind psdEffectKind) bool {
+    match kind {
+        Shadow: true
+        Glow: true
+        _: false
+    }
+}
+
+/// Tells whether the colours of the effect follow how strong it is.
+fn isLight(kind psdEffectKind) bool {
+    match kind {
+        Glow: true
+        InnerGlow: true
+        _: false
+    }
+}
+
+fn effectTitle(kind psdEffectKind) String {
+    match kind {
+        Shadow: gio.Gettext("Drop Shadow")
+        Glow: gio.Gettext("Outer Glow")
+        InnerShadow: gio.Gettext("Inner Shadow")
+        InnerGlow: gio.Gettext("Inner Glow")
+        Paint: gio.Gettext("Color Overlay")
+        Gradient: gio.Gettext("Gradient Overlay")
+        Outline: gio.Gettext("Stroke")
+        Pattern: gio.Gettext("Pattern Overlay")
+    }
+}
+
+/// Tells whether the effect can be mixed with the layer before the layer is mixed with what is below.
+fn isInterior(kind psdEffectKind) bool {
+    match kind {
+        InnerGlow: true
+        Paint: true
+        Gradient: true
+        Pattern: true
+        _: false
+    }
+}
+
+/// One effect of a layer, as its style describes it.
+struct psdEffect implements col.Cloner<psdEffect> {
+    Kind psdEffectKind
+    Mode String
+    Opacity f64
+    Color imaging.Rgba
+    Gradient Option<psdGradient>
+    Tiling Option<psdTiling>
+    Angle f64
+    Distance f64
+    Spread f64
+    Size f64
+    Range f64
+    Precise bool
+    FromMiddle bool
+    /// Tells whether the layer hides the shadow under it even where it is clear.
+    Conceals bool
+    /// Where an outline is: 0 outside, 1 on the edge, 2 inside.
+    Place i32
+
+    fn Clone(self) psdEffect {
+        psdEffect {
+            Kind = self.Kind
+            Mode = self.Mode + ""
+            Opacity = self.Opacity
+            Color = self.Color
+            Gradient = copyOptional<psdGradient>(self.Gradient, fn(value psdGradient) psdGradient { value.Clone() })
+            Tiling = copyOptional<psdTiling>(self.Tiling, fn(value psdTiling) psdTiling { value.Clone() })
+            Angle = self.Angle
+            Distance = self.Distance
+            Spread = self.Spread
+            Size = self.Size
+            Range = self.Range
+            Precise = self.Precise
+            FromMiddle = self.FromMiddle
+            Conceals = self.Conceals
+            Place = self.Place
+        }
+    }
+
+    /// Tells how far from the layer the effect can reach.
+    fn reach(self) i32 { num.CeilInt(self.Size + num.Abs(self.Distance)) + 2 }
+}
+
+/// Reads the name kept by an enumerated value.
+fn descriptorName(data num.Octets, from i32, to i32, name String) String {
+    const at = descriptorValue(data, from, to, name)
+    if at < 0 || at + 8 > to return ""
+    const kind = wordLength(data, at)
+    const next = at + 4 + kind
+    if next + 8 > to return ""
+    const size = wordLength(data, next)
+    if next + 4 + size > to return ""
+    OctetsText(data, next + 4, next + 4 + size)
+}
+
+/// A name of four letters is written with a length of zero.
+fn wordLength(data num.Octets, at i32) i32 {
+    const length = num.IntOfWrapping(be32(data, at))
+    if length == 0 { 4 } else { num.ClampInt(length, 1, 64) }
+}
+
+/// Turns the name of a blend mode in a style into the one of a layer.
+fn styleMode(name String) String {
+    const long = ["normal", "dissolve", "darken", "multiply", "colorBurn", "linearBurn", "darkerColor", "lighten", "screen", "colorDodge", "linearDodge", "lighterColor", "overlay", "softLight", "hardLight", "vividLight", "linearLight", "pinLight", "hardMix", "difference", "exclusion", "blendSubtraction", "blendDivide", "hue", "saturation", "color", "luminosity"]
+    const short = ["Nrml", "Dslv", "Drkn", "Mltp", "CBrn", "", "", "Lghn", "Scrn", "CDdg", "", "", "Ovrl", "SftL", "HrdL", "", "", "", "", "Dfrn", "Xclu", "", "", "H   ", "Strt", "Clr ", "Lmns"]
+    const code = ["norm", "diss", "dark", "mul ", "idiv", "lbrn", "dkCl", "lite", "scrn", "div ", "lddg", "lgCl", "over", "sLit", "hLit", "vLit", "lLit", "pLit", "hMix", "diff", "smud", "fsub", "fdiv", "hue ", "sat ", "colr", "lum "]
+    var i usize = 0
+    while i < 27 {
+        if name != "" && (long[i] == name || short[i] == name) return code[i] + ""
+        i += 1
+    }
+    "norm"
+}
+
+/// Returns the angle of the light that the styles of a document share.
+fn sharedLight(data num.Octets, from i32, to i32) f64 {
+    var i = from
+    while i + 12 <= to {
+        if matches(data, i, "8BIM") && be16(data, i + 4) == 1037 && data.At(i + 6) == 0 return num.Real(num.IntOfWrapping(be32(data, i + 12)))
+        const named = (data.At(i + 6) + 2) / 2 * 2
+        const size = num.IntOfWrapping(be32(data, i + 6 + named))
+        if size < 0 || size > to - i return 120.0
+        i += 10 + named + size + size % 2
+    }
+    120.0
+}
+
+/// Tells which effect a part of a style begins, or -1; parts not drawn have
+/// numbers past the ones that are.
+fn effectAt(data num.Octets, at i32) i32 {
+    const single = ["DrShObjc", "OrGlObjc", "IrShObjc", "IrGlObjc", "SoFiObjc", "GrFlObjc", "FrFXObjc", "ebblObjc", "ChFXObjc", "patternFillObjc"]
+    const many = ["dropShadowMultiVlLs", "", "innerShadowMultiVlLs", "", "solidFillMultiVlLs", "gradientFillMultiVlLs", "frameFXMultiVlLs", "", "", ""]
+    var i usize = 0
+    var found = 0
+    while i < 10 {
+        if matches(data, at, single[i]) return found
+        if many[i] != "" && matches(data, at, many[i]) return found
+        i += 1
+        found += 1
+    }
+    -1
+}
+
+fn effectKind(index i32) Option<psdEffectKind> {
+    if index == 0 return .Some(.Shadow)
+    if index == 1 return .Some(.Glow)
+    if index == 2 return .Some(.InnerShadow)
+    if index == 3 return .Some(.InnerGlow)
+    if index == 4 return .Some(.Paint)
+    if index == 5 return .Some(.Gradient)
+    if index == 6 return .Some(.Outline)
+    if index == 9 return .Some(.Pattern)
+    .None
+}
+
+/// Reads the effects of a style that are on, the topmost first.
+fn effectsFrom(data num.Octets, from i32, to i32, light f64) col.Vec<psdEffect> {
+    var out = col.NewVec<psdEffect>()
+    const shown = descriptorValue(data, from, to, "itchbool")
+    if shown >= 0 && data.At(shown) == 0 return out
+    var kind = -1
+    var start = -1
+    var i = from
+    while i + 8 <= to {
+        const found = effectAt(data, i)
+        const next = matches(data, i, "enabbool")
+        if found >= 0 || next {
+            addEffect(&out, kind, data, start, i, light)
+            start = if next { i } else { -1 }
+            if found >= 0 { kind = found }
+            i += 8
+            continue
+        }
+        i += 1
+    }
+    addEffect(&out, kind, data, start, to, light)
+    out
+}
+
+fn addEffect(&out col.Vec<psdEffect>, index i32, data num.Octets, from i32, to i32, light f64) void {
+    if from < 0 || from + 9 > to || data.At(from + 8) == 0 return
+    const kind = effectKind(index) else { return }
+    const shared = descriptorFlag(data, from, to, "uglgbool")
+    const style = descriptorName(data, from, to, "Stylenum")
+    const glow = descriptorName(data, from, to, "GlwTenum")
+    const source = descriptorName(data, from, to, "glwSenum")
+    const outline = index == 6
+    const black = imaging.Rgba { R = 0.0 G = 0.0 B = 0.0 A = 1.0 }
+    const color = solidColor(data, from, to) else { black }
+    out.Push(psdEffect {
+        Kind = kind
+        Mode = styleMode(descriptorName(data, from, to, "Md  enum"))
+        Opacity = unit(descriptorUnit(data, from, to, "OpctUntF", 100.0) / 100.0)
+        Color = color
+        Gradient = gradientFrom(data, from, to)
+        Tiling = tilingFrom(data, from, to)
+        Angle = if shared { light } else { descriptorUnit(data, from, to, "laglUntF", 120.0) }
+        Distance = if index == 0 || index == 2 { num.Clamp(descriptorUnit(data, from, to, "DstnUntF", 0.0), 0.0, 30000.0) } else { 0.0 }
+        Spread = unit(descriptorUnit(data, from, to, "CkmtUntF", 0.0) / 100.0)
+        Size = num.Clamp(if outline { descriptorUnit(data, from, to, "Sz  UntF", 1.0) } else { descriptorUnit(data, from, to, "blurUntF", 0.0) }, 0.0, 5000.0)
+        Range = num.Clamp(descriptorUnit(data, from, to, "InprUntF", 100.0) / 100.0, 0.01, 1.0)
+        Precise = glow == "PrBL" || glow == "preciseMatte"
+        FromMiddle = source == "SrcC" || source == "centerGlow"
+        Conceals = descriptorValue(data, from, to, "ealsbool") < 0 || descriptorFlag(data, from, to, "ealsbool")
+        Place = outlinePlace(style)
+    })
+}
+
+fn outlinePlace(name String) i32 {
+    if name == "InsF" || name == "insetFrame" return 2
+    if name == "CtrF" || name == "centeredFrame" return 1
+    0
+}
+
+/// How much of each point a layer covers, with room around it.
+struct layerShape {
+    Box PixelRect
+    Cover num.Floats
+}
+
+/// Draws the layers of a group alone, as one layer.
+fn drawnGroup(group RetouchLayer, document RetouchDocument) RetouchLayer {
+    var alone = group.ShallowCopy()
+    alone.Opacity = 1.0
+    alone.Fill = 1.0
+    alone.Mode = .Normal
+    alone.Visible = true
+    alone.Clipped = false
+    alone.Through = false
+    var scratch = NewRetouchDocument(document.Width, document.Height)
+    scratch.Layers.Push($alone)
+    scratch.Recomposite()
+    NewRasterLayer(group.Name, scratch.Composite)
+}
+
+/// Measures the shape of a layer that has its own pixels.
+fn shapeOfLayer(layer RetouchLayer, document RetouchDocument, room i32) Option<layerShape> {
+    if layer.Kind.IsGroup() return shapeOfLayer(drawnGroup(layer, document), document, room)
+    if !layer.Kind.IsRaster() || !layer.HasPixels() return .None
+    const image = layer.Image()
+    const masked = layer.MaskEnabled && layer.HasMask()
+    const mask = layer.MaskPlane()
+    var alpha = num.NewFloats(image.PixelCount())
+    var y = 0
+    while y < image.Height {
+        const dy = y + layer.Y
+        var x = 0
+        while x < image.Width {
+            const dx = x + layer.X
+            const inside = dx >= 0 && dy >= 0 && dx < document.Width && dy < document.Height
+            const painted = if masked && inside { mask.At(dy * document.Width + dx) } else { 0.0 }
+            const share = if masked { painted } else { 1.0 }
+            const near = dx >= 0 - room && dy >= 0 - room && dx < document.Width + room && dy < document.Height + room
+            if near && share > 0.0 { alpha.Set(y * image.Width + x, image.Pixel(x, y).A * share) }
+            x += 1
+        }
+        y += 1
+    }
+    const used = boxOfPlane(alpha, image.Width, image.Height)
+    const box = PixelRect { X = used.X + layer.X - room Y = used.Y + layer.Y - room W = used.W + room * 2 H = used.H + room * 2 }
+    if !psdSizeOk(wide(box.W), wide(box.H)) return .None
+    var cover = num.NewFloats(box.W * box.H)
+    for row in range(0, used.H, 1) {
+        cover.CopyFrom((row + room) * box.W + room, alpha, (row + used.Y) * image.Width + used.X, used.W)
+    }
+    .Some(layerShape { Box = box Cover = cover })
+}
+
+/// Blurs with two passes of a square as wide as the size, the way a style does.
+fn styleBlur(plane num.Floats, w i32, h i32, size f64) num.Floats {
+    if size < 0.5 return plane.Copy()
+    const across = slideAlong(slideAlong(plane, w, h, size, 1, w), w, h, size, 1, w)
+    slideAlong(slideAlong(across, h, w, size, w, 1), h, w, size, w, 1)
+}
+
+/// Averages each point with the ones around it on its line; points out of
+/// the plane count as the last one.
+fn slideAlong(plane num.Floats, length i32, lines i32, size f64, step i32, jump i32) num.Floats {
+    var out = num.NewFloats(plane.Len())
+    const half = (size - 1.0) * 0.5
+    const whole = num.FloorInt(num.Max(half, 0.0))
+    const part = num.Max(half, 0.0) - num.Real(whole)
+    const total = num.Real(whole * 2 + 1) + part * 2.0
+    for line in range(0, lines, 1) {
+        const first = line * jump
+        var sum = 0.0
+        for k in range(0 - whole, whole + 1, 1) {
+            sum += plane.At(first + num.ClampInt(k, 0, length - 1) * step)
+        }
+        for i in range(0, length, 1) {
+            const before = plane.At(first + num.ClampInt(i - whole - 1, 0, length - 1) * step)
+            const after = plane.At(first + num.ClampInt(i + whole + 1, 0, length - 1) * step)
+            out.Set(first + i * step, unit((sum + (before + after) * part) / total))
+            sum += after - plane.At(first + num.ClampInt(i - whole, 0, length - 1) * step)
+        }
+    }
+    out
+}
+
+/// Measures how far each point is from the shape, or from what is out of it.
+fn distancesFrom(plane num.Floats, w i32, h i32, outside bool) num.Floats {
+    const far = 1000000.0
+    var near = num.NewFloats(plane.Len())
+    var extra = num.NewFloats(plane.Len())
+    for x in range(0, w, 1) {
+        sweepColumn(plane, &near, &extra, x, w, h, outside, far)
+    }
+    var out = num.NewFloats(plane.Len())
+    var places = num.NewInts(w)
+    var starts = num.NewFloats(w + 1)
+    for y in range(0, h, 1) {
+        closestOnRow(near, extra, &out, &places, &starts, y * w, w, far)
+    }
+    out
+}
+
+fn coverOf(plane num.Floats, at i32, outside bool) f64 { if outside { 1.0 - plane.At(at) } else { plane.At(at) } }
+
+fn sweepColumn(plane num.Floats, &near num.Floats, &extra num.Floats, x i32, w i32, h i32, outside bool, far f64) void {
+    var last = far
+    var rest = 0.0
+    for y in range(0, h, 1) {
+        const share = coverOf(plane, y * w + x, outside)
+        last += 1.0
+        if share > 0.0 {
+            last = 0.0
+            rest = 1.0 - share
+        }
+        near.Set(y * w + x, last)
+        extra.Set(y * w + x, rest)
+    }
+    last = far
+    for up in range(0, h, 1) {
+        const at = (h - 1 - up) * w + x
+        const share = coverOf(plane, at, outside)
+        last += 1.0
+        if share > 0.0 {
+            last = 0.0
+            rest = 1.0 - share
+        }
+        if last < near.At(at) {
+            near.Set(at, last)
+            extra.Set(at, rest)
+        }
+    }
+}
+
+/// Finds for each point of a row the column whose closest point is closest.
+fn closestOnRow(near num.Floats, extra num.Floats, &out num.Floats, &places num.Ints, &starts num.Floats, row i32, w i32, far f64) void {
+    var count = 0
+    for x in range(0, w, 1) {
+        const rise = near.At(row + x)
+        if rise >= far continue
+        var from = 0.0 - far
+        while count > 0 {
+            const other = places.At(count - 1)
+            const height = near.At(row + other)
+            from = (rise * rise + num.Real(x) * num.Real(x) - height * height - num.Real(other) * num.Real(other)) / (2.0 * num.Real(x - other))
+            if from > starts.At(count - 1) break
+            count -= 1
+            from = 0.0 - far
+        }
+        places.Set(count, x)
+        starts.Set(count, from)
+        count += 1
+    }
+    var k = 0
+    for x in range(0, w, 1) {
+        if count == 0 {
+            out.Set(row + x, far)
+            continue
+        }
+        while k + 1 < count && starts.At(k + 1) < num.Real(x) {
+            k += 1
+        }
+        const place = places.At(k)
+        const rise = near.At(row + place)
+        const run = num.Real(x - place)
+        out.Set(row + x, num.Sqrt(rise * rise + run * run) + extra.At(row + place))
+    }
+}
+
+/// Grows a shape by a number of points.
+fn grown(plane num.Floats, w i32, h i32, by f64, outside bool) num.Floats {
+    if by <= 0.0 && outside return complement(plane)
+    if by <= 0.0 return plane.Copy()
+    var out = distancesFrom(plane, w, h, outside)
+    for i in range(0, out.Len(), 1) {
+        out.Set(i, unit(by + 1.0 - out.At(i)))
+    }
+    out
+}
+
+fn complement(plane num.Floats) num.Floats {
+    var out = num.NewFloats(plane.Len())
+    for i in range(0, out.Len(), 1) {
+        out.Set(i, 1.0 - plane.At(i))
+    }
+    out
+}
+
+/// Moves a plane by parts of a point; what comes in has the given value.
+fn movedPlane(plane num.Floats, w i32, h i32, dx f64, dy f64, empty f64) num.Floats {
+    if dx == 0.0 && dy == 0.0 return plane.Copy()
+    var out = num.NewFloats(plane.Len())
+    const stepX = num.RoundInt(dx)
+    const stepY = num.RoundInt(dy)
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            const fromX = x - stepX
+            const fromY = y - stepY
+            const inside = fromX >= 0 && fromY >= 0 && fromX < w && fromY < h
+            out.Set(y * w + x, if inside { plane.At(fromY * w + fromX) } else { empty })
+        }
+    }
+    out
+}
+
+/// Works out how strong an effect is at each point of the box of a shape.
+fn effectCover(effect psdEffect, shape layerShape, solid bool) num.Floats {
+    const w = shape.Box.W
+    const h = shape.Box.H
+    const turn = effect.Angle * num.Pi() / 180.0
+    const dx = 0.0 - num.Cos(turn) * effect.Distance
+    const dy = num.Sin(turn) * effect.Distance
+    match effect.Kind {
+        Shadow: {
+            const soft = styleBlur(grown(shape.Cover, w, h, effect.Size * effect.Spread, false), w, h, effect.Size * (1.0 - effect.Spread))
+            const moved = movedPlane(soft, w, h, dx, dy, 0.0)
+            return if effect.Conceals && !solid { cutBy(moved, shape.Cover, true) } else { moved }
+        }
+        Glow: {
+            const light = glowCover(effect, shape.Cover, w, h, false)
+            return if solid { light } else { cutBy(light, shape.Cover, true) }
+        }
+        InnerShadow: {
+            const soft = styleBlur(grown(shape.Cover, w, h, effect.Size * effect.Spread, true), w, h, effect.Size * (1.0 - effect.Spread))
+            return cutBy(movedPlane(soft, w, h, dx, dy, 1.0), shape.Cover, false)
+        }
+        InnerGlow: {
+            const light = glowCover(effect, shape.Cover, w, h, true)
+            return cutBy(if effect.FromMiddle { complement(light) } else { light }, shape.Cover, false)
+        }
+        Outline: { return outlineCover(effect, shape.Cover, w, h) }
+        _: { return shape.Cover.Copy() }
+    }
+}
+
+fn glowCover(effect psdEffect, cover num.Floats, w i32, h i32, outside bool) num.Floats {
+    if effect.Precise {
+        var out = distancesFrom(cover, w, h, outside)
+        const fall = effect.Size * (1.0 - effect.Spread) + 1.0
+        for i in range(0, out.Len(), 1) {
+            out.Set(i, unit((effect.Size + 1.0 - out.At(i)) / fall))
+        }
+        return out
+    }
+    var soft = styleBlur(grown(cover, w, h, effect.Size * effect.Spread, outside), w, h, effect.Size * (1.0 - effect.Spread))
+    for i in range(0, soft.Len(), 1) {
+        soft.Set(i, unit(soft.At(i) / effect.Range))
+    }
+    soft
+}
+
+/// Keeps the part of a plane that is in a shape, or out of it.
+fn cutBy(plane num.Floats, cover num.Floats, outside bool) num.Floats {
+    var out = num.NewFloats(plane.Len())
+    for i in range(0, out.Len(), 1) {
+        out.Set(i, plane.At(i) * coverOf(cover, i, outside))
+    }
+    out
+}
+
+fn outlineCover(effect psdEffect, cover num.Floats, w i32, h i32) num.Floats {
+    const share = 1.0 - num.Real(effect.Place) * 0.5
+    const wider = grown(cover, w, h, effect.Size * share, false)
+    const gap = grown(cover, w, h, effect.Size * (1.0 - share), true)
+    var out = num.NewFloats(cover.Len())
+    for i in range(0, out.Len(), 1) {
+        out.Set(i, unit(wider.At(i) - 1.0 + gap.At(i)))
+    }
+    out
+}
+
+/// Draws one effect as a layer of its own.
+fn effectLayer(effect psdEffect, shape layerShape, document RetouchDocument, header psdHeader, solid bool) RetouchLayer {
+    const box = shape.Box
+    const cover = effectCover(effect, shape, solid)
+    var image = imaging.NewFloatImage(box.W, box.H)
+    const paint = effect.Color
+    image.Fill(paint.R, paint.G, paint.B, 1.0)
+    const strength = isLight(effect.Kind)
+    peek(effect.Gradient, fn(gradient psdGradient) void capture(&image, cover, box, document, effect, strength) {
+        if strength {
+            for i in range(0, cover.Len(), 1) {
+                const color = gradient.color(1.0 - cover.At(i))
+                image.SetPixel(i % box.W, i / box.W, imaging.Rgba { R = color.R G = color.G B = color.B A = if cover.At(i) > 0.0 { color.A } else { 0.0 } })
+            }
+            return
+        }
+        const room = effect.reach()
+        const inner = PixelRect { X = room Y = room W = box.W - room * 2 H = box.H - room * 2 }
+        const whole = PixelRect { X = 0 - box.X Y = 0 - box.Y W = document.Width H = document.Height }
+        paintGradient(&image, gradient, if gradient.Aligned { inner } else { whole })
+    })
+    const complete = strength && effect.Gradient.IsSome()
+    EncodedToWorking(&image)
+    peek(effect.Tiling, fn(tiling psdTiling) void capture(&image, box, header, effect) {
+        const tile = patternNamed(header.Patterns, tiling.Id) else { return }
+        const room = if tiling.Aligned { effect.reach() } else { 0 }
+        layTiles(&image, tile, tiling, box.X, box.Y, if tiling.Aligned { box.X + room } else { 0 }, if tiling.Aligned { box.Y + room } else { 0 })
+    })
+    for i in range(0, cover.Len(), 1) {
+        const x = i % box.W
+        const y = i / box.W
+        const color = image.Pixel(x, y)
+        const share = if complete { color.A } else { color.A * cover.At(i) }
+        image.SetPixel(x, y, imaging.Rgba { R = color.R G = color.G B = color.B A = share })
+    }
+    var layer = NewRasterLayer(effectTitle(effect.Kind), image)
+    layer.X = box.X
+    layer.Y = box.Y
+    layer.Mode = psdMode(effect.Mode)
+    layer.Opacity = effect.Opacity
+    layer
+}
+
+/// Puts a layer and its effects in a group, drawn straight on what is below.
+/// The layers clipped to the layer go in the group right after it.
+struct styledLayer {
+    Group RetouchLayer
+    /// Where the next clipped layer goes, or -1 when nothing was grouped.
+    Next i32
+}
+
+fn styleLayer($layer RetouchLayer, record psdRecord, document RetouchDocument, header psdHeader) styledLayer {
+    if record.Effects.Len() == 0 return styledLayer { Group = layer Next = -1 }
+    var room = 0
+    record.Effects.Each(fn(_index i32, effect psdEffect) void capture(&room) { room = num.MaxInt(room, effect.reach()) })
+    const measured = shapeOfLayer(layer, document, room)
+    match measured {
+        Some(shape): {
+            const fill = num.Real(record.Fill) / 255.0
+            const solid = record.Fill == 255 && record.Blend == "norm" && layer.Kind.IsRaster()
+            var group = NewRetouchLayer(layer.Name, .Group)
+            group.Opacity = num.Real(record.Opacity) / 255.0
+            group.Visible = layer.Visible
+            group.Clipped = layer.Clipped
+            group.Through = true
+            group.Expanded = false
+            var body = layer.ShallowCopy()
+            body.Opacity = 1.0
+            body.Fill = fill
+            body.Visible = true
+            body.Clipped = false
+            var under = col.NewVec<RetouchLayer>()
+            var inner = col.NewVec<RetouchLayer>()
+            const mixed = record.MixesInside && !record.ClipsTogether
+            var over = col.NewVec<RetouchLayer>()
+            var i = record.Effects.Len() - 1
+            while i >= 0 {
+                record.Effects.Visit(i, fn(effect psdEffect) void capture(&under, &inner, &over, shape, document, header, solid, mixed) {
+                    const drawn = effectLayer(effect, shape, document, header, solid)
+                    if isUnder(effect.Kind) {
+                        under.Push($drawn)
+                        return
+                    }
+                    if mixed && isInterior(effect.Kind) { inner.Push($drawn) } else { over.Push($drawn) }
+                })
+                i -= 1
+            }
+            group.Children = under
+            if inner.Len() > 0 { body = mixedInside(body, inner) }
+            group.Children.Push($body)
+            const next = group.Children.Len()
+            while over.Len() > 0 {
+                group.Children.Push(over.RemoveAt(0))
+            }
+            return styledLayer { Group = group Next = next }
+        }
+        None: { return styledLayer { Group = layer Next = -1 } }
+    }
+}
+
+/// Puts a layer and the effects mixed with it in a group that is mixed as one layer.
+fn mixedInside(layer RetouchLayer, effects col.Vec<RetouchLayer>) RetouchLayer {
+    var group = NewRetouchLayer(layer.Name, .Group)
+    group.Opacity = layer.Opacity
+    group.Fill = layer.Fill
+    group.Mode = layer.Mode
+    group.Expanded = false
+    var plain = layer.ShallowCopy()
+    plain.Opacity = 1.0
+    plain.Fill = 1.0
+    plain.Mode = .Normal
+    group.Children.Push($plain)
+    effects.Each(fn(_index i32, effect RetouchLayer) void capture(&group) { group.Children.Push(effect.ShallowCopy()) })
+    group
+}

@@ -240,6 +240,9 @@ install_data('data/dev.sinty.photos.gschema.xml',
 install_data('data/dev.sinty.photos.json',
   install_dir: get_option('datadir') / 'singularity' / 'apps'
 )
+install_data('data/capabilities/dev.sinty.Collab.Photo1.ini',
+  install_dir: get_option('datadir') / 'singularity' / 'capabilities'
+)
 install_data('data/icons/dev.sinty.photos.svg',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps'
 )

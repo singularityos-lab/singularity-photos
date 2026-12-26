@@ -1,0 +1,36 @@
+package photos
+
+import photos.model
+import sinty.platform
+import sinty.values
+import sit.gio as gio
+import std.text as strings
+
+test "a shared photo carries its edits, its name and its picture" {
+    const params = model.NewEditParams()
+    params.Rotate(1)
+    params.SetCrop(0.1, 0.2, 0.5, 0.4)
+    params.SetValue(model.Adjustment.Sharpness, 0.3)
+    const picture = values.EncodeBase64(values.OctetsOfText("a picture"))
+    const source = SharedPhotoText(params, "../beach", picture)
+    const back = SharedPhotoEdits(source) else fault { panic(fault.Message) }
+    expect(back.Equals(params))
+    const folder = platform.FileForPath(gio.BuildFilename(gio.XdgUserCacheDir(), "photos-together-" + gio.UuidStringRandom()))
+    const first = SaveSharedPicture(source, folder) else fault { panic(fault.Message) }
+    const second = SaveSharedPicture(source, folder) else fault { panic(fault.Message) }
+    expect(first.Equal(folder.GetChild("beach.jpg")))
+    expect(second.Equal(folder.GetChild("beach 2.jpg")))
+}
+
+test "a shared photo without a picture is refused" {
+    const source = SharedPhotoText(model.NewEditParams(), "beach", "")
+    const folder = platform.FileForPath("/nowhere")
+    match SaveSharedPicture(source, folder) {
+        Ok(_file): { panic("accepted") }
+        Err(fault): { expect(strings.Copy(fault.Message) != "") }
+    }
+    match SharedPhotoEdits("[]") {
+        Ok(_edits): { panic("accepted") }
+        Err(_fault): {}
+    }
+}

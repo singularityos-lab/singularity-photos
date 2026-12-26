@@ -194,6 +194,8 @@ struct RetouchLayer implements col.Cloner<RetouchLayer> {
     Name String
     Kind RetouchLayerKind
     Opacity f64
+    /// How much the layer itself shows; some blend modes take it in their colours.
+    Fill f64
     Mode imaging.BlendMode
     Visible bool
     Locked bool
@@ -222,6 +224,7 @@ struct RetouchLayer implements col.Cloner<RetouchLayer> {
             Name = text.Copy(self.Name)
             Kind = self.Kind
             Opacity = self.Opacity
+            Fill = self.Fill
             Mode = self.Mode
             Visible = self.Visible
             Locked = self.Locked
@@ -288,6 +291,7 @@ fn NewRetouchLayer(name String, kind RetouchLayerKind) RetouchLayer {
         Name = text.Copy(name)
         Kind = kind
         Opacity = 1.0
+        Fill = 1.0
         Mode = .Normal
         Visible = true
         Locked = false
@@ -681,6 +685,7 @@ struct RetouchDocument {
         var inner = imaging.NewFloatImage(canvas.Width, canvas.Height)
         var alone = base.ShallowCopy()
         alone.Opacity = 1.0
+        alone.Fill = 1.0
         alone.Mode = .Normal
         alone.Through = false
         self.compositeLayer(alone, &inner, box)
@@ -698,13 +703,13 @@ struct RetouchDocument {
         const masked = layer.MaskEnabled && layer.HasMask()
         const mask = if masked { CropPlane(layer.MaskPlane(), self.Width, box) } else { num.NewFloats(0) }
         if layer.Kind.IsGroup() && layer.Through {
-            if !masked && layer.Opacity >= 1.0 {
+            if !masked && layer.Opacity * layer.Fill >= 1.0 {
                 self.compositeList(layer.Children, &canvas, box)
                 return
             }
             var after = canvas.Copy()
             self.compositeList(layer.Children, &after, box)
-            BlendTowards(&canvas, after, layer.Opacity, mask)
+            BlendTowards(&canvas, after, layer.Opacity * layer.Fill, mask)
             return
         }
         if layer.Kind.IsGroup() {
@@ -812,6 +817,7 @@ struct RetouchDocument {
         discard self.VisitLayer(id, fn(layer RetouchLayer) void capture(self, &canvas) {
             var alone = layer.ShallowCopy()
             alone.Opacity = 1.0
+            alone.Fill = 1.0
             alone.Mode = .Normal
             alone.Mask = .None
             self.compositeLayer(alone, &canvas, self.whole())
@@ -838,6 +844,7 @@ struct RetouchDocument {
         const box = self.whole()
         var base = self.layerCopy(below)
         base.Opacity = 1.0
+        base.Fill = 1.0
         base.Mode = .Normal
         base.Visible = true
         var pair = col.NewVec<RetouchLayer>()
@@ -937,7 +944,7 @@ fn BlendTowards(&image imaging.FloatImage, target imaging.FloatImage, opacity f6
 }
 
 fn layeringOf(layer RetouchLayer, mask num.Floats) imaging.Layering {
-    imaging.Layering { Mode = layer.Mode Opacity = layer.Opacity Mask = mask.Share() Perceptual = false }
+    imaging.Layering { Mode = layer.Mode Opacity = layer.Opacity Mask = mask.Share() Perceptual = false Fill = layer.Fill }
 }
 
 fn visitListOf(list col.Vec<RetouchLayer>, id String, visit fn(col.Vec<RetouchLayer>, i32) void) bool {

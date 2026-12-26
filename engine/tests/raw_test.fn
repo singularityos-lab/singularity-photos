@@ -6,8 +6,12 @@ import sit.gio as gio
 import std.format
 import std.io
 
-fn near(got f64, want f64, tolerance f64, what String) void {
+fn nearTo(got f64, want f64, tolerance f64, what String) void {
     if num.Abs(got - want) > tolerance { panic(what + ": got " + num.Fixed(got, 6) + " want " + num.Fixed(want, 6)) }
+}
+
+fn verify(ok bool, what String) void {
+    if !ok { panic(what) }
 }
 
 fn note(line String) void { discard io.WriteStdoutText("# " + line + "\n") }
@@ -59,7 +63,7 @@ fn meanError(a imaging.FloatImage, b imaging.FloatImage, border i32) f64 {
     sum / f64.From(n)
 }
 
-fn sixteenBits(value i64) f64 { f64.From(value % 65536) }
+fn sixteenBits(value i64) f64 { num.Real(num.IntOf(value % 65536)) }
 
 test "/raw/ljpeg" {
     for comps in [1, 2, 3] {
@@ -69,8 +73,9 @@ test "/raw/ljpeg" {
         var seed i64 = 7
         for i in range(0, samples.Len(), 1) {
             seed = (seed * 1103515245 + 12345) % 4294967296
-            const loud = seed / 256 % 65536
-            const quiet = 1000 + i64.From(i) * 3 + seed / 1048576 % 64
+            const loud i64 = seed / 256 % 65536
+            const step = i64.From(i) * i64.From(3)
+            const quiet i64 = i64.From(1000) + step + seed / 1048576 % 64
             samples.Set(i, sixteenBits(if i % 5 == 0 { loud } else { quiet }))
         }
         samples.Set(0, 65535.0)
@@ -133,11 +138,11 @@ test "/raw/white-balance" {
     var raw = sensor(imaging.NewFloatImage(4, 4))
     const daylight = TemperatureFor(raw, Multipliers { R = 1.0 G = 1.0 B = 1.0 })
     note("D65 neutral reads as " + num.Fixed(daylight.Temperature, 0) + " K tint " + num.Fixed(daylight.Tint, 1))
-    near(daylight.Temperature, 6504.0, 150.0, "D65 temperature")
+    nearTo(daylight.Temperature, 6504.0, 150.0, "D65 temperature")
     verify(daylight.Tint > 0.0 && daylight.Tint < 20.0, "D65 tint")
     const neutral = MultipliersAt(raw, daylight.Temperature, daylight.Tint)
-    near(neutral.R, 1.0, 0.01, "D65 r")
-    near(neutral.B, 1.0, 0.01, "D65 b")
+    nearTo(neutral.R, 1.0, 0.01, "D65 r")
+    nearTo(neutral.B, 1.0, 0.01, "D65 b")
     const warm = MultipliersAt(raw, 3000.0, 0.0)
     const cool = MultipliersAt(raw, 8000.0, 0.0)
     verify(warm.B > cool.B, "blue rises in warm light")
@@ -148,23 +153,23 @@ test "/raw/white-balance" {
     for t in [2500.0, 3200.0, 4300.0, 5500.0, 7000.0, 9500.0, 15000.0] {
         for tint in [-40.0, 0.0, 25.0] {
             const found = TemperatureFor(raw, MultipliersAt(raw, t, tint))
-            near(found.Temperature, t, t * 0.02, "temperature")
-            near(found.Tint, tint, 2.0, "tint")
+            nearTo(found.Temperature, t, t * 0.02, "temperature")
+            nearTo(found.Tint, tint, 2.0, "tint")
         }
     }
     raw.AsShotMultipliers = Multipliers { R = 2.0 G = 1.0 B = 1.5 }
     const shot = MultipliersFor(raw, "as-shot", 0.0, 0.0)
-    near(shot.R, 2.0, 1e-9, "as shot r")
-    near(shot.B, 1.5, 1e-9, "as shot b")
-    near(MultipliersFor(raw, "tungsten", 0.0, 0.0).R, MultipliersAt(raw, 2850.0, 0.0).R, 1e-9, "tungsten")
+    nearTo(shot.R, 2.0, 1e-9, "as shot r")
+    nearTo(shot.B, 1.5, 1e-9, "as shot b")
+    nearTo(MultipliersFor(raw, "tungsten", 0.0, 0.0).R, MultipliersAt(raw, 2850.0, 0.0).R, 1e-9, "tungsten")
 }
 
 test "/raw/develop-neutral" {
     const raw = sensor(filled(8, 8, pixel(0.25, 0.5, 0.4)))
     const made = DevelopRaw(raw, Multipliers { R = 2.0 G = 1.0 B = 1.25 }, "clip").Pixel(3, 3)
-    near(made.R, made.G, 1e-3, "neutral r")
-    near(made.B, made.G, 1e-3, "neutral b")
-    near(made.G, 0.5, 0.02, "neutral level")
+    nearTo(made.R, made.G, 1e-3, "neutral r")
+    nearTo(made.B, made.G, 1e-3, "neutral b")
+    nearTo(made.G, 0.5, 0.02, "neutral level")
 }
 
 test "/raw/highlights" {
@@ -177,11 +182,11 @@ test "/raw/highlights" {
     ReconstructHighlights(&rebuilt, whole, "reconstruct")
     const found = rebuilt.Pixel(30, 30)
     verify(found.G >= 1.0, "green stays bright")
-    near(found.R / found.G, 0.5, 0.05, "recovered ratio r")
-    near(found.B / found.G, 0.75, 0.05, "recovered ratio b")
+    nearTo(found.R / found.G, 0.5, 0.05, "recovered ratio r")
+    nearTo(found.B / found.G, 0.75, 0.05, "recovered ratio b")
     var clipped = camera.Copy()
     ReconstructHighlights(&clipped, Multipliers { R = 0.9 G = 1.0 B = 1.0 }, "clip")
-    near(clipped.Pixel(30, 30).G, 0.9, 1e-6, "clip")
+    nearTo(clipped.Pixel(30, 30).G, 0.9, 1e-6, "clip")
     var blended = camera.Copy()
     ReconstructHighlights(&blended, whole, "blend")
     const mixed = blended.Pixel(30, 30)
@@ -222,10 +227,8 @@ fn testLayout(lossless bool) CfaLayout {
 }
 
 fn rawOf(photo DecodedPhoto) RawData {
-    match photo.Raw {
-        Some(raw): raw.Copy()
-        None: { panic("the photo is not raw") }
-    }
+    const raw = copyOptional(photo.Raw, copyRaw) else { panic("the photo is not raw") }
+    raw
 }
 
 fn checkCfa(lossless bool) void {
@@ -239,8 +242,8 @@ fn checkCfa(lossless bool) void {
     const photo = DecodeDng(path, 0) else error { panic(error.Message()) }
     verify(photo.Image.Width == w && photo.Image.Height == h, "size")
     const raw = rawOf(photo)
-    near(raw.AsShotMultipliers.R, 2.0, 1e-6, "as shot r")
-    near(raw.AsShotMultipliers.B, 1.25, 1e-6, "as shot b")
+    nearTo(raw.AsShotMultipliers.R, 2.0, 1e-6, "as shot r")
+    nearTo(raw.AsShotMultipliers.B, 1.25, 1e-6, "as shot b")
     verify(raw.CfaPattern == "RGGB", "pattern")
     verify(raw.CameraModel == "Singularity Test CFA", "camera model")
     const err = meanError(src, raw.Camera, 3)
@@ -258,8 +261,8 @@ fn checkCfa(lossless bool) void {
     const theirs = rawOf(other)
     note("libraw " + LibRawVersion() + " size " + format.I32(theirs.Camera.Width) + "x" + format.I32(theirs.Camera.Height) + " mul " + num.Fixed(theirs.AsShotMultipliers.R, 3) + " " + num.Fixed(theirs.AsShotMultipliers.B, 3))
     verify(theirs.Camera.Width == w && theirs.Camera.Height == h, "libraw size")
-    near(theirs.AsShotMultipliers.R, 2.0, 0.01, "libraw r mul")
-    near(theirs.AsShotMultipliers.B, 1.25, 0.01, "libraw b mul")
+    nearTo(theirs.AsShotMultipliers.R, 2.0, 0.01, "libraw r mul")
+    nearTo(theirs.AsShotMultipliers.B, 1.25, 0.01, "libraw b mul")
     const cameras = meanError(raw.Camera, theirs.Camera, 4)
     note("libraw vs own camera error " + num.Fixed(cameras, 5))
     verify(cameras < 0.02, "libraw camera error")
@@ -317,7 +320,7 @@ test "/raw/dng-linear" {
         note(name + " error " + num.Fixed(err, 6))
         if wide {
             verify(err < 2e-4, "float error")
-            near(photo.Image.Pixel(5, 5).R, 3.5, 2e-3, "hdr value survives")
+            nearTo(photo.Image.Pixel(5, 5).R, 3.5, 2e-3, "hdr value survives")
         } else {
             verify(err < 3e-3, "16-bit error")
         }
@@ -344,8 +347,8 @@ test "/raw/dng-opcodes" {
     var t = NewTiffWriter()
     var version = num.NewOctets(0)
     for part in [1, 4, 0, 0] { version.Push(part) }
-    t.SetLong(254, [0])
-    t.SetByte(50706, version)
+    t.SetLong(254, [i64.From(0)])
+    t.SetByte(50706, $version)
     t.SetLong(256, [i64.From(w)])
     t.SetLong(257, [i64.From(h)])
     t.SetShort(258, [16, 16, 16])
@@ -357,8 +360,8 @@ test "/raw/dng-opcodes" {
         strip.Set(i * 2, 0xFF)
         strip.Set(i * 2 + 1, 0x7F)
     }
-    t.SetStrip(strip)
-    t.SetLong(50717, [65535])
+    t.SetStrip($strip)
+    t.SetLong(50717, [i64.From(65535)])
     t.SetSrational(50721, XyzToWorking())
     t.SetRational(50728, num.NumbersOf([1.0, 1.0, 1.0]))
     var ops = num.NewOctets(0)
@@ -368,11 +371,11 @@ test "/raw/dng-opcodes" {
         putWord(&ops, half)
         putWord(&ops, 0)
     }
-    t.SetUndefined(51022, ops)
+    t.SetUndefined(51022, $ops)
     const photo = DecodeDng(writeFixture("opcode.dng", t.Build()), 0) else error { panic(error.Message()) }
     const camera = rawOf(photo).Camera.Share()
-    near(camera.Pixel(20, 15).G, 0.5, 0.01, "center unchanged")
-    near(camera.Pixel(0, 0).G, 0.5 * (1.0 - 0.5 * 0.95), 0.03, "corner gain")
+    nearTo(camera.Pixel(20, 15).G, 0.5, 0.01, "center unchanged")
+    nearTo(camera.Pixel(0, 0).G, 0.5 * (1.0 - 0.5 * 0.95), 0.03, "corner gain")
 }
 
 test "/raw/codecs" {
@@ -406,17 +409,17 @@ fn figures(found Option<num.Numbers>) num.Numbers {
 
 test "/raw/lens" {
     var m = NewLensModel()
-    near(m.Distort(0.7), 0.7, 1e-12, "no distortion")
+    nearTo(m.Distort(0.7), 0.7, 1e-12, "no distortion")
     m.Distortion = .Poly3
     m.D1 = 0.05
-    near(m.Distort(1.0), 1.0, 1e-12, "the corner stays")
+    nearTo(m.Distort(1.0), 1.0, 1e-12, "the corner stays")
     verify(m.Distort(0.5) < 0.5, "poly3")
     const list = ParseLenses(lensXml(), "")
     verify(list.Len() == 1, "one lens")
     AddLenses(list)
     const found = FindLens("EF-S18-135mm f/3.5-5.6 IS STM", "Canon") else { panic("the lens is not found") }
-    near(figures(found.Interpolate("distortion", 76.5, 0.0)).At(1), (-0.05 + 0.01) / 2.0, 1e-9, "distortion between focals")
-    near(figures(found.Interpolate("vignetting", 18.0, 8.0)).At(0), -0.2, 1e-9, "vignetting at f/8")
+    nearTo(figures(found.Interpolate("distortion", 76.5, 0.0)).At(1), (-0.05 + 0.01) / 2.0, 1e-9, "distortion between focals")
+    nearTo(figures(found.Interpolate("vignetting", 18.0, 8.0)).At(0), -0.2, 1e-9, "vignetting at f/8")
     var image = imaging.NewFloatImage(81, 61)
     var vm = NewLensModel()
     vm.HasVignetting = true
@@ -435,7 +438,7 @@ test "/raw/lens" {
             image.SetPixel(x, y, pixel(c, c, c))
         }
     }
-    near(ApplyLensModel(image, vm).Pixel(0, 0).R, 0.5, 1e-3, "vignetting corner")
+    nearTo(ApplyLensModel(image, vm).Pixel(0, 0).R, 0.5, 1e-3, "vignetting corner")
     var meta = NewPhotoMetadata()
     meta.Make = "Canon"
     meta.Lens = "EF-S18-135mm f/3.5-5.6 IS STM"
@@ -450,7 +453,7 @@ test "/raw/lens" {
         Ptlens: {}
         _: { panic("the profile uses ptlens") }
     }
-    near(model.V1, -0.5, 1e-9, "profile vignetting")
+    nearTo(model.V1, -0.5, 1e-9, "profile vignetting")
     const ids = FindLensProfiles(meta)
     verify(ids.Len() >= 1 && ids.At(0) == found.Id(), "profile list")
     settings.Set("lens.ca.red", 1.0)
@@ -466,10 +469,10 @@ test "/raw/dcp" {
     var data = t.Build()
     data.Set(2, 0x52)
     data.Set(3, 0x43)
-    const profile = ParseDcpProfile(data) else error { panic(error.Message()) }
+    const profile = ParseDcpProfile($data) else error { panic(error.Message()) }
     verify(profile.Name == "Test Standard", "name")
     verify(profile.CameraModel == "Test Body", "camera")
-    near(profile.Temperature1, 6504.0, 1.0, "temperature")
+    nearTo(profile.Temperature1, 6504.0, 1.0, "temperature")
     verify(profile.HueSatMap1.IsNone(), "no hue map")
 }
 
@@ -530,5 +533,5 @@ test "/raw/dcp-map" {
     imaging.Matrix3ApplyImage(imaging.Matrix3Invert(toWorking), &image)
     const made = image.Pixel(0, 0)
     verify(made.G > 0.3, "red turns towards yellow")
-    near(made.B, 0.1, 0.01, "hue shift keeps blue")
+    nearTo(made.B, 0.1, 0.01, "hue shift keeps blue")
 }

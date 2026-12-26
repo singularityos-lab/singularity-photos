@@ -160,7 +160,7 @@ fn NewRetouchAdjustment(kind String) RetouchAdjustment {
 }
 
 @threadlocal
-var retouchAdjustmentKindsKept cells.List<String> = cells.TextsOf(["levels", "curves", "hue-saturation", "exposure", "brightness-contrast", "black-white", "invert", "threshold", "develop"])
+var retouchAdjustmentKindsKept cells.List<String> = cells.TextsOf(["levels", "curves", "hue-saturation", "exposure", "brightness-contrast", "black-white", "channel-mixer", "selective-color", "invert", "threshold", "develop"])
 
 fn RetouchAdjustmentKinds() cells.List<String> { retouchAdjustmentKindsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
 
@@ -171,6 +171,8 @@ fn RetouchAdjustmentLabelFor(kind String) String {
     if kind == "exposure" return i18n.TrIn("singularity-photos", "Exposure")
     if kind == "brightness-contrast" return i18n.TrIn("singularity-photos", "Brightness/Contrast")
     if kind == "black-white" return i18n.TrIn("singularity-photos", "Black and White")
+    if kind == "channel-mixer" return i18n.TrIn("singularity-photos", "Channel Mixer")
+    if kind == "selective-color" return i18n.TrIn("singularity-photos", "Selective Color")
     if kind == "invert" return i18n.TrIn("singularity-photos", "Invert")
     if kind == "threshold" return i18n.TrIn("singularity-photos", "Threshold")
     return i18n.TrIn("singularity-photos", "Develop")
@@ -187,6 +189,14 @@ fn RetouchAdjustmentKeysFor(kind String) cells.List<String> {
         return cells.TextsOf(["reds", "yellows", "greens", "cyans", "blues", "magentas"])
     }
     if kind == "threshold" return cells.TextsOf(["level"])
+    if kind == "channel-mixer" || kind == "selective-color" {
+        const found = cells.Texts()
+        const keys = engine.RetouchAdjustmentKeys(kind)
+        for i in range(0, keys.Len(), 1) {
+            found.Add(keys.At(i))
+        }
+        return found
+    }
     return cells.Texts()
 }
 
@@ -211,133 +221,31 @@ fn RetouchAdjustmentKeyLabel(key String) String {
     if key == "blues" return i18n.TrIn("singularity-photos", "Blues")
     if key == "magentas" return i18n.TrIn("singularity-photos", "Magentas")
     if key == "level" return i18n.TrIn("singularity-photos", "Level")
-    return strings.Copy(key)
+    if key == "monochrome" return i18n.TrIn("singularity-photos", "Monochrome")
+    if key == "absolute" return i18n.TrIn("singularity-photos", "Absolute")
+    if key == "red" return i18n.TrIn("singularity-photos", "Red")
+    if key == "green" return i18n.TrIn("singularity-photos", "Green")
+    if key == "blue" return i18n.TrIn("singularity-photos", "Blue")
+    if key == "gray" return i18n.TrIn("singularity-photos", "Gray")
+    if key == "constant" return i18n.TrIn("singularity-photos", "Constant")
+    if key == "whites" return i18n.TrIn("singularity-photos", "Whites")
+    if key == "neutrals" return i18n.TrIn("singularity-photos", "Neutrals")
+    if key == "blacks" return i18n.TrIn("singularity-photos", "Blacks")
+    if key == "cyan" return i18n.TrIn("singularity-photos", "Cyan")
+    if key == "magenta" return i18n.TrIn("singularity-photos", "Magenta")
+    if key == "yellow" return i18n.TrIn("singularity-photos", "Yellow")
+    if key == "black" return i18n.TrIn("singularity-photos", "Black")
+    const cut = strings.Find(key, "-") else { return strings.Copy(key) }
+    const first = strings.Slice(key, 0, cut) else { return strings.Copy(key) }
+    const second = strings.Slice(key, cut + 1, strings.ByteLen(key)) else { return strings.Copy(key) }
+    return RetouchAdjustmentKeyLabel(first) + ": " + RetouchAdjustmentKeyLabel(second)
 }
 
 fn RetouchAdjustmentRangeFor(key String, &min f64, &max f64, &def f64) void {
-    if key == "input-black" {
-        min = 0.0
-        max = 1.0
-        def = 0.0
-        return
-    }
-    if key == "input-white" {
-        min = 0.0
-        max = 1.0
-        def = 1.0
-        return
-    }
-    if key == "gamma" {
-        min = 0.1
-        max = 9.99
-        def = 1.0
-        return
-    }
-    if key == "output-black" {
-        min = 0.0
-        max = 1.0
-        def = 0.0
-        return
-    }
-    if key == "output-white" {
-        min = 0.0
-        max = 1.0
-        def = 1.0
-        return
-    }
-    if key == "hue" {
-        min = -180.0
-        max = 180.0
-        def = 0.0
-        return
-    }
-    if key == "saturation" {
-        min = -1.0
-        max = 1.0
-        def = 0.0
-        return
-    }
-    if key == "lightness" {
-        min = -1.0
-        max = 1.0
-        def = 0.0
-        return
-    }
-    if key == "colorize" {
-        min = 0.0
-        max = 1.0
-        def = 0.0
-        return
-    }
-    if key == "exposure" {
-        min = -5.0
-        max = 5.0
-        def = 0.0
-        return
-    }
-    if key == "offset" {
-        min = -0.5
-        max = 0.5
-        def = 0.0
-        return
-    }
-    if key == "brightness" {
-        min = -1.0
-        max = 1.0
-        def = 0.0
-        return
-    }
-    if key == "contrast" {
-        min = -1.0
-        max = 1.0
-        def = 0.0
-        return
-    }
-    if key == "reds" {
-        min = -2.0
-        max = 3.0
-        def = 0.4
-        return
-    }
-    if key == "yellows" {
-        min = -2.0
-        max = 3.0
-        def = 0.6
-        return
-    }
-    if key == "greens" {
-        min = -2.0
-        max = 3.0
-        def = 0.4
-        return
-    }
-    if key == "cyans" {
-        min = -2.0
-        max = 3.0
-        def = 0.6
-        return
-    }
-    if key == "blues" {
-        min = -2.0
-        max = 3.0
-        def = 0.2
-        return
-    }
-    if key == "magentas" {
-        min = -2.0
-        max = 3.0
-        def = 0.8
-        return
-    }
-    if key == "level" {
-        min = 0.0
-        max = 1.0
-        def = 0.5
-        return
-    }
-    min = -1.0
-    max = 1.0
-    def = 0.0
+    const found = engine.RetouchKeyRange(key)
+    min = found.Min
+    max = found.Max
+    def = found.Default
 }
 
 fn RetouchAdjustmentFromJson(text String) Result<RetouchAdjustment, values.Fault> {

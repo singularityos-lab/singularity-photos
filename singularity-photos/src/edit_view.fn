@@ -868,6 +868,7 @@ struct EditView implements cells.Handle<EditView> {
             discard sit.RemoveSource(self.CoalesceId())
             self.SetCoalesceId(0)
         }
+        TogetherRemember(self.Params())
         self.UndoStack().Add(self.Params().Copy())
         self.UndoLabels().Add(i18n.TrIn("singularity-photos", "Edit") if label == "" else strings.Copy(label))
         if self.UndoStack().Size() > 100 {
@@ -889,18 +890,20 @@ struct EditView implements cells.Handle<EditView> {
 
     fn Undo(self) void {
         if self.UndoStack().Size() == 0 return
+        TogetherRemember(self.Params())
         self.RedoStack().Add(self.Params().Copy())
         self.RedoLabels().Add(self.UndoLabels().At(self.UndoLabels().Size() - 1))
-        self.Params().Assign(self.UndoStack().RemoveAt(self.UndoStack().Size() - 1))
+        self.Params().Assign(TogetherRebase(self.UndoStack().RemoveAt(self.UndoStack().Size() - 1)))
         discard self.UndoLabels().RemoveAt(self.UndoLabels().Size() - 1)
         self.Changed()
     }
 
     fn Redo(self) void {
         if self.RedoStack().Size() == 0 return
+        TogetherRemember(self.Params())
         self.UndoStack().Add(self.Params().Copy())
         self.UndoLabels().Add(self.RedoLabels().RemoveAt(self.RedoLabels().Size() - 1))
-        self.Params().Assign(self.RedoStack().RemoveAt(self.RedoStack().Size() - 1))
+        self.Params().Assign(TogetherRebase(self.RedoStack().RemoveAt(self.RedoStack().Size() - 1)))
         self.Changed()
     }
 
@@ -910,7 +913,7 @@ struct EditView implements cells.Handle<EditView> {
 
     fn JumpToHistory(self, index i32) void {
         if index < 0 || index >= self.UndoStack().Size() return
-        const target = self.UndoStack().At(index).Copy()
+        const target = TogetherRebase(self.UndoStack().At(index).Copy())
         self.Record(i18n.TrIn("singularity-photos", "History"), false)
         self.Params().Assign(target)
         self.Changed()
@@ -926,6 +929,12 @@ struct EditView implements cells.Handle<EditView> {
         self.UpdateHistoryButtons()
         self.EmitParamsChanged()
         self.ScheduleRender()
+    }
+
+    /// Shows the edits another person made on this photo.
+    fn TakeShared(self, params model.EditParams) void {
+        self.Params().Assign(params)
+        self.Changed()
     }
 
     fn SyncControls(self) void {

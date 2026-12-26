@@ -4,6 +4,7 @@ import sinty
 import sinty.appcore
 import sinty.cells
 import sinty.i18n
+import sinty.live
 import sinty.platform
 import sinty.values
 import sit
@@ -15,9 +16,10 @@ struct photosState implements sinty.AppState<photosState> {
     app PhotosApp
 
     fn Startup(&self, host sinty.AppHost) void {
-        discard host
         keepPhotosApp(self.app)
         self.app.Startup()
+        const joiner = self.app.Clone()
+        live.ServeInvitations(host, togetherKind(), "/dev/sinty/photos/Collab", fn(session String, snapshot String, from String) void capture($joiner) { TogetherJoin(joiner, session, snapshot, from) })
     }
 
     fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {

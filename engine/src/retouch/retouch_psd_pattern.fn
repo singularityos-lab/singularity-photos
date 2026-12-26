@@ -1,0 +1,211 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+import std.text
+
+/// A tile that the layers of a document can be filled with.
+struct psdPattern implements col.Cloner<psdPattern> {
+    Id String
+    Image imaging.FloatImage
+
+    fn Clone(self) psdPattern { psdPattern { Id = text.Copy(self.Id) Image = self.Image.Share() } }
+}
+
+/// How a layer or an effect lays a tile.
+struct psdTiling implements col.Cloner<psdTiling> {
+    Id String
+    Angle f64
+    Scale f64
+    Aligned bool
+    PhaseX f64
+    PhaseY f64
+
+    fn Clone(self) psdTiling {
+        psdTiling {
+            Id = text.Copy(self.Id)
+            Angle = self.Angle
+            Scale = self.Scale
+            Aligned = self.Aligned
+            PhaseX = self.PhaseX
+            PhaseY = self.PhaseY
+        }
+    }
+}
+
+fn tilingFrom(data num.Octets, from i32, to i32) Option<psdTiling> {
+    const at = descriptorValue(data, from, to, "IdntTEXT")
+    if at < 0 || at + 4 > to return .None
+    const count = num.IntOfWrapping(be32(data, at))
+    if count < 0 || count > 256 || at + 4 + count * 2 > to return .None
+    var name = text.NewBuilder()
+    for i in range(0, count, 1) {
+        const code = be16(data, at + 4 + i * 2)
+        if code != 0 { put(&name, letterOf(code)) }
+    }
+    const acrossBy = descriptorReal(data, from, to, "Hrzndoub") else { 0.0 }
+    const downBy = descriptorReal(data, from, to, "Vrtcdoub") else { 0.0 }
+    .Some(psdTiling {
+        Id = finishText(&name)
+        Angle = descriptorUnit(data, from, to, "AnglUntF", 0.0)
+        Scale = num.Clamp(descriptorUnit(data, from, to, "Scl UntF", 100.0) / 100.0, 0.01, 100.0)
+        Aligned = descriptorValue(data, from, to, "Algnbool") < 0 || descriptorFlag(data, from, to, "Algnbool")
+        PhaseX = acrossBy
+        PhaseY = downBy
+    })
+}
+
+/// Reads the tiles kept in a block of a document.
+fn readPatterns(data num.Octets, from i32, to i32, &out col.Vec<psdPattern>) void {
+    var at = from
+    while at + 16 <= to {
+        const length = num.IntOfWrapping(be32(data, at))
+        if length < 16 || length > to - at - 4 return
+        readTile(data, at + 4, at + 4 + length, &out)
+        at += 4 + (length + 3) / 4 * 4
+    }
+}
+
+fn readTile(data num.Octets, from i32, to i32, &out col.Vec<psdPattern>) void {
+    var r = psdReader { data = data.Share() pos = from broken = false large = false }
+    const version = r.u32()
+    const mode = num.IntOfWrapping(r.u32())
+    const h = r.u16()
+    const w = r.u16()
+    const letters = r.u32()
+    r.skip(letters * 2)
+    const name = readPascal(&r, 1)
+    if version != 1 || r.broken || w <= 0 || h <= 0 || !psdSizeOk(wide(w), wide(h)) return
+    var palette = num.NewOctets(0)
+    if mode == 2 {
+        palette = num.NewOctets(768)
+        if !r.need(772) return
+        for i in range(0, 768, 1) {
+            palette.Set(i % 3 * 256 + i / 3, data.At(r.pos + i))
+        }
+        r.skip(772)
+    }
+    r.skip(24)
+    const count = r.u32()
+    if r.broken || count > 64 return
+    const colors = colorCount(mode)
+    var planes = newPsdPlanes()
+    var i i64 = 0
+    while i < count + 2 && r.pos + 4 <= to && !r.broken {
+        const written = r.u32()
+        const place = if i < i64.From(colors) { mergedColor(num.IntOf(i), mode) } else { 3 }
+        i += 1
+        if written == 0 continue
+        const size = r.u32()
+        const end = r.span(size)
+        if size < 23 || end > to continue
+        const plane = patternPlane(&r, w, h, end)
+        r.seek(end)
+        const found = plane else { continue }
+        planes.put(place, found)
+    }
+    if r.broken || !planes.Has[0] return
+    const header = psdHeader { Channels = colors Width = w Height = h Depth = 8 Mode = mode Palette = palette Clear = false Light = 0.0 Patterns = col.NewVec<psdPattern>() }
+    out.Push(psdPattern { Id = name Image = composePsd(planes, w, h, header) })
+}
+
+fn mergedColor(index i32, mode i32) i32 { if index == 3 && mode == 4 { 4 } else { index } }
+
+/// Reads one colour of a tile, which may cover only a part of it.
+fn patternPlane(&r psdReader, w i32, h i32, end i32) Option<num.Floats> {
+    r.skip(4)
+    const top = r.i32At()
+    const left = r.i32At()
+    const bottom = r.i32At()
+    const right = r.i32At()
+    const depth = r.u16()
+    const compression = r.u8()
+    const partW = right - left
+    const partH = bottom - top
+    if r.broken || partW <= 0 || partH <= 0 || (depth != 8 && depth != 16 && depth != 32) return .None
+    const part = readPlane(&r, partW, partH, depth, compression, end) else { return .None }
+    if left == 0 && top == 0 && partW == w && partH == h return .Some(part)
+    var out = num.NewFloats(w * h)
+    for y in range(num.MaxInt(top, 0), num.MinInt(bottom, h), 1) {
+        for x in range(num.MaxInt(left, 0), num.MinInt(right, w), 1) {
+            out.Set(y * w + x, part.At((y - top) * partW + x - left))
+        }
+    }
+    .Some(out)
+}
+
+fn patternNamed(patterns col.Vec<psdPattern>, id String) Option<imaging.FloatImage> {
+    var found Option<imaging.FloatImage> = .None
+    patterns.Each(fn(_index i32, pattern psdPattern) void capture(&found, id) { if text.Equal(pattern.Id, id) { found = .Some(pattern.Image.Share()) } })
+    found
+}
+
+/// Lays a tile over a picture that starts at a point of the document; the
+/// first tile starts at the given corner.
+fn layTiles(&image imaging.FloatImage, tile imaging.FloatImage, tiling psdTiling, x0 i32, y0 i32, cornerX i32, cornerY i32) void {
+    const turn = tiling.Angle * num.Pi() / 180.0
+    const along = num.Cos(turn) / tiling.Scale
+    const aside = num.Sin(turn) / tiling.Scale
+    const plain = tiling.Angle == 0.0 && tiling.Scale == 1.0
+    const finer = num.ClampInt(num.CeilInt(1.0 / tiling.Scale), 1, 8)
+    const startX = num.Real(x0 - cornerX) - tiling.PhaseX
+    const startY = num.Real(y0 - cornerY) - tiling.PhaseY
+    for y in range(0, image.Height, 1) {
+        for x in range(0, image.Width, 1) {
+            const dx = num.Real(x) + startX + 0.5
+            const dy = num.Real(y) + startY + 0.5
+            const u = dx * along - dy * aside
+            const v = dx * aside + dy * along
+            if plain {
+                image.SetPixel(x, y, tile.Pixel(wrapped(num.FloorInt(u), tile.Width), wrapped(num.FloorInt(v), tile.Height)))
+            } else {
+                const color = if finer == 1 { tileSample(tile, u - 0.5, v - 0.5) } else { tileAverage(tile, u, v, along, aside, finer) }
+                image.SetPixel(x, y, color)
+            }
+        }
+    }
+}
+
+/// The colour of the part of a tile that ends up in one point when the tile is made smaller.
+fn tileAverage(tile imaging.FloatImage, u f64, v f64, along f64, aside f64, finer i32) imaging.Rgba {
+    var red = 0.0
+    var green = 0.0
+    var blue = 0.0
+    var alpha = 0.0
+    const parts = num.Real(finer)
+    for j in range(0, finer, 1) {
+        for i in range(0, finer, 1) {
+            const dx = (num.Real(i) + 0.5) / parts - 0.5
+            const dy = (num.Real(j) + 0.5) / parts - 0.5
+            const color = tileSample(tile, u + dx * along - dy * aside - 0.5, v + dx * aside + dy * along - 0.5)
+            red += color.R
+            green += color.G
+            blue += color.B
+            alpha += color.A
+        }
+    }
+    const all = parts * parts
+    imaging.Rgba { R = red / all G = green / all B = blue / all A = alpha / all }
+}
+
+fn wrapped(value i32, size i32) i32 {
+    const rest = value % size
+    if rest < 0 { rest + size } else { rest }
+}
+
+fn tileSample(tile imaging.FloatImage, u f64, v f64) imaging.Rgba {
+    const x = num.FloorInt(u)
+    const y = num.FloorInt(v)
+    const right = u - num.Real(x)
+    const down = v - num.Real(y)
+    const x1 = wrapped(x, tile.Width)
+    const x2 = wrapped(x + 1, tile.Width)
+    const y1 = wrapped(y, tile.Height)
+    const y2 = wrapped(y + 1, tile.Height)
+    blended(blended(tile.Pixel(x1, y1), tile.Pixel(x2, y1), right), blended(tile.Pixel(x1, y2), tile.Pixel(x2, y2), right), down)
+}
+
+fn blended(a imaging.Rgba, b imaging.Rgba, share f64) imaging.Rgba {
+    imaging.Rgba { R = between(a.R, b.R, share) G = between(a.G, b.G, share) B = between(a.B, b.B, share) A = between(a.A, b.A, share) }
+}

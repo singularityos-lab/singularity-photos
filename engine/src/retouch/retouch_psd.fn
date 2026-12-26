@@ -121,6 +121,17 @@ struct psdRecord implements col.Cloner<psdRecord> {
     MaskRight i32
     MaskDefault i32
     MaskFlags i32
+    MaskDensity f64
+    MaskFeather f64
+    OutlineDensity f64
+    OutlineFeather f64
+    Gradient Option<psdGradient>
+    Effects col.Vec<psdEffect>
+    /// Tells whether the effects inside the layer are mixed with it first.
+    MixesInside bool
+    /// Tells whether the layers clipped to this one are mixed with it first.
+    ClipsTogether bool
+    Tiling Option<psdTiling>
     Section i32
     SectionBlend String
 
@@ -146,6 +157,15 @@ struct psdRecord implements col.Cloner<psdRecord> {
             MaskRight = self.MaskRight
             MaskDefault = self.MaskDefault
             MaskFlags = self.MaskFlags
+            MaskDensity = self.MaskDensity
+            MaskFeather = self.MaskFeather
+            OutlineDensity = self.OutlineDensity
+            OutlineFeather = self.OutlineFeather
+            Gradient = copyOptional<psdGradient>(self.Gradient, fn(value psdGradient) psdGradient { value.Clone() })
+            Effects = col.CloneVec(self.Effects)
+            MixesInside = self.MixesInside
+            ClipsTogether = self.ClipsTogether
+            Tiling = copyOptional<psdTiling>(self.Tiling, fn(value psdTiling) psdTiling { value.Clone() })
             Section = self.Section
             SectionBlend = text.Copy(self.SectionBlend)
         }
@@ -179,6 +199,15 @@ fn newPsdRecord() psdRecord {
         MaskRight = 0
         MaskDefault = 0
         MaskFlags = 0
+        MaskDensity = 1.0
+        MaskFeather = 0.0
+        OutlineDensity = 1.0
+        OutlineFeather = 0.0
+        Gradient = .None
+        Effects = col.NewVec<psdEffect>()
+        MixesInside = false
+        ClipsTogether = true
+        Tiling = .None
         Section = 0
         SectionBlend = ""
     }
@@ -408,6 +437,9 @@ struct psdHeader {
     Palette num.Octets
     /// Tells whether the first extra channel is the transparency.
     Clear bool
+    /// The angle of the light that the styles share.
+    Light f64
+    Patterns col.Vec<psdPattern>
 }
 
 fn readPsdHeader(&r psdReader) Result<psdHeader, PhotoError> {
@@ -431,7 +463,7 @@ fn readPsdHeader(&r psdReader) Result<psdHeader, PhotoError> {
     const palette = r.data.Slice(r.pos, end - r.pos)
     r.seek(end)
     if r.broken return .Err(truncatedPsd())
-    .Ok(psdHeader { Channels = channels Width = num.IntOf(width) Height = num.IntOf(height) Depth = depth Mode = mode Palette = palette Clear = false })
+    .Ok(psdHeader { Channels = channels Width = num.IntOf(width) Height = num.IntOf(height) Depth = depth Mode = mode Palette = palette Clear = false Light = 120.0 Patterns = col.NewVec<psdPattern>() })
 }
 
 fn colorCount(mode i32) i32 {
@@ -486,7 +518,45 @@ fn readMergedSection(&r psdReader, header psdHeader) Result<imaging.FloatImage, 
         }
         c += 1
     }
+    if header.Clear && header.Mode != 9 && header.Mode != 2 { planes = liftFromWhite(planes, w * h) }
     .Ok(composePsd(planes, w, h, header))
+}
+
+/// Takes away the white that the merged picture of a file has behind its clear parts.
+fn liftFromWhite(planes psdPlanes, count i32) psdPlanes {
+    var out = newPsdPlanes()
+    var alpha = num.NewFloats(count)
+    for i in range(0, count, 1) { alpha.Set(i, planes.at(3, i, 1.0)) }
+    for index in range(0, 5, 1) {
+        if index == 3 || !planes.Has[slot(index)] continue
+        var plane = num.NewFloats(count)
+        for i in range(0, count, 1) {
+            const share = alpha.At(i)
+            const value = planes.at(slot(index), i, 0.0)
+            plane.Set(i, if share > 0.0 { unit((value - 1.0 + share) / share) } else { 0.0 })
+        }
+        out.put(index, plane)
+    }
+    out.put(3, alpha)
+    out
+}
+
+/// Tells whether the count of the layers says that the merged picture has a transparency; documents with more than 8
+/// bits keep the count further on.
+fn hasClearParts(&r psdReader, end i32) bool {
+    if r.length() > 0 return r.i16() < 0
+    if r.pos + 4 > end return false
+    const global = r.u32()
+    r.skip(global)
+    while r.pos + 12 <= end && !r.broken {
+        const mark = r.mark()
+        if mark != "8BIM" && mark != "8B64" return false
+        const key = r.mark()
+        const length = if hasLongLength(key) { r.length() } else { r.u32() }
+        if (key == "Lr16" || key == "Lr32" || key == "Layr") && length > 2 return r.i16() < 0
+        r.skip((length + 3) / 4 * 4)
+    }
+    false
 }
 
 /// Reads only the merged picture of a PSD file.
@@ -499,8 +569,7 @@ fn ReadPsdMerged(data num.Octets) Result<imaging.FloatImage, PhotoError> {
     const sectionLength = r.length()
     const sectionEnd = r.span(sectionLength)
     if sectionLength > 0 {
-        discard r.length()
-        header.Clear = r.i16() < 0
+        header.Clear = hasClearParts(&r, sectionEnd)
     }
     r.seek(sectionEnd)
     if r.broken return .Err(truncatedPsd())
@@ -532,7 +601,12 @@ fn readLayerBlocks(&r psdReader, &record psdRecord, end i32, header psdHeader) v
                 record.SectionBlend = r.mark()
             }
         }
+        if key == "infx" && length >= 1 { record.MixesInside = r.data.At(r.pos) != 0 }
+        if key == "clbl" && length >= 1 { record.ClipsTogether = r.data.At(r.pos) != 0 }
         if key == "iOpa" && length >= 1 { record.Fill = r.u8() }
+        if key == "GdFl" { record.Gradient = gradientFrom(r.data, r.pos, blockEnd) }
+        if key == "lmfx" || (key == "lfx2" && record.Effects.Len() == 0) { record.Effects = effectsFrom(r.data, r.pos, blockEnd, header.Light) }
+        if key == "PtFl" { record.Tiling = tilingFrom(r.data, r.pos, blockEnd) }
         if key == "SoCo" { record.Solid = solidColor(r.data, r.pos, blockEnd) }
         if key == "vmsk" || key == "vsms" {
             r.skip(4)
@@ -548,6 +622,21 @@ fn readLayerBlocks(&r psdReader, &record psdRecord, end i32, header psdHeader) v
 
 fn letterOf(code i32) String {
     texts.FromCode(at64(code))
+}
+
+/// Reads how dense and how soft the two masks of a layer are.
+fn readMaskSettings(&r psdReader, &record psdRecord, end i32) void {
+    const given = r.u8()
+    if (given & 1) != 0 && r.pos + 1 <= end { record.MaskDensity = num.Real(r.u8()) / 255.0 }
+    if (given & 2) != 0 && r.pos + 8 <= end {
+        record.MaskFeather = doubleAt(r.data, r.pos)
+        r.skip(8)
+    }
+    if (given & 4) != 0 && r.pos + 1 <= end { record.OutlineDensity = num.Real(r.u8()) / 255.0 }
+    if (given & 8) != 0 && r.pos + 8 <= end {
+        record.OutlineFeather = doubleAt(r.data, r.pos)
+        r.skip(8)
+    }
 }
 
 fn readPsdRecord(&r psdReader, header psdHeader) Result<psdRecord, PhotoError> {
@@ -580,6 +669,7 @@ fn readPsdRecord(&r psdReader, header psdHeader) Result<psdRecord, PhotoError> {
         out.MaskRight = r.i32At()
         out.MaskDefault = r.u8()
         out.MaskFlags = r.u8()
+        if (out.MaskFlags & 16) != 0 { readMaskSettings(&r, &out, maskEnd) }
     }
     r.seek(maskEnd)
     const ranges = r.u32()
@@ -669,7 +759,10 @@ fn ReadPsd(data num.Octets) Result<RetouchDocument, PhotoError> {
     const found = readPsdHeader(&r) else error { return .Err(error) }
     var header = found
     const resources = r.u32()
-    r.skip(resources)
+    const resourcesEnd = r.span(resources)
+    if r.broken return .Err(truncatedPsd())
+    header.Light = sharedLight(r.data, r.pos, resourcesEnd)
+    r.seek(resourcesEnd)
     const sectionLength = r.length()
     const sectionEnd = r.span(sectionLength)
     if r.broken return .Err(truncatedPsd())
@@ -687,6 +780,7 @@ fn ReadPsd(data num.Octets) Result<RetouchDocument, PhotoError> {
             const clear = readDeepLayers(&r, &records, header, sectionEnd) else error { return .Err(error) }
             header.Clear = header.Clear || clear
         }
+        header.Patterns = documentPatterns(r.data, infoEnd, sectionEnd)
     }
     out.Layers = psdTree(out, records, header)
     r.seek(sectionEnd)
@@ -697,6 +791,26 @@ fn ReadPsd(data num.Octets) Result<RetouchDocument, PhotoError> {
     }
     out.Recomposite()
     .Ok(out)
+}
+
+/// Finds the tiles in the blocks after the layers.
+fn documentPatterns(data num.Octets, from i32, to i32) col.Vec<psdPattern> {
+    var out = col.NewVec<psdPattern>()
+    var r = psdReader { data = data.Share() pos = from broken = false large = false }
+    if from + 4 > to return out
+    const global = r.u32()
+    r.skip(global)
+    while r.pos + 12 <= to && !r.broken {
+        const mark = r.mark()
+        if mark != "8BIM" && mark != "8B64" return out
+        const key = r.mark()
+        const length = if mark == "8B64" { r.length() } else { r.u32() }
+        const end = r.span(length)
+        if key == "Patt" || key == "Pat2" || key == "Pat3" { readPatterns(data, r.pos, end, &out) }
+        r.seek(end)
+        r.skip((4 - length % 4) % 4)
+    }
+    out
 }
 
 fn psdMode(key String) imaging.BlendMode {
@@ -720,17 +834,17 @@ fn psdMask(record psdRecord, document RetouchDocument, plane num.Floats) Option<
         }
         y += 1
     }
-    .Some(mask)
+    .Some(softenMask(mask, document.Width, document.Height, record.MaskDensity, record.MaskFeather))
 }
 
 /// Cuts a layer to its vector mask. A file with both masks already holds
 /// them drawn as one.
-fn applyOutline(&layer RetouchLayer, record psdRecord) void {
+fn applyOutline(&layer RetouchLayer, record psdRecord, document RetouchDocument) void {
     var drawn = false
     record.Channels.Each(fn(_index i32, channel psdChannel) void capture(&drawn) { if channel.Id == -3 { drawn = true } })
     if drawn return
     const outline = copyOptional<num.Floats>(record.Outline, sharePlane) else { return }
-    var mask = outline.Copy()
+    var mask = softenMask(outline, document.Width, document.Height, record.OutlineDensity, record.OutlineFeather)
     if layer.HasMask() && layer.MaskEnabled {
         const painted = layer.MaskPlane()
         var i = 0
@@ -743,9 +857,17 @@ fn applyOutline(&layer RetouchLayer, record psdRecord) void {
     layer.MaskEnabled = true
 }
 
+/// Returns the box that a gradient fills: the shape that cuts the layer, or the document.
+fn gradientBox(gradient psdGradient, record psdRecord, document RetouchDocument) PixelRect {
+    if !gradient.Aligned return document.whole()
+    const outline = copyOptional<num.Floats>(record.Outline, sharePlane) else { return document.whole() }
+    boxOfPlane(outline, document.Width, document.Height)
+}
+
 fn layerFromRecord(record psdRecord, header psdHeader, document RetouchDocument) RetouchLayer {
     var layer = NewRetouchLayer(record.Name, .Raster)
-    layer.Opacity = num.Real(record.Opacity) / 255.0 * num.Real(record.Fill) / 255.0
+    layer.Opacity = num.Real(record.Opacity) / 255.0
+    layer.Fill = num.Real(record.Fill) / 255.0
     layer.Clipped = record.Clipping != 0
     layer.Visible = (record.Flags & 2) == 0
     layer.Locked = (record.Flags & 1) != 0
@@ -767,7 +889,7 @@ fn layerFromRecord(record psdRecord, header psdHeader, document RetouchDocument)
             None: {}
         }
     })
-    applyOutline(&layer, record)
+    applyOutline(&layer, record, document)
     match copyOptional<RetouchAdjustment>(record.Adjustment, fn(value RetouchAdjustment) RetouchAdjustment { value.Copy() }) {
         Some(adjustment): {
             layer.Kind = .Adjustment
@@ -792,6 +914,24 @@ fn layerFromRecord(record psdRecord, header psdHeader, document RetouchDocument)
         layer.Y = record.Top
         return layer
     }
+    match copyOptional<psdGradient>(record.Gradient, fn(value psdGradient) psdGradient { value.Clone() }) {
+        Some(gradient): {
+            const box = gradientBox(gradient, record, document)
+            layer.Pixels = .Some(drawGradient(gradient, document.Width, document.Height, box))
+            return layer
+        }
+        None: {}
+    }
+    match copyOptional<psdTiling>(record.Tiling, fn(value psdTiling) psdTiling { value.Clone() }) {
+        Some(tiling): {
+            const tile = patternNamed(header.Patterns, tiling.Id) else { imaging.NewFloatImage(1, 1) }
+            var image = imaging.NewFloatImage(document.Width, document.Height)
+            layTiles(&image, tile, tiling, 0, 0, 0, 0)
+            layer.Pixels = .Some(image)
+            return layer
+        }
+        None: {}
+    }
     layer.Pixels = .Some(imaging.NewFloatImage(1, 1))
     layer
 }
@@ -799,6 +939,7 @@ fn layerFromRecord(record psdRecord, header psdHeader, document RetouchDocument)
 fn groupFromRecord(record psdRecord, header psdHeader, document RetouchDocument) RetouchLayer {
     var group = NewRetouchLayer(record.Name, .Group)
     group.Opacity = num.Real(record.Opacity) / 255.0
+    group.Fill = num.Real(record.Fill) / 255.0
     group.Visible = (record.Flags & 2) == 0
     group.Mode = psdMode(record.mode())
     group.Through = record.mode() == "pass"
@@ -815,37 +956,58 @@ fn groupFromRecord(record psdRecord, header psdHeader, document RetouchDocument)
 fn psdTree(document RetouchDocument, records col.Vec<psdRecord>, header psdHeader) col.Vec<RetouchLayer> {
     var stack = col.NewVec<col.Vec<RetouchLayer>>()
     stack.Push(col.NewVec<RetouchLayer>())
-    records.Each(fn(_index i32, record psdRecord) void capture(&stack, document, header) {
+    var spots = col.NewVec<i32>()
+    spots.Push(-1)
+    records.Each(fn(_index i32, record psdRecord) void capture(&stack, &spots, document, header) {
         if record.Section == 3 {
             stack.Push(col.NewVec<RetouchLayer>())
+            spots.Push(-1)
             return
         }
         if record.Section != 1 && record.Section != 2 {
-            pushOn(&stack, layerFromRecord(record, header, document))
+            const styled = styleLayer(layerFromRecord(record, header, document), record, document, header)
+            pushOn(&stack, &spots, $styled)
             return
         }
         var group = groupFromRecord(record, header, document)
-        if stack.Len() > 1 { group.Children = stack.RemoveAt(stack.Len() - 1) }
-        pushOn(&stack, $group)
+        if stack.Len() > 1 { 
+            group.Children = stack.RemoveAt(stack.Len() - 1)
+            discard spots.RemoveAt(spots.Len() - 1)
+        }
+        pushOn(&stack, &spots, styleLayer($group, record, document, header))
     })
     while stack.Len() > 1 {
         var orphan = stack.RemoveAt(stack.Len() - 1)
+        discard spots.RemoveAt(spots.Len() - 1)
         while orphan.Len() > 0 {
-            pushOn(&stack, orphan.RemoveAt(0))
+            pushOn(&stack, &spots, styledLayer { Group = orphan.RemoveAt(0) Next = -1 })
         }
     }
     stack.RemoveAt(0)
 }
 
-fn pushOn(&stack col.Vec<col.Vec<RetouchLayer>>, $layer RetouchLayer) void {
+/// Adds a layer to the innermost list; a layer clipped to one with effects
+/// goes in its group, under the effects drawn on top.
+fn pushOn(&stack col.Vec<col.Vec<RetouchLayer>>, &spots col.Vec<i32>, $styled styledLayer) void {
+    const last = spots.Len() - 1
+    var spot = -1
+    spots.Visit(last, fn(value i32) void capture(&spot) { spot = value })
+    const layer = styled.Group.ShallowCopy()
+    const inside = layer.Clipped && spot >= 0
+    const next = if inside { spot + 1 } else { styled.Next }
+    const clipped = layer.Clipped
     var pending Option<RetouchLayer> = .Some(layer)
-    stack.Edit(stack.Len() - 1, fn(&list col.Vec<RetouchLayer>) void capture(&pending) {
+    stack.Edit(stack.Len() - 1, fn(&list col.Vec<RetouchLayer>) void capture(&pending, inside, spot) {
         const taken = replace pending with .None
         match taken {
-            Some(value): { list.Push($value) }
+            Some(value): {
+                if inside { list.Edit(list.Len() - 1, fn(&group RetouchLayer) void capture(value, spot) { group.Children.Insert(spot, value.ShallowCopy()) }) } else { list.Push($value) }
+            }
             None: {}
         }
     })
+    if clipped && !inside return
+    spots.Edit(last, fn(&value i32) void capture(next) { value = next })
 }
 
 /// Packs bytes as runs and literals.
@@ -919,6 +1081,7 @@ struct outLayer implements col.Cloner<outLayer> {
     MaskEnabled bool
     Blend String
     Opacity f64
+    Fill f64
     Visible bool
     Locked bool
     Clipped bool
@@ -936,6 +1099,7 @@ struct outLayer implements col.Cloner<outLayer> {
             MaskEnabled = self.MaskEnabled
             Blend = text.Copy(self.Blend)
             Opacity = self.Opacity
+            Fill = self.Fill
             Visible = self.Visible
             Locked = self.Locked
             Clipped = self.Clipped
@@ -956,6 +1120,7 @@ fn outLayerOf(layer RetouchLayer) outLayer {
         MaskEnabled = layer.MaskEnabled
         Blend = imaging.BlendModePsdKey(layer.Mode)
         Opacity = layer.Opacity
+        Fill = layer.Fill
         Visible = layer.Visible
         Locked = layer.Locked
         Clipped = layer.Clipped
@@ -1076,6 +1241,13 @@ fn extraOf(record outLayer, document RetouchDocument) num.Octets {
     const units = utf16Name(record.Name)
     pushBe32(&out, wide(units.Len()))
     appendOctets(&out, units)
+    if record.Fill < 1.0 {
+        out.AppendText("8BIMiOpa")
+        pushBe32(&out, 4)
+        out.Push(num.Int(record.Fill * 255.0 + 0.5))
+        out.Push(0)
+        pushBe16(&out, 0)
+    }
     if record.Section != 0 {
         out.AppendText("8BIMlsct")
         pushBe32(&out, 12)
@@ -1107,10 +1279,21 @@ fn writeRecord(&out num.Octets, record outLayer, channels outChannels, document 
 }
 
 /// Returns the bytes of a PSD file with all the layers.
+/// Puts white behind the clear parts of a picture and keeps its transparency, as the merged picture of a file has it.
+fn putOnWhite(&image imaging.FloatImage) void {
+    for i in range(0, image.PixelCount(), 1) {
+        const share = unit(image.Data.At(i * 4 + 3))
+        for c in range(0, 3, 1) {
+            image.Data.Set(i * 4 + c, image.Data.At(i * 4 + c) * share + 1.0 - share)
+        }
+    }
+}
+
 fn WritePsd(document RetouchDocument, depth i32) num.Octets {
     var composite = document.Composite.Copy()
     WorkingToEncoded(&composite)
     const alpha = !composite.IsOpaque()
+    if alpha { putOnWhite(&composite) }
     const channels = if alpha { 4 } else { 3 }
     var out = num.NewOctets(0)
     out.AppendText("8BPS")

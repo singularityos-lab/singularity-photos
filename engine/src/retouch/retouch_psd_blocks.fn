@@ -123,10 +123,42 @@ fn adjustmentFromBlock(key String, data num.Octets, from i32, to i32) Option<Ret
         out.Put("magentas", descriptorWhole(data, from, to, "Mgntlong", 80.0) / 100.0)
         return .Some(out)
     }
+    if key == "mixr" && to - from >= 14 return .Some(mixerFromBlock(&r, to))
+    if key == "selc" && to - from >= 84 return .Some(selectiveFromBlock(&r))
     if key == "hue2" && to - from >= 16 return .Some(hueFromBlock(&r))
     if key == "levl" && to - from >= 42 return .Some(levelsFromBlock(&r))
     if key == "curv" && to - from >= 7 return curvesFromBlock(&r, to)
     .None
+}
+
+fn mixerFromBlock(&r psdReader, end i32) RetouchAdjustment {
+    var out = NewRetouchAdjustment("channel-mixer")
+    r.skip(2)
+    const single = r.u16() != 0
+    out.Put("monochrome", if single { 1.0 } else { 0.0 })
+    const channels = if single { ["gray", "", ""] } else { ["red", "green", "blue"] }
+    for made in channels {
+        if made == "" || r.pos + 10 > end break
+        out.Put(made + "-red", num.Real(r.i16()) / 100.0)
+        out.Put(made + "-green", num.Real(r.i16()) / 100.0)
+        out.Put(made + "-blue", num.Real(r.i16()) / 100.0)
+        r.skip(2)
+        out.Put(made + "-constant", num.Real(r.i16()) / 100.0)
+    }
+    out
+}
+
+fn selectiveFromBlock(&r psdReader) RetouchAdjustment {
+    var out = NewRetouchAdjustment("selective-color")
+    r.skip(2)
+    out.Put("absolute", if r.u16() != 0 { 1.0 } else { 0.0 })
+    r.skip(8)
+    for range in ["reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"] {
+        for ink in ["cyan", "magenta", "yellow", "black"] {
+            out.Put(range + "-" + ink, num.Real(r.i16()) / 100.0)
+        }
+    }
+    out
 }
 
 fn hueFromBlock(&r psdReader) RetouchAdjustment {

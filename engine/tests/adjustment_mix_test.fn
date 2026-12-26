@@ -1,0 +1,38 @@
+package photos.engine
+
+import sinty.imaging
+import sinty.numeric as num
+
+fn closeTo(value f64, wanted f64) bool { num.Abs(value - wanted) < 0.0001 }
+
+test "a channel mixer makes channels out of the others" {
+    var mixer = NewRetouchAdjustment("channel-mixer")
+    const color = imaging.Rgba { R = 0.2 G = 0.4 B = 0.8 A = 0.5 }
+    const same = mixer.Pixel(color)
+    expect(closeTo(same.R, 0.2) && closeTo(same.G, 0.4) && closeTo(same.B, 0.8) && same.A == 0.5)
+    mixer.Put("red-red", 0.0)
+    mixer.Put("red-blue", 1.0)
+    mixer.Put("green-constant", 0.1)
+    const swapped = mixer.Pixel(color)
+    expect(closeTo(swapped.R, 0.8) && closeTo(swapped.G, 0.5) && closeTo(swapped.B, 0.8))
+    mixer.Put("monochrome", 1.0)
+    const single = mixer.Pixel(color)
+    expect(closeTo(single.R, 0.4) && closeTo(single.G, 0.4) && closeTo(single.B, 0.4))
+}
+
+test "selective color adds inks only to its range" {
+    var inks = NewRetouchAdjustment("selective-color")
+    inks.Put("absolute", 1.0)
+    inks.Put("reds-cyan", 0.5)
+    const red = inks.Pixel(imaging.Rgba { R = 1.0 G = 0.0 B = 0.0 A = 1.0 })
+    expect(closeTo(red.R, 0.5) && closeTo(red.G, 0.0) && closeTo(red.B, 0.0))
+    const green = inks.Pixel(imaging.Rgba { R = 0.0 G = 1.0 B = 0.0 A = 1.0 })
+    expect(closeTo(green.R, 0.0) && closeTo(green.G, 1.0))
+}
+
+test "the mixed adjustments are kept in the saved text" {
+    var mixer = NewRetouchAdjustment("channel-mixer")
+    mixer.Put("blue-green", -0.75)
+    const read = ParseRetouchAdjustment(mixer.ToJson()) else { panic("the text does not read back") }
+    expect(read.Kind == "channel-mixer" && closeTo(read.Value("blue-green"), -0.75) && closeTo(read.Value("blue-blue"), 1.0))
+}

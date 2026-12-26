@@ -61,6 +61,7 @@ struct oraWriter {
         out = out + labelled("visibility", if layer.Visible { "visible" } else { "hidden" })
         out = out + labelled("composite-op", imaging.BlendModeOraKey(layer.Mode)) + labelled("sinty:blend", imaging.BlendModeKey(layer.Mode))
         out = out + labelled("sinty:kind", layer.Kind.Key())
+        if layer.Fill < 1.0 { out = out + labelled("sinty:fill", num.Fixed(layer.Fill, 4)) }
         if layer.Locked { out = out + labelled("edit-locked", "true") }
         if layer.Clipped { out = out + labelled("sinty:clipped", "true") }
         if layer.Through { out = out + labelled("isolation", "auto") }
@@ -157,6 +158,7 @@ fn readOraLayer(zip RetouchZipReader, node xml.Node, w i32, h i32) Result<Option
     const kind = RetouchLayerKindFromKey(propOr(node, "kind", if stack { "group" } else { "raster" }))
     var layer = NewRetouchLayer(propOr(node, "name", gio.Gettext("Layer")), if stack { .Group } else { kind })
     layer.Opacity = unit(ParseDouble(propOr(node, "opacity", "1")))
+    layer.Fill = unit(ParseDouble(propOr(node, "sinty:fill", "1")))
     layer.Visible = propOr(node, "visibility", "visible") != "hidden"
     layer.Locked = propOr(node, "edit-locked", "false") == "true"
     layer.Clipped = propOr(node, "clipped", "false") == "true"

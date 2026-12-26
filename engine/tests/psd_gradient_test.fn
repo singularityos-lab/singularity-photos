@@ -1,0 +1,42 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+fn stepOf(at f64, light f64) gradientStop {
+    gradientStop { Color = imaging.Rgba { R = light G = light B = light A = 1.0 } At = at Middle = 0.5 }
+}
+
+fn blackToWhite(kind String, angle f64, reversed bool) psdGradient {
+    var colors = col.NewVec<gradientStop>()
+    colors.Push(stepOf(0.0, 0.0))
+    colors.Push(stepOf(1.0, 1.0))
+    var clears = col.NewVec<gradientStop>()
+    clears.Push(stepOf(0.0, 1.0))
+    psdGradient {
+        Kind = kind + "" Angle = angle Scale = 1.0 OffsetX = 0.0 OffsetY = 0.0
+        Reversed = reversed Aligned = true Colors = colors Clears = clears
+    }
+}
+
+fn close(value f64, wanted f64) bool { num.Abs(value - wanted) < 0.001 }
+
+test "a gradient changes evenly between its steps" {
+    const line = blackToWhite("Lnr ", 0.0, false)
+    expect(close(line.color(0.0).R, 0.0))
+    expect(close(line.color(0.25).R, 0.25))
+    expect(close(line.color(1.0).R, 1.0))
+    expect(close(line.color(2.0).R, 1.0))
+    expect(close(blackToWhite("Lnr ", 0.0, true).color(0.25).R, 0.75))
+}
+
+test "each kind of gradient measures its own distance" {
+    expect(close(blackToWhite("Lnr ", 0.0, false).along(0.0, 0.0, 10.0), 0.5))
+    expect(close(blackToWhite("Lnr ", 0.0, false).along(10.0, 0.0, 10.0), 1.0))
+    expect(close(blackToWhite("Lnr ", 90.0, false).along(0.0, -10.0, 10.0), 1.0))
+    expect(close(blackToWhite("Rdl ", 0.0, false).along(6.0, 8.0, 10.0), 1.0))
+    expect(close(blackToWhite("Rflc", 0.0, false).along(-5.0, 3.0, 10.0), 0.5))
+    expect(close(blackToWhite("Dmnd", 0.0, false).along(3.0, -4.0, 10.0), 0.7))
+    expect(close(blackToWhite("Angl", 0.0, false).along(0.0, -5.0, 10.0), 0.25))
+}

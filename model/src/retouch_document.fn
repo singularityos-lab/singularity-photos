@@ -3,6 +3,7 @@ package photos.model
 import photos.engine
 import sinty.cells
 import sinty.i18n
+import sinty.imaging
 import sinty.jsondoc
 import sinty.numeric
 import sinty.platform
@@ -278,6 +279,7 @@ struct retouchLayerData {
     name String
     kind RetouchLayerKind
     opacity f64
+    fill f64
     mode rasters.BlendMode
     visible bool
     locked bool
@@ -354,6 +356,11 @@ struct RetouchLayer implements cells.Handle<RetouchLayer> {
 
     fn SetOpacity(self, value f64) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.opacity = value }) }
 
+    /// How much the layer itself shows; some blend modes take it in their colours.
+    fn Fill(self) f64 { cells.Read(self.cell, fn(data retouchLayerData) f64 { data.fill }) }
+
+    fn SetFill(self, value f64) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.fill = value }) }
+
     fn Mode(self) rasters.BlendMode { cells.Read(self.cell, fn(data retouchLayerData) rasters.BlendMode { data.mode }) }
 
     fn SetMode(self, value rasters.BlendMode) void { self.cell.Edit(fn(&data retouchLayerData) void capture(value) { data.mode = value }) }
@@ -388,6 +395,7 @@ struct RetouchLayer implements cells.Handle<RetouchLayer> {
         const l = NewRetouchLayer(self.Name(), self.Kind())
         l.SetIdValue(self.IdValue())
         l.SetOpacity(self.Opacity())
+        l.SetFill(self.Fill())
         l.SetMode(self.Mode())
         l.SetVisible(self.Visible())
         l.SetLocked(self.Locked())
@@ -457,6 +465,7 @@ fn retouchLayerFields() retouchLayerData {
         name = ""
         kind = RetouchLayerKind.Raster
         opacity = 1.0
+        fill = 1.0
         mode = rasters.BlendMode.Normal
         visible = true
         locked = false
@@ -982,6 +991,7 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
             inner.Fill(0.0, 0.0, 0.0, 0.0)
             const alone = layer.ShallowCopy()
             alone.SetOpacity(1.0)
+            alone.SetFill(1.0)
             alone.SetMode(rasters.BlendMode.Normal)
             alone.SetThrough(false)
             self.CompositeLayer(alone, inner, rx, ry)
@@ -991,21 +1001,21 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
                 if clipped.Visible() { self.CompositeLayer(clipped, inner, rx, ry) }
             }
             image.SetChannel(3, shape)
-            rasters.Composite(canvas, inner, 0, 0, layer.Mode(), layer.Opacity(), samples.NoSingles(), false)
+            layOver(canvas, inner, 0, 0, layer, samples.NoSingles())
         }
     }
 
     fn CompositeLayer(self, layer RetouchLayer, canvas rasters.FloatImage, rx i32, ry i32) void {
         const mask = RetouchDocumentCropPlane(layer.Mask(), self.Width(), rx, ry, canvas.Width(), canvas.Height()) if layer.MaskEnabled() && !layer.Mask().IsNull() else samples.NoSingles()
         if layer.Kind() == RetouchLayerKind.Group && layer.Through() {
-            if mask.IsNull() && layer.Opacity() >= 1.0 {
+            if mask.IsNull() && layer.Opacity() * layer.Fill() >= 1.0 {
                 self.CompositeList(layer.Children(), canvas, rx, ry)
                 return
             }
             const after = canvas.Copy()
             self.CompositeList(layer.Children(), after, rx, ry)
             var image = canvas.Image()
-            engine.BlendTowards(&image, after.Image(), layer.Opacity(), if mask.IsNull() { numeric.NewFloats(0) } else { rasters.FloatsOf(mask) })
+            engine.BlendTowards(&image, after.Image(), layer.Opacity() * layer.Fill(), if mask.IsNull() { numeric.NewFloats(0) } else { rasters.FloatsOf(mask) })
             return
         }
         const subject = layer.Kind()
@@ -1014,7 +1024,7 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
                 const sub = rasters.NewFloatImage(canvas.Width(), canvas.Height())
                 sub.Fill(0.0, 0.0, 0.0, 0.0)
                 self.CompositeList(layer.Children(), sub, rx, ry)
-                rasters.Composite(canvas, sub, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
+                layOver(canvas, sub, 0, 0, layer, mask)
             }
             Adjustment: {
                 while true {
@@ -1025,7 +1035,7 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
                     discard engine.TakeShape(&changed)
                     var image = canvas.Image()
                     const shape = engine.TakeShape(&image)
-                    rasters.Composite(canvas, adjusted, 0, 0, layer.Mode(), layer.Opacity(), mask, false)
+                    layOver(canvas, adjusted, 0, 0, layer, mask)
                     image.SetChannel(3, shape)
                     break
                 }
@@ -1058,7 +1068,7 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
                     const piece = src.Cropped(sx, sy, sw, sh)
                     WorkingToEncoded(piece, 0, 0, -1, -1)
                     const pieceMask = RetouchDocumentCropPlane(mask, canvas.Width(), ox, oy, sw, sh) if !mask.IsNull() else samples.NoSingles()
-                    rasters.Composite(canvas, piece, ox, oy, layer.Mode(), layer.Opacity(), pieceMask, false)
+                    layOver(canvas, piece, ox, oy, layer, pieceMask)
                     break
                 }
             }
@@ -1115,6 +1125,7 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
         const copy = layer.ShallowCopy()
         copy.SetVisible(true)
         copy.SetOpacity(1.0)
+        copy.SetFill(1.0)
         copy.SetMode(rasters.BlendMode.Normal)
         copy.SetMask(samples.NoSingles())
         list.Add(copy.Clone())
@@ -1132,6 +1143,7 @@ struct RetouchDocument implements cells.Handle<RetouchDocument> {
         const pair = cells.Handles<RetouchLayer>()
         const b = below.ShallowCopy()
         b.SetOpacity(1.0)
+        b.SetFill(1.0)
         b.SetMode(rasters.BlendMode.Normal)
         b.SetVisible(true)
         pair.Add(b.Clone())
@@ -1268,3 +1280,15 @@ fn RetouchDevelopRender(photo DecodedPhoto, p EditParams) rasters.FloatImage {
     return DevelopPipelineRender(photo, found.Clone() if !found.IsNull() else NewEditParams(), NewRenderOptions(), NoDevelopCache())
 }
 
+/// Draws the pixels of a layer over a picture, the way the layer mixes.
+fn layOver(canvas rasters.FloatImage, source rasters.FloatImage, ox i32, oy i32, layer RetouchLayer, mask samples.Singles) void {
+    var target = canvas.Image()
+    const marks = if mask.IsNull() { numeric.NewFloats(0) } else { rasters.FloatsOf(mask) }
+    imaging.Composite(&target, source.Image(), ox, oy, imaging.Layering {
+        Mode = layer.Mode().Mode()
+        Opacity = layer.Opacity()
+        Mask = marks
+        Perceptual = false
+        Fill = layer.Fill()
+    })
+}

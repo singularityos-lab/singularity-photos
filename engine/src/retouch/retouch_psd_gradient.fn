@@ -1,0 +1,210 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+/// One step of a gradient: a colour, or an opacity in A alone.
+struct gradientStop implements col.Cloner<gradientStop> {
+    Color imaging.Rgba
+    /// Where the step is, from 0 to 1.
+    At f64
+    /// Where the change from the step before is half done, from 0 to 1.
+    Middle f64
+
+    fn Clone(self) gradientStop { gradientStop { Color = self.Color At = self.At Middle = self.Middle } }
+}
+
+/// The gradient of a fill layer.
+struct psdGradient implements col.Cloner<psdGradient> {
+    Kind String
+    Angle f64
+    Scale f64
+    OffsetX f64
+    OffsetY f64
+    Reversed bool
+    Aligned bool
+    Colors col.Vec<gradientStop>
+    Clears col.Vec<gradientStop>
+
+    fn Clone(self) psdGradient {
+        psdGradient {
+            Kind = self.Kind + ""
+            Angle = self.Angle
+            Scale = self.Scale
+            OffsetX = self.OffsetX
+            OffsetY = self.OffsetY
+            Reversed = self.Reversed
+            Aligned = self.Aligned
+            Colors = col.CloneVec(self.Colors)
+            Clears = col.CloneVec(self.Clears)
+        }
+    }
+
+    /// Tells how far along the gradient a point is, given from the middle and with half its length.
+    fn along(self, x f64, y f64, half f64) f64 {
+        const turn = self.Angle * num.Pi() / 180.0
+        const forward = (x * num.Cos(turn) - y * num.Sin(turn)) / half
+        const aside = (x * num.Sin(turn) + y * num.Cos(turn)) / half
+        if self.Kind == "Rdl " return num.Sqrt(forward * forward + aside * aside)
+        if self.Kind == "Rflc" return num.Abs(forward)
+        if self.Kind == "Dmnd" return num.Abs(forward) + num.Abs(aside)
+        if self.Kind == "Angl" {
+            const part = num.Atan2(0.0 - aside, forward) / (2.0 * num.Pi())
+            return if part < 0.0 { part + 1.0 } else { part }
+        }
+        0.5 + forward * 0.5
+    }
+
+    fn color(self, place f64) imaging.Rgba {
+        const at = if self.Reversed { 1.0 - unit(place) } else { unit(place) }
+        const paint = stopAt(self.Colors, at)
+        const clear = stopAt(self.Clears, at)
+        imaging.Rgba { R = paint.R G = paint.G B = paint.B A = clear.A }
+    }
+}
+
+fn between(from f64, to f64, share f64) f64 { from + (to - from) * share }
+
+fn stopAt(stops col.Vec<gradientStop>, at f64) imaging.Rgba {
+    var out = imaging.Rgba { R = 0.0 G = 0.0 B = 0.0 A = 1.0 }
+    var before = 0.0
+    var found = false
+    stops.Each(fn(index i32, stop gradientStop) void capture(&out, &before, &found, at) {
+        if found return
+        if index == 0 || at >= stop.At {
+            out = stop.Color
+            before = stop.At
+            found = index == 0 && at <= stop.At
+            return
+        }
+        found = true
+        const share = (at - before) / num.Max(stop.At - before, 0.000001)
+        const middle = num.Clamp(stop.Middle, 0.001, 0.999)
+        const eased = if share < middle { share / middle * 0.5 } else { 0.5 + (share - middle) / (1.0 - middle) * 0.5 }
+        out = imaging.Rgba {
+            R = between(out.R, stop.Color.R, eased)
+            G = between(out.G, stop.Color.G, eased)
+            B = between(out.B, stop.Color.B, eased)
+            A = between(out.A, stop.Color.A, eased)
+        }
+    })
+    out
+}
+
+/// Returns where a word ends, or -1 when it is not there.
+fn afterWord(data num.Octets, from i32, to i32, word String) i32 {
+    var i = from
+    while i + Size(word) <= to {
+        if matches(data, i, word) return i + Size(word)
+        i += 1
+    }
+    -1
+}
+
+/// Reads a number with a unit, such as an angle or a percentage.
+fn descriptorUnit(data num.Octets, from i32, to i32, name String, fallback f64) f64 {
+    const at = descriptorValue(data, from, to, name)
+    if at < 0 || at + 12 > to return fallback
+    doubleAt(data, at + 4)
+}
+
+fn descriptorFlag(data num.Octets, from i32, to i32, name String) bool {
+    const at = descriptorValue(data, from, to, name)
+    at >= 0 && at < to && data.At(at) != 0
+}
+
+/// Reads the steps written as objects of one class, one after the other.
+fn gradientStops(data num.Octets, from i32, to i32, word String, clear bool) col.Vec<gradientStop> {
+    var out = col.NewVec<gradientStop>()
+    var at = afterWord(data, from, to, word)
+    while at >= 0 {
+        const next = afterWord(data, at, to, word)
+        const end = if next < 0 { to } else { next }
+        const opacity = if clear { descriptorUnit(data, at, end, "OpctUntF", 100.0) / 100.0 } else { 1.0 }
+        const black = imaging.Rgba { R = 0.0 G = 0.0 B = 0.0 A = unit(opacity) }
+        const painted = solidColor(data, at, end) else { black }
+        out.Push(gradientStop {
+            Color = if clear { black } else { painted }
+            At = unit(descriptorWhole(data, at, end, "Lctnlong", 0.0) / 4096.0)
+            Middle = descriptorWhole(data, at, end, "Mdpnlong", 50.0) / 100.0
+        })
+        at = next
+    }
+    out
+}
+
+/// Reads the gradient of a fill layer; nothing when it is made of noise.
+fn gradientFrom(data num.Octets, from i32, to i32) Option<psdGradient> {
+    const colors = afterWord(data, from, to, "ClrsVlLs")
+    if colors < 0 return .None
+    const found = afterWord(data, colors, to, "TrnsVlLs")
+    const clears = if found < 0 { to } else { found }
+    const kind = afterWord(data, from, to, "GrdT")
+    const name = if kind >= 0 && kind + 8 <= to { OctetsText(data, kind + 4, kind + 8) } else { "Lnr " }
+    .Some(psdGradient {
+        Kind = name
+        Angle = descriptorUnit(data, from, to, "AnglUntF", 90.0)
+        Scale = descriptorUnit(data, from, to, "Scl UntF", 100.0) / 100.0
+        OffsetX = descriptorUnit(data, from, to, "HrznUntF", 0.0) / 100.0
+        OffsetY = descriptorUnit(data, from, to, "VrtcUntF", 0.0) / 100.0
+        Reversed = descriptorFlag(data, from, to, "Rvrsbool")
+        Aligned = descriptorValue(data, from, to, "Algnbool") < 0 || descriptorFlag(data, from, to, "Algnbool")
+        Colors = gradientStops(data, colors, clears, "Clrt", false)
+        Clears = gradientStops(data, clears, to, "TrnS", true)
+    })
+}
+
+/// Returns the smallest box that holds all of a mask.
+fn boxOfPlane(plane num.Floats, w i32, h i32) PixelRect {
+    var left = w
+    var top = h
+    var right = 0
+    var bottom = 0
+    for y in range(0, h, 1) {
+        for x in range(0, w, 1) {
+            if plane.At(y * w + x) <= 0.0 continue
+            left = num.MinInt(left, x)
+            right = num.MaxInt(right, x + 1)
+            top = num.MinInt(top, y)
+            bottom = y + 1
+        }
+    }
+    if right <= left || bottom <= top return PixelRect { X = 0 Y = 0 W = w H = h }
+    PixelRect { X = left Y = top W = right - left H = bottom - top }
+}
+
+/// Draws a gradient over a whole document, as long as the box asks.
+fn drawGradient(gradient psdGradient, w i32, h i32, box PixelRect) imaging.FloatImage {
+    var image = imaging.NewFloatImage(w, h)
+    paintGradient(&image, gradient, box)
+    EncodedToWorking(&image)
+    image
+}
+
+/// Fills a picture with the encoded colours of a gradient.
+fn paintGradient(&image imaging.FloatImage, gradient psdGradient, box PixelRect) void {
+    const turn = gradient.Angle * num.Pi() / 180.0
+    const wideness = num.Real(box.W)
+    const tallness = num.Real(box.H)
+    const span = num.Abs(wideness * num.Cos(turn)) + num.Abs(tallness * num.Sin(turn))
+    const half = num.Max(span * 0.5 * gradient.Scale, 0.001)
+    const middleX = num.Real(box.X) + wideness * (0.5 + gradient.OffsetX)
+    const middleY = num.Real(box.Y) + tallness * (0.5 + gradient.OffsetY)
+    for y in range(0, image.Height, 1) {
+        for x in range(0, image.Width, 1) {
+            const place = gradient.along(num.Real(x) + 0.5 - middleX, num.Real(y) + 0.5 - middleY, half)
+            image.SetPixel(x, y, gradient.color(place))
+        }
+    }
+}
+
+/// Softens a mask and lets a part of what it hides show through.
+fn softenMask(mask num.Floats, w i32, h i32, density f64, feather f64) num.Floats {
+    var out = if feather > 0.0 { imaging.GaussianPlane(mask, w, h, feather) } else { mask.Copy() }
+    if density >= 1.0 return out
+    for i in range(0, out.Len(), 1) {
+        out.Set(i, 1.0 - density * (1.0 - out.At(i)))
+    }
+    out
+}

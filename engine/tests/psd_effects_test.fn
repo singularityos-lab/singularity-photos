@@ -1,0 +1,114 @@
+package photos.engine
+
+import sinty.collections as col
+import sinty.imaging
+import sinty.numeric as num
+
+fn within(value f64, wanted f64, room f64) bool { num.Abs(value - wanted) <= room }
+
+/// A square of forty points in the middle of a square of a hundred and twenty.
+fn squareShape() num.Floats {
+    var out = num.NewFloats(120 * 120)
+    for y in range(40, 80, 1) {
+        for x in range(40, 80, 1) {
+            out.Set(y * 120 + x, 1.0)
+        }
+    }
+    out
+}
+
+fn plainEffect(kind psdEffectKind, size f64, spread f64) psdEffect {
+    psdEffect {
+        Kind = kind Mode = "norm" Opacity = 1.0 Color = imaging.Rgba { R = 1.0 G = 0.0 B = 0.0 A = 1.0 }
+        Gradient = .None Tiling = .None Angle = 180.0 Distance = 0.0 Spread = spread Size = size Range = 0.5
+        Precise = false FromMiddle = false Conceals = true Place = 0
+    }
+}
+
+fn plainHeader() psdHeader {
+    psdHeader { Channels = 3 Width = 64 Height = 64 Depth = 8 Mode = 3 Palette = num.NewOctets(0) Clear = false Light = 120.0 Patterns = col.NewVec<psdPattern>() }
+}
+
+test "tiles repeat from their corner" {
+    var tile = imaging.NewFloatImage(2, 1)
+    tile.SetPixel(0, 0, imaging.Rgba { R = 1.0 G = 0.0 B = 0.0 A = 1.0 })
+    tile.SetPixel(1, 0, imaging.Rgba { R = 0.0 G = 1.0 B = 0.0 A = 1.0 })
+    var image = imaging.NewFloatImage(4, 2)
+    layTiles(&image, tile, psdTiling { Id = "" Angle = 0.0 Scale = 1.0 Aligned = true PhaseX = 0.0 PhaseY = 0.0 }, 0, 0, 1, 0)
+    expect(image.Pixel(0, 0).G == 1.0)
+    expect(image.Pixel(1, 0).R == 1.0)
+    expect(image.Pixel(3, 1).R == 1.0)
+    layTiles(&image, tile, psdTiling { Id = "" Angle = 90.0 Scale = 1.0 Aligned = true PhaseX = 0.0 PhaseY = 0.0 }, 0, 0, 0, 0)
+    expect(image.Pixel(2, 0).G > 0.999)
+    expect(image.Pixel(2, 1).R > 0.999)
+}
+
+test "a shadow fades out over its size on both sides of the edge" {
+    const soft = styleBlur(squareShape(), 120, 120, 12.0)
+    const row = 60 * 120
+    expect(within(soft.At(row + 80), 0.459, 0.01))
+    expect(within(soft.At(row + 83), 0.251, 0.01))
+    expect(within(soft.At(row + 87), 0.07, 0.01))
+    expect(within(soft.At(row + 92), 0.0, 0.005))
+    expect(within(soft.At(row + 60), 1.0, 0.005))
+}
+
+test "spread grows the shape and leaves less to fade" {
+    const wide = grown(squareShape(), 120, 120, 12.0, false)
+    const row = 60 * 120
+    expect(within(wide.At(row + 91), 1.0, 0.001))
+    expect(within(wide.At(row + 92), 0.0, 0.001))
+    expect(within(wide.At(row + 28), 1.0, 0.001))
+    expect(within(wide.At(row + 27), 0.0, 0.001))
+}
+
+test "a glow is twice as strong at half its range" {
+    const light = glowCover(plainEffect(.Glow, 20.0, 0.0), squareShape(), 120, 120, false)
+    const row = 60 * 120
+    expect(within(light.At(row + 80), 241.0 / 255.0, 0.01))
+    expect(within(light.At(row + 85), 133.0 / 255.0, 0.01))
+    expect(within(light.At(row + 90), 57.0 / 255.0, 0.01))
+}
+
+test "an outline stays on its side of the edge" {
+    const row = 60 * 120
+    const outside = outlineCover(plainEffect(.Outline, 3.0, 0.0), squareShape(), 120, 120)
+    expect(within(outside.At(row + 79), 0.0, 0.001))
+    expect(within(outside.At(row + 82), 1.0, 0.001))
+    expect(within(outside.At(row + 83), 0.0, 0.001))
+    var within3 = plainEffect(.Outline, 3.0, 0.0)
+    within3.Place = 2
+    const inside = outlineCover(within3, squareShape(), 120, 120)
+    expect(within(inside.At(row + 80), 0.0, 0.001))
+    expect(within(inside.At(row + 77), 1.0, 0.001))
+    expect(within(inside.At(row + 76), 0.0, 0.001))
+}
+
+test "a layer with effects becomes a group that keeps what is clipped to it" {
+    const document = NewRetouchDocument(64, 64)
+    var image = imaging.NewFloatImage(10, 10)
+    image.Fill(1.0, 1.0, 1.0, 1.0)
+    var record = newPsdRecord()
+    record.Fill = 128
+    record.Effects.Push(plainEffect(.Paint, 0.0, 0.0))
+    record.Effects.Push(plainEffect(.Shadow, 4.0, 0.0))
+    const styled = styleLayer(NewRasterLayer("Base", image), record, document, plainHeader())
+    expect(styled.Next == 2)
+    expect(styled.Group.Children.Len() == 3)
+    var stack = col.NewVec<col.Vec<RetouchLayer>>()
+    stack.Push(col.NewVec<RetouchLayer>())
+    var spots = col.NewVec<i32>()
+    spots.Push(-1)
+    pushOn(&stack, &spots, $styled)
+    var clipped = NewRasterLayer("Clipped", image)
+    clipped.Clipped = true
+    pushOn(&stack, &spots, styledLayer { Group = clipped Next = -1 })
+    const list = stack.RemoveAt(0)
+    expect(list.Len() == 1)
+    list.Visit(0, fn(group RetouchLayer) void {
+        expect(group.Through)
+        expect(group.Children.Len() == 4)
+        group.Children.Visit(2, fn(layer RetouchLayer) void { expect(layer.Name == "Clipped") })
+        group.Children.Visit(1, fn(layer RetouchLayer) void { expect(within(layer.Opacity * layer.Fill, 0.502, 0.001)) })
+    })
+}

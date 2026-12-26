@@ -9,8 +9,8 @@ import std.json as tree
 import std.text
 import texts
 
-fn RetouchAdjustmentKinds() [9]String {
-    ["levels", "curves", "hue-saturation", "exposure", "brightness-contrast", "black-white", "invert", "threshold", "develop"]
+fn RetouchAdjustmentKinds() [11]String {
+    ["levels", "curves", "hue-saturation", "exposure", "brightness-contrast", "black-white", "channel-mixer", "selective-color", "invert", "threshold", "develop"]
 }
 
 fn RetouchAdjustmentLabel(kind String) String {
@@ -20,6 +20,8 @@ fn RetouchAdjustmentLabel(kind String) String {
     if kind == "exposure" return gio.Gettext("Exposure")
     if kind == "brightness-contrast" return gio.Gettext("Brightness/Contrast")
     if kind == "black-white" return gio.Gettext("Black and White")
+    if kind == "channel-mixer" return gio.Gettext("Channel Mixer")
+    if kind == "selective-color" return gio.Gettext("Selective Color")
     if kind == "invert" return gio.Gettext("Invert")
     if kind == "threshold" return gio.Gettext("Threshold")
     gio.Gettext("Develop")
@@ -33,7 +35,33 @@ fn RetouchAdjustmentKeys(kind String) texts.List {
     if kind == "brightness-contrast" return listOf(["brightness", "contrast"])
     if kind == "black-white" return listOf(["reds", "yellows", "greens", "cyans", "blues", "magentas"])
     if kind == "threshold" return listOf(["level"])
+    if kind == "channel-mixer" return mixerKeys()
+    if kind == "selective-color" return selectiveKeys()
     texts.NewList()
+}
+
+/// The numbers of a channel mixer: what each new channel takes from the old ones.
+fn mixerKeys() texts.List {
+    var keys = texts.NewList()
+    keys.Append("monochrome")
+    for made in ["red", "green", "blue", "gray"] {
+        for taken in ["red", "green", "blue", "constant"] {
+            keys.Append(made + "-" + taken)
+        }
+    }
+    keys
+}
+
+/// The inks that a selective color adds to each range of colours.
+fn selectiveKeys() texts.List {
+    var keys = texts.NewList()
+    keys.Append("absolute")
+    for range in ["reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"] {
+        for ink in ["cyan", "magenta", "yellow", "black"] {
+            keys.Append(range + "-" + ink)
+        }
+    }
+    keys
 }
 
 fn RetouchKeyLabel(key String) String {
@@ -72,7 +100,11 @@ fn rangeFrom(low f64, high f64, start f64) RetouchRange {
 }
 
 fn RetouchKeyRange(key String) RetouchRange {
-    if oneOf(key, ["input-black", "output-black", "colorize"]) return rangeFrom(0.0, 1.0, 0.0)
+    if oneOf(key, ["input-black", "output-black", "colorize", "monochrome", "absolute"]) return rangeFrom(0.0, 1.0, 0.0)
+    if oneOf(key, ["red-red", "green-green", "blue-blue"]) return rangeFrom(-2.0, 2.0, 1.0)
+    if oneOf(key, ["gray-red", "gray-green"]) return rangeFrom(-2.0, 2.0, 0.4)
+    if key == "gray-blue" return rangeFrom(-2.0, 2.0, 0.2)
+    if text.StartsWith(key, "red-") || text.StartsWith(key, "green-") || text.StartsWith(key, "blue-") || text.StartsWith(key, "gray-") return rangeFrom(-2.0, 2.0, 0.0)
     if oneOf(key, ["input-white", "output-white"]) return rangeFrom(0.0, 1.0, 1.0)
     if key == "gamma" return rangeFrom(0.1, 9.99, 1.0)
     if key == "hue" return rangeFrom(-180.0, 180.0, 0.0)
@@ -138,7 +170,8 @@ struct RetouchAdjustment {
             return
         }
         const curves = self.Kind == "curves"
-        const master = tableOf(self, 0, curves)
+        const listed = self.Kind == "channel-mixer" || self.Kind == "selective-color"
+        const master = if listed { numbersOf(self) } else { tableOf(self, 0, curves) }
         const red = tableOf(self, 1, curves)
         const green = tableOf(self, 2, curves)
         const blue = tableOf(self, 3, curves)
@@ -157,13 +190,68 @@ struct RetouchAdjustment {
 
     /// Changes one sRGB encoded colour.
     fn Pixel(self, c imaging.Rgba) imaging.Rgba {
-        pixelRuleOf(self).Apply(c)
+        const rule = pixelRuleOf(self)
+        const numbers = numbersOf(self)
+        if rule.Kind == 9 { return mixedChannels(numbers.View(), c) }
+        if rule.Kind == 10 { return addedInks(numbers.View(), c) }
+        rule.Apply(c)
     }
 }
 
 fn tableOf(a RetouchAdjustment, index i32, wanted bool) num.Floats {
     if !wanted return num.NewFloats(0)
     a.Curve(index).SmoothLut(4096)
+}
+
+/// The numbers of an adjustment, in the order of its keys.
+fn numbersOf(a RetouchAdjustment) num.Floats {
+    const keys = RetouchAdjustmentKeys(a.Kind)
+    var out = num.NewFloats(keys.Len())
+    for i in range(0, keys.Len(), 1) {
+        out.Set(i, a.Value(keys.At(i)))
+    }
+    out
+}
+
+/// Makes the channels again out of parts of the old ones.
+fn mixedChannels(table num.FloatsView, c imaging.Rgba) imaging.Rgba {
+    if table.At(0) > 0.5 return grayWith(mixedChannel(table, 13, c), c.A)
+    imaging.Rgba { R = mixedChannel(table, 1, c) G = mixedChannel(table, 5, c) B = mixedChannel(table, 9, c) A = c.A }
+}
+
+fn mixedChannel(table num.FloatsView, from i32, c imaging.Rgba) f64 {
+    unit(table.At(from) * c.R + table.At(from + 1) * c.G + table.At(from + 2) * c.B + table.At(from + 3))
+}
+
+/// Adds inks to a colour by how much it belongs to each range.
+fn addedInks(table num.FloatsView, c imaging.Rgba) imaging.Rgba {
+    const low = min3(c.R, c.G, c.B)
+    const high = max3(c.R, c.G, c.B)
+    const middle = c.R + c.G + c.B - low - high
+    const full = high - middle
+    const mixed = middle - low
+    const shares = [
+        if c.R == high { full } else { 0.0 }, if c.B == low { mixed } else { 0.0 }, if c.G == high { full } else { 0.0 },
+        if c.R == low { mixed } else { 0.0 }, if c.B == high { full } else { 0.0 }, if c.G == low { mixed } else { 0.0 },
+        num.Max(0.0, (low - 0.5) * 2.0), 1.0 - (num.Abs(high - 0.5) + num.Abs(low - 0.5)), num.Max(0.0, (0.5 - high) * 2.0)
+    ]
+    var out = c
+    var range = 0
+    for share in shares {
+        const at = 1 + range * 4
+        range += 1
+        if share <= 0.0 continue
+        const black = table.At(at + 3)
+        out.R += share * inkChange(c.R, table.At(at), black, table.At(0) > 0.5)
+        out.G += share * inkChange(c.G, table.At(at + 1), black, table.At(0) > 0.5)
+        out.B += share * inkChange(c.B, table.At(at + 2), black, table.At(0) > 0.5)
+    }
+    imaging.Rgba { R = unit(out.R) G = unit(out.G) B = unit(out.B) A = c.A }
+}
+
+fn inkChange(v f64, ink f64, black f64, absolute bool) f64 {
+    const change = (-1.0 - ink) * black - ink
+    num.Clamp(if absolute { change } else { change * (1.0 - v) }, 0.0 - v, 1.0 - v)
 }
 
 fn writeSortedMap(&out jsons.Writer, map col.Map<f64>) void {
@@ -328,6 +416,8 @@ fn pixelRuleOf(a RetouchAdjustment) pixelRule {
     if a.Kind == "invert" return pixelRule { Kind = 5 K = nothing }
     if a.Kind == "threshold" return pixelRule { Kind = 6 K = [a.Value("level"), 0.0, 0.0, 0.0, 0.0, 0.0] }
     if a.Kind == "curves" return pixelRule { Kind = 7 K = nothing }
+    if a.Kind == "channel-mixer" return pixelRule { Kind = 9 K = nothing }
+    if a.Kind == "selective-color" return pixelRule { Kind = 10 K = nothing }
     pixelRule { Kind = 8 K = nothing }
 }
 
@@ -340,6 +430,8 @@ struct adjustJob {
     Blue num.FloatsView
 
     fn turn(self, c imaging.Rgba) imaging.Rgba {
+        if self.Rule.Kind == 9 return mixedChannels(self.Master, c)
+        if self.Rule.Kind == 10 return addedInks(self.Master, c)
         if self.Rule.Kind != 7 return self.Rule.Apply(c)
         imaging.Rgba {
             R = clampedLookup(self.Master, clampedLookup(self.Red, c.R))

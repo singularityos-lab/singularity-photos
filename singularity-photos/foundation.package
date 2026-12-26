@@ -17,6 +17,7 @@ dependency sinty.services ^0.2.0 registry foundation
 dependency sinty.system ^0.2.0 registry foundation
 dependency sinty.media ^0.2.0 registry foundation
 dependency sinty.markup ^0.2.0 registry foundation
+dependency sinty.live ^0.1.1 registry foundation
 dependency sinty.textrecognition ^0.2.0 registry foundation
 dependency sinty.cells ^0.1.0 registry foundation
 dependency sinty.values ^0.1.0 registry foundation
