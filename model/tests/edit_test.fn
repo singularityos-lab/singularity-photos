@@ -338,11 +338,11 @@ fn editAutoEnhance() void {
 }
 
 fn editSidecarRoundtrip() void {
-    const done = editSidecarRoundtrip() else fault { panic(fault.Message) }
+    const done = checkSidecarRoundtrip() else fault { panic(fault.Message) }
     discard done
 }
 
-fn editSidecarRoundtrip() Result<bool, values.Fault> {
+fn checkSidecarRoundtrip() Result<bool, values.Fault> {
     const p = NewEditParams()
     p.SetValue(Adjustment.Exposure, 0.25)
     p.SetValue(Adjustment.Vignette, -0.5)

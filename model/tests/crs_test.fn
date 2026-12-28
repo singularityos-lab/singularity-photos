@@ -1,5 +1,6 @@
 package photos.model
 
+import photos.engine as engine
 import sinty.cells
 import sinty.i18n
 import sinty.numeric
@@ -75,30 +76,30 @@ fn crsSample() EditParams {
 }
 
 fn crsCheckCrsOnly(q EditParams, p EditParams) void {
-    crsNear(q.GetValue(Adjustment.Exposure), p.GetValue(Adjustment.Exposure), 1e-5, "")
-    crsNear(q.GetValue(Adjustment.Highlights), -0.6, 1e-5, "")
-    crsNear(q.GetValue(Adjustment.Vignette), 0.3, 1e-5, "")
-    crsNear(q.GetValue(Adjustment.Sharpness), 0.3, 1e-5, "")
-    crsNear(q.Develop().Get("hsl.sat.blue"), -0.25, 1e-5, "")
-    crsNear(q.Develop().Get("grading.shadows.hue"), 210.0, 1e-5, "")
-    crsNear(q.Develop().Get("transform.vertical"), 0.4, 1e-5, "")
+    crsNear(q.GetValue(Adjustment.Exposure), p.GetValue(Adjustment.Exposure), 1e-5)
+    crsNear(q.GetValue(Adjustment.Highlights), -0.6, 1e-5)
+    crsNear(q.GetValue(Adjustment.Vignette), 0.3, 1e-5)
+    crsNear(q.GetValue(Adjustment.Sharpness), 0.3, 1e-5)
+    crsNear(q.Develop().Get("hsl.sat.blue"), -0.25, 1e-5)
+    crsNear(q.Develop().Get("grading.shadows.hue"), 210.0, 1e-5)
+    crsNear(q.Develop().Get("transform.vertical"), 0.4, 1e-5)
     values.Assert(q.Develop().HasCurve("master"))
-    crsNear(q.Develop().Curve("master").Xs().At(0), 0.25, 0.01, "")
-    crsNear(q.CropX(), 0.1, 1e-5, "")
-    crsNear(q.CropH(), 0.7, 1e-5, "")
-    crsNear(q.Straighten(), 2.5, 1e-5, "")
+    crsNear(q.Develop().Curve("master").Xs().At(0), 0.25, 0.01)
+    crsNear(q.CropX(), 0.1, 1e-5)
+    crsNear(q.CropH(), 0.7, 1e-5)
+    crsNear(q.Straighten(), 2.5, 1e-5)
     values.Assert(q.Locals().Size() == 3)
     values.Assert(q.Locals().At(0).Components().At(0).Kind() == "linear")
-    crsNear(q.Locals().At(0).Get("exposure"), -1.0, 1e-5, "")
-    crsNear(q.Locals().At(0).Components().At(0).G("y0", 0.0), 0.1, 1e-5, "")
+    crsNear(q.Locals().At(0).Get("exposure"), -1.0, 1e-5)
+    crsNear(q.Locals().At(0).Components().At(0).G("y0", 0.0), 0.1, 1e-5)
     values.Assert(q.Locals().At(1).Components().At(0).Kind() == "radial")
-    crsNear(q.Locals().At(1).Components().At(0).G("cx", 0.0), 0.4, 1e-5, "")
-    crsNear(q.Locals().At(1).Components().At(0).G("rx", 0.0), 0.2, 1e-5, "")
+    crsNear(q.Locals().At(1).Components().At(0).G("cx", 0.0), 0.4, 1e-5)
+    crsNear(q.Locals().At(1).Components().At(0).G("rx", 0.0), 0.2, 1e-5)
     values.Assert(!q.Locals().At(1).Components().At(0).Invert())
     values.Assert(q.Locals().At(2).Components().At(0).Kind() == "brush")
     values.Assert(q.Locals().At(2).Components().At(0).Strokes().At(0).Points().Size() == 4)
     values.Assert(q.Spots().Size() == 1 && q.Spots().At(0).Mode() == "clone")
-    crsNear(q.Spots().At(0).SourceX(), 0.35, 1e-5, "")
+    crsNear(q.Spots().At(0).SourceX(), 0.35, 1e-5)
 }
 
 fn crsRoundTripFull() void {
@@ -145,19 +146,19 @@ fn crsLightroomAttributeForm() void {
     values.Assert(HasSettings(x))
     var groups = cells.NullList<String>()
     const p = CrsMappingRead(x, &groups)
-    crsNear(p.GetValue(Adjustment.Exposure), 0.5, 1e-6, "")
-    crsNear(p.GetValue(Adjustment.Contrast), -0.15, 1e-6, "")
-    crsNear(p.Develop().Get("hsl.sat.blue"), -0.3, 1e-6, "")
+    crsNear(p.GetValue(Adjustment.Exposure), 0.5, 1e-6)
+    crsNear(p.GetValue(Adjustment.Contrast), -0.15, 1e-6)
+    crsNear(p.Develop().Get("hsl.sat.blue"), -0.3, 1e-6)
     values.Assert(p.Develop().GetString("wb.mode", "") == "custom")
-    crsNear(p.Develop().Get("wb.temperature"), 4800.0, 1e-6, "")
-    crsNear(p.Develop().Get("wb.tint"), 12.0, 1e-6, "")
-    crsNear(p.Develop().Curve("master").Ys().At(0), 50.0 / 255.0, 1e-6, "")
+    crsNear(p.Develop().Get("wb.temperature"), 4800.0, 1e-6)
+    crsNear(p.Develop().Get("wb.tint"), 12.0, 1e-6)
+    crsNear(p.Develop().Curve("master").Ys().At(0), 50.0 / 255.0, 1e-6)
     values.Assert(p.Locals().Size() == 1)
-    crsNear(p.Locals().At(0).Get("exposure"), 1.0, 1e-6, "")
+    crsNear(p.Locals().At(0).Get("exposure"), 1.0, 1e-6)
     const c = p.Locals().At(0).Components().At(0)
-    crsNear(c.G("cx", 0.0), 0.5, 1e-6, "")
-    crsNear(c.G("cy", 0.0), 0.4, 1e-6, "")
-    crsNear(c.G("rx", 0.0), 0.2, 1e-6, "")
+    crsNear(c.G("cx", 0.0), 0.5, 1e-6)
+    crsNear(c.G("cy", 0.0), 0.4, 1e-6)
+    crsNear(c.G("rx", 0.0), 0.2, 1e-6)
     values.Assert(cells.IsText(x.GetLangAlt(XmpPacketNsCrs(), "Name"), "Test Look"))
 }
 
@@ -183,12 +184,12 @@ fn crsPresetImport() void {
     const target = NewEditParams()
     target.SetValue(Adjustment.Exposure, 0.2)
     DevelopPresetsApply(target, preset, 1.0)
-    crsNear(target.GetValue(Adjustment.Vibrance), 0.4, 1e-6, "")
-    crsNear(target.Develop().Get("grading.highlights.hue"), 45.0, 1e-6, "")
-    crsNear(target.GetValue(Adjustment.Exposure), 0.2, 1e-6, "")
+    crsNear(target.GetValue(Adjustment.Vibrance), 0.4, 1e-6)
+    crsNear(target.Develop().Get("grading.highlights.hue"), 45.0, 1e-6)
+    crsNear(target.GetValue(Adjustment.Exposure), 0.2, 1e-6)
     const half = NewEditParams()
     DevelopPresetsApply(half, preset, 0.5)
-    crsNear(half.GetValue(Adjustment.Vibrance), 0.2, 1e-6, "")
+    crsNear(half.GetValue(Adjustment.Vibrance), 0.2, 1e-6)
     var found = false
     for q in DevelopPresetsAll().Items() {
         if q.Name() == "Golden Hour" {
@@ -202,9 +203,9 @@ fn crsGroupsTransfer() void {
     const src = crsSample()
     const dst = NewEditParams()
     Transfer(src, dst, cells.TextsOf(["light", "hsl"]))
-    crsNear(dst.GetValue(Adjustment.Exposure), 0.35, 1e-9, "")
-    crsNear(dst.Develop().Get("hsl.sat.blue"), -0.25, 1e-9, "")
-    crsNear(dst.GetValue(Adjustment.Clarity), 0.0, 1e-9, "")
+    crsNear(dst.GetValue(Adjustment.Exposure), 0.35, 1e-9)
+    crsNear(dst.Develop().Get("hsl.sat.blue"), -0.25, 1e-9)
+    crsNear(dst.GetValue(Adjustment.Clarity), 0.0, 1e-9)
     values.Assert(dst.Locals().Size() == 0)
     values.Assert(!dst.HasCrop())
     Copy(src, cells.TextsOf(["masks", "crop"]))
@@ -212,7 +213,7 @@ fn crsGroupsTransfer() void {
     Paste(dst2)
     values.Assert(dst2.Locals().Size() == 3)
     values.Assert(dst2.HasCrop())
-    crsNear(dst2.GetValue(Adjustment.Exposure), 0.0, 1e-9, "")
+    crsNear(dst2.GetValue(Adjustment.Exposure), 0.0, 1e-9)
 }
 
 fn crsOrientation() void {
@@ -220,7 +221,7 @@ fn crsOrientation() void {
         for f in values.FlagsOf([false, true]).Items() {
             var turns = 0
             var flip = false
-            TurnsFor(OrientationFor(t, f), &turns, &flip)
+            TurnsFor(engine.OrientationFor(t, f), &turns, &flip)
             values.Assert(turns == t && flip == f)
         }
     }
@@ -243,10 +244,10 @@ fn crsRealCameraRaw() void {
     var g2 = cells.NullList<String>()
     const q = CrsMappingRead(z, &g2)
     for i in range(0, AdjustmentCount(), 1) {
-        crsNear(q.Values().At(i), p.Values().At(i), 1e-4, "")
+        crsNear(q.Values().At(i), p.Values().At(i), 1e-4)
     }
     for band in HslBands().Items() {
-        crsNear(q.Develop().Get("hsl.hue." + band), p.Develop().Get("hsl.hue." + band), 1e-4, "")
+        crsNear(q.Develop().Get("hsl.hue." + band), p.Develop().Get("hsl.hue." + band), 1e-4)
     }
     const real = EditStoreLoadXmp(f, true)
     values.Assert(!real.IsNull())

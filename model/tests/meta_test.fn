@@ -1,5 +1,6 @@
 package photos.model
 
+import photos.engine
 import sinty.cells
 import sinty.i18n
 import sinty.numeric
@@ -187,7 +188,7 @@ fn metaSidecar() void {
     values.Assert(after.GetSimple(XmpPacketNsXmp(), "Rating").IsNone())
     values.Assert(after.GetList(XmpPacketNsDc(), "subject").At(0) == "Test")
     values.Assert(cells.IsText(after.GetSimple(XmpPacketNsCrs(), "Exposure2012"), "+1.00"))
-    Remove(photo)
+    engine.RemoveSidecar(pathOf(photo))
     values.Assert(!Exists(photo))
     discard values.RemoveFile(photoPath)
 }

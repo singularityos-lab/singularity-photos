@@ -61,9 +61,9 @@ fn developIdentity() void {
             var b0 = 0
             developSrgbAt(outImg, x, y, &r, &g, &b)
             developSrgbAt(src.Image(), x, y, &r0, &g0, &b0)
-            developNear(f64.From(r), f64.From(r0), 1.0, "")
-            developNear(f64.From(g), f64.From(g0), 1.0, "")
-            developNear(f64.From(b), f64.From(b0), 1.0, "")
+            developNear(f64.From(r), f64.From(r0), 1.0)
+            developNear(f64.From(g), f64.From(g0), 1.0)
+            developNear(f64.From(b), f64.From(b0), 1.0)
         }
     }
 }
@@ -74,7 +74,7 @@ fn developExposureLinear() void {
     p.SetValue(Adjustment.Exposure, 0.5)
     const outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
     for c in range(0, 3, 1) {
-        developNear(outImg.Data().At(c), src.Image().Data().At(c) * 2.0, 1e-4, "")
+        developNear(outImg.Data().At(c), src.Image().Data().At(c) * 2.0, 1e-4)
     }
     p.SetValue(Adjustment.Exposure, 2.5)
     values.Assert(p.GetValue(Adjustment.Exposure) == 2.5)
@@ -101,13 +101,13 @@ fn developGeometry() void {
     var ox = 0.0
     var oy = 0.0
     MapPoint(p, 40, 20, 3.5, 7.5, &ox, &oy)
-    developNear(sx, ox, 1e-9, "")
-    developNear(sy, oy, 1e-9, "")
+    developNear(sx, ox, 1e-9)
+    developNear(sy, oy, 1e-9)
     var bx = 0.0
     var by = 0.0
     g.SourceToOutput(sx, sy, &bx, &by)
-    developNear(bx, 3.5, 1e-6, "")
-    developNear(by, 7.5, 1e-6, "")
+    developNear(bx, 3.5, 1e-6)
+    developNear(by, 7.5, 1e-6)
     p = NewEditParams()
     p.SetCrop(0.25, 0.5, 0.5, 0.5)
     p.SetStraighten(5.0)
@@ -118,16 +118,16 @@ fn developGeometry() void {
     const g2 = NewGeometryMap(p, 40, 20, 0, true)
     g2.Map(4.2, 3.3, &sx, &sy)
     g2.SourceToOutput(sx, sy, &bx, &by)
-    developNear(bx, 4.2, 1e-6, "")
-    developNear(by, 3.3, 1e-6, "")
+    developNear(bx, 4.2, 1e-6)
+    developNear(by, 3.3, 1e-6)
 }
 
 fn developTransformHomography() void {
     const d = NewDevelopSettings()
-    values.Assert(IsIdentity(TransformHomography(d, 100, 50)))
+    values.Assert(isIdentityMap(TransformHomography(d, 100, 50)))
     d.Set("transform.vertical", 0.5)
     const hm = TransformHomography(d, 100, 50)
-    values.Assert(!IsIdentity(hm))
+    values.Assert(!isIdentityMap(hm))
     const fw = Forward(0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 100, 50)
     const px = 30.0
     const py = 10.0
@@ -135,8 +135,8 @@ fn developTransformHomography() void {
     const ox = (fw.At(0) * px + fw.At(1) * py + fw.At(2)) / fz
     const oy = (fw.At(3) * px + fw.At(4) * py + fw.At(5)) / fz
     const bz = hm.At(6) * ox + hm.At(7) * oy + hm.At(8)
-    developNear((hm.At(0) * ox + hm.At(1) * oy + hm.At(2)) / bz, px, 1e-6, "")
-    developNear((hm.At(3) * ox + hm.At(4) * oy + hm.At(5)) / bz, py, 1e-6, "")
+    developNear((hm.At(0) * ox + hm.At(1) * oy + hm.At(2)) / bz, px, 1e-6)
+    developNear((hm.At(3) * ox + hm.At(4) * oy + hm.At(5)) / bz, py, 1e-6)
     const wt = hm.At(6) * 0.0 + hm.At(7) * 0.0 + hm.At(8)
     const wb = hm.At(6) * 0.0 + hm.At(7) * 50.0 + hm.At(8)
     values.Assert(wt != wb)
@@ -152,12 +152,12 @@ fn developCurves() void {
     const c = NewCurvePoints()
     values.Assert(c.IsIdentity())
     var lut = c.Lut(256)
-    developNear(lut.At(128), 128.0 / 255.0, 1e-6, "")
+    developNear(lut.At(128), 128.0 / 255.0, 1e-6)
     c.Add(0.25, 0.15)
     c.Add(0.75, 0.85)
     lut = c.Lut(1024)
-    developNear(lut.At(values.IntOfF64(0.25 * 1023.0)), 0.15, 0.01, "")
-    developNear(lut.At(values.IntOfF64(0.75 * 1023.0)), 0.85, 0.01, "")
+    developNear(lut.At(values.IntOfF64(0.25 * 1023.0)), 0.15, 0.01)
+    developNear(lut.At(values.IntOfF64(0.75 * 1023.0)), 0.85, 0.01)
     for i in range(1, 1024, 1) {
         values.Assert(lut.At(i) >= lut.At(i - 1) - 1e-6)
     }
@@ -165,8 +165,8 @@ fn developCurves() void {
     d.Set("tone.shadows", 1.0)
     const pl = ParametricLut(d)
     values.Assert(pl.At(100) > values.Single(100.0 / 1023.0))
-    developNear(pl.At(0), 0.0, 1e-6, "")
-    developNear(pl.At(1023), 1.0, 1e-6, "")
+    developNear(pl.At(0), 0.0, 1e-6)
+    developNear(pl.At(1023), 1.0, 1e-6)
     for i in range(1, 1024, 1) {
         values.Assert(pl.At(i) >= pl.At(i - 1))
     }
@@ -175,7 +175,7 @@ fn developCurves() void {
         values.Assert(ContrastCurve(e, 1.0) >= ContrastCurve(values.Single(f64.From(i - 1) / 100.0), 1.0))
         values.Assert(ContrastCurve(e, -1.0) >= ContrastCurve(values.Single(f64.From(i - 1) / 100.0), -1.0))
     }
-    developNear(ContrastCurve(0.5, 1.0), 0.5, 1e-6, "")
+    developNear(ContrastCurve(0.5, 1.0), 0.5, 1e-6)
     values.Assert(ContrastCurve(0.20000000298023224, 1.0) < 0.20000000298023224)
     values.Assert(ContrastCurve(0.20000000298023224, -1.0) > 0.20000000298023224)
 }
@@ -188,17 +188,17 @@ fn developHsl() void {
     var g = 0.0
     var b = 0.0
     ToneRgbToHsl(1.0, 0.5, 0.0, &h, &s, &l)
-    developNear(h, 30.0, 1e-4, "")
+    developNear(h, 30.0, 1e-4)
     ToneHslToRgb(h, s, l, &r, &g, &b)
-    developNear(r, 1.0, 1e-5, "")
-    developNear(g, 0.5, 1e-5, "")
-    developNear(b, 0.0, 1e-5, "")
-    const weights = samples.NewSingles(8)
+    developNear(r, 1.0, 1e-5)
+    developNear(g, 0.5, 1e-5)
+    developNear(b, 0.0, 1e-5)
+    const weights = samples.NewDoubles(8)
     BandWeights(0.0, weights)
-    developNear(weights.At(0), 1.0, 1e-5, "")
+    developNear(weights.At(0), 1.0, 1e-5)
     BandWeights(15.0, weights)
-    developNear(values.Single(weights.At(0) + weights.At(1)), 1.0, 1e-5, "")
-    developNear(weights.At(0), 0.5, 1e-5, "")
+    developNear(values.Single(weights.At(0) + weights.At(1)), 1.0, 1e-5)
+    developNear(weights.At(0), 0.5, 1e-5)
     const src = developPhotoFromSrgb(2, 2, 220, 40, 40)
     var p = NewEditParams()
     p.Develop().Set("hsl.hue.red", 1.0)
@@ -222,7 +222,7 @@ fn developHsl() void {
     p.Develop().Set("hsl.lum.red", 1.0)
     outImg = DevelopPipelineRender(gray, p, NewRenderOptions(), NoDevelopCache())
     developSrgbAt(outImg, 0, 0, &rr, &gg, &bb)
-    developNear(f64.From(rr), 128.0, 1.0, "")
+    developNear(f64.From(rr), 128.0, 1.0)
 }
 
 fn developWhiteBalanceAndGrading() void {
@@ -245,7 +245,7 @@ fn developWhiteBalanceAndGrading() void {
     const bright = developPhotoFromSrgb(2, 2, 240, 240, 240)
     outImg = DevelopPipelineRender(bright, p, NewRenderOptions(), NoDevelopCache())
     developSrgbAt(outImg, 0, 0, &r, &g, &b)
-    developNear(f64.From(b), f64.From(r), 3.0, "")
+    developNear(f64.From(b), f64.From(r), 3.0)
 }
 
 fn developMasks() void {
@@ -261,7 +261,7 @@ fn developMasks() void {
     var m = Component(lin, result.Image(), result.Coords(), result.Geometry(), cache)
     values.Assert(m.At(16 * 64 + 1) > 0.949999988079071)
     values.Assert(m.At(16 * 64 + 62) < 0.05000000074505806)
-    developNear(m.At(16 * 64 + 32), 0.5, 0.06, "")
+    developNear(m.At(16 * 64 + 32), 0.5, 0.06)
     const rad = NewMaskComponent("radial")
     rad.S("cx", 0.5)
     rad.S("cy", 0.5)
@@ -298,13 +298,13 @@ fn developMasks() void {
     var outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
     const center = outImg.Offset(32, 16)
     const corner = outImg.Offset(0, 0)
-    developNear(values.Single(outImg.Data().At(values.IntOfU64(center)) / src.Image().Data().At(values.IntOfU64(center))), 2.0, 0.05, "")
-    developNear(outImg.Data().At(values.IntOfU64(values.AddU64(corner, 1))), src.Image().Data().At(values.IntOfU64(values.AddU64(corner, 1))), 1e-5, "")
+    developNear(values.Single(outImg.Data().At(values.IntOfU64(center)) / src.Image().Data().At(values.IntOfU64(center))), 2.0, 0.05)
+    developNear(outImg.Data().At(values.IntOfU64(values.AddU64(corner, 1))), src.Image().Data().At(values.IntOfU64(values.AddU64(corner, 1))), 1e-5)
     const sub = NewMaskComponent("all")
     sub.SetMode("subtract")
     local.Components().Add(sub.Clone())
     outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
-    developNear(outImg.Data().At(values.IntOfU64(center)), src.Image().Data().At(values.IntOfU64(center)), 1e-5, "")
+    developNear(outImg.Data().At(values.IntOfU64(center)), src.Image().Data().At(values.IntOfU64(center)), 1e-5)
 }
 
 fn developRotatedMaskFollowsImage() void {
@@ -329,7 +329,7 @@ fn developRotatedMaskFollowsImage() void {
     const y = values.IntOfF64(oy)
     const plain = DevelopPipelineRender(src, developRotatedOnly(), NewRenderOptions(), NoDevelopCache())
     const i = res.Image().Offset(x, y)
-    developNear(values.Single(res.Image().Data().At(values.IntOfU64(values.AddU64(i, 1))) / plain.Data().At(values.IntOfU64(values.AddU64(i, 1)))), 2.0, 0.08, "")
+    developNear(values.Single(res.Image().Data().At(values.IntOfU64(values.AddU64(i, 1))) / plain.Data().At(values.IntOfU64(values.AddU64(i, 1)))), 2.0, 0.08)
 }
 
 fn developRotatedOnly() EditParams {
@@ -375,7 +375,7 @@ fn developJsonV2() void {
     const got2 = EditParamsFromJson("{\"version\":1,\"rotation\":90,\"adjust\":{\"exposure\":0.25},\"filter\":\"vivid\"}") else fault { panic(fault.Message) }
     const v1 = got2.Clone()
     values.Assert(v1.QuarterTurns() == 1)
-    developNear(v1.GetValue(Adjustment.Exposure), 0.25, 1e-9, "")
+    developNear(v1.GetValue(Adjustment.Exposure), 0.25, 1e-9)
     values.Assert(v1.Filter() == "vivid")
     match EditParamsFromJson("{\"version\":99}") {
         Ok(_): { panic("the call should fail") }
@@ -397,9 +397,9 @@ fn developLut3d() void {
     const r = mapped.R
     const g = mapped.G
     const b = mapped.B
-    developNear(r, 0.3, 1e-5, "")
-    developNear(g, 0.6, 1e-5, "")
-    developNear(b, 0.9, 1e-5, "")
+    developNear(r, 0.3, 1e-5)
+    developNear(g, 0.6, 1e-5)
+    developNear(b, 0.9, 1e-5)
     values.Assert(lut.Title == "identity")
     match ParsedLut("LUT_3D_SIZE 3\n0 0 0\n") {
         Ok(_): { panic("the call should fail") }
@@ -435,7 +435,7 @@ fn developDetailEffects() void {
     developSrgbAt(outImg, w / 2, 10, &r2, &g2, &b2)
     values.Assert(r1 < 80 && r2 > 170)
     developSrgbAt(outImg, 2, 10, &r1, &g1, &b1)
-    developNear(f64.From(r1), 80.0, 1.0, "")
+    developNear(f64.From(r1), 80.0, 1.0)
     const flat = developPhotoFromSrgb(40, 30, 150, 150, 150)
     p = NewEditParams()
     p.SetValue(Adjustment.Vignette, 1.0)
@@ -443,7 +443,7 @@ fn developDetailEffects() void {
     developSrgbAt(outImg, 0, 0, &r1, &g1, &b1)
     developSrgbAt(outImg, 20, 15, &r2, &g2, &b2)
     values.Assert(r1 < r2 - 20)
-    developNear(f64.From(r2), 150.0, 1.0, "")
+    developNear(f64.From(r2), 150.0, 1.0)
     p = NewEditParams()
     p.Develop().Set("effects.grain.amount", 1.0)
     outImg = DevelopPipelineRender(flat, p, NewRenderOptions(), NoDevelopCache())
@@ -486,7 +486,7 @@ fn developLocalTone() void {
     developSrgbAt(outImg, 6, 32, &rDark, &g0, &b0)
     developSrgbAt(outImg, 60, 32, &rBright, &g1, &b1)
     values.Assert(rDark > 24 + 10)
-    developNear(f64.From(rBright), 240.0, 6.0, "")
+    developNear(f64.From(rBright), 240.0, 6.0)
     p = NewEditParams()
     p.SetValue(Adjustment.Highlights, -1.0)
     outImg = DevelopPipelineRender(src, p, NewRenderOptions(), NoDevelopCache())
@@ -514,10 +514,10 @@ fn developSettingsKeys() void {
     const d = NewDevelopSettings()
     values.Assert(!DevelopSettingsFindKey("hsl.hue.aqua").IsNone())
     d.Set("detail.sharpen.radius", 99.0)
-    developNear(d.Get("detail.sharpen.radius"), 3.0, 1e-9, "")
+    developNear(d.Get("detail.sharpen.radius"), 3.0, 1e-9)
     d.Set("detail.sharpen.radius", 1.0)
     values.Assert(d.IsDefault())
-    developNear(d.Get("wb.temperature"), 5500.0, 1e-9, "")
+    developNear(d.Get("wb.temperature"), 5500.0, 1e-9)
 }
 
 fn developDepthFromDefocus() void {

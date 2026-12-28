@@ -5,6 +5,7 @@ import sinty.cells
 import sinty.drawing
 import sinty.fibers
 import sinty.platform
+import sinty.rasters
 import sinty.values
 import sit
 import std.format
@@ -119,8 +120,9 @@ fn imageIoDisplayOffMainThread() void {
     const start = values.MonotonicMicros()
     const shown = result.Clone()
     const ended = loop.Clone()
-    fibers.Start(fn() void capture($shown, $ended, file) {
-        const texture = LoadDisplayTexture(file) else fault { panic(fault.Message) }
+    const wanted = file.Clone()
+    fibers.Start($fn() void capture($shown, $ended, $wanted) {
+        const texture = LoadDisplayTexture(wanted) else fault { panic(fault.Message) }
         shown.Set(.Some(texture))
         ended.Quit()
     })

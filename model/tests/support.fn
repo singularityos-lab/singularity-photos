@@ -17,7 +17,10 @@ fn temporaryFolder(template String) String {
     made
 }
 
-fn secondsSince(started i64) f64 { f64.From(values.MonotonicMicros() - started) / 1000000.0 }
+fn secondsSince(started i64) f64 {
+    const now = values.MonotonicMicros()
+    values.RealOfI64(now - started) / 1000000.0
+}
 
 fn Hash(value u32) u32 { values.UintOfI64(engine.HashNumber(i64.From(value))) }
 
@@ -83,6 +86,14 @@ fn TurnsFor(orientation i32, &turns i32, &flip bool) void {
 
 fn TransformHomography(d DevelopSettings, w i32, h i32) samples.Doubles { rasters.DoublesOf(engine.TransformHomography(plainSettings(d), w, h)) }
 
+fn isIdentityMap(map samples.Doubles) bool {
+    for i in range(0, 9, 1) {
+        const want = if i % 4 == 0 { 1.0 } else { 0.0 }
+        if numeric.Abs(map.At(i) - want) > 0.000000001 return false
+    }
+    true
+}
+
 fn ContrastCurve(e f64, c f64) f64 { engine.ContrastCurve(e, c) }
 
 fn ToneRgbToHsl(r f64, g f64, b f64, &h f64, &s f64, &l f64) void {
@@ -107,7 +118,7 @@ fn Component(c MaskComponent, img rasters.FloatImage, coords samples.Singles, g 
     const local = NewLocalAdjustment()
     local.Components().Clear()
     local.Components().Add(c.Clone())
-    holder.Locals().Add(local)
+    holder.Locals().Add($local)
     const params = plainParams(holder)
     var kept = cache.plain()
     var made = numeric.NewFloats(0)
@@ -193,8 +204,8 @@ fn exifOf(tiff values.Octets) PhotoMetadata {
 /// Writes a TIFF of one pixel that carries an XMP packet.
 fn tiffWithXmp(xmp String) values.Octets {
     var writer = engine.NewTiffWriter()
-    writer.SetLong(256, [1])
-    writer.SetLong(257, [1])
+    writer.SetLong(256, [i64.From(1)])
+    writer.SetLong(257, [i64.From(1)])
     writer.SetByte(700, octetsOf(values.OctetsOfText(xmp)))
     bytesOf(writer.Build())
 }
