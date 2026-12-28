@@ -2155,6 +2155,11 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         const item2 = item.Clone()
         const owner = self.Clone()
         fibers.Start(fn() void capture($path2, $varId2, px, img, $item2, $owner, spinner) {
+            const turn = model.WaitThumbnailTurn()
+            if !cells.IsText(sinty.WidgetData(img, "thumb-for-path"), path2) {
+                turn.Finish()
+                return
+            }
             const background = model.LowerWork(.Some(img.AsWidget()))
             var pb = drawing.NoPicture()
             var failure Option<values.Fault> = .None
@@ -2180,6 +2185,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
                 break
             }
             background.Finish()
+            turn.Finish()
             const expected = sinty.WidgetData(img, "thumb-for-path")
             if !expected.IsNone() && cells.IsText(expected, path2) {
                 if !pb.IsNull() {

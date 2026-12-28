@@ -1,0 +1,48 @@
+package photos.model
+
+import sinty.fibers
+import std.text
+
+struct turnReport {
+    inside i32
+    most i32
+    done i32
+    order String
+}
+
+@threadlocal
+var turnReports turnReport = turnReport { inside = 0 most = 0 done = 0 order = "" }
+
+test "thumbnails take turns and the last one asked for goes first" {
+    const loop = fibers.NewMainLoop()
+    const names = ["a", "b", "c", "d", "e", "f"]
+    var index usize = 0
+    while index < len(names) {
+        const name = text.Copy(names[index])
+        index += 1
+        const ended = loop.Clone()
+        fibers.Start(fn() void capture($name, $ended) {
+            const turn = WaitThumbnailTurn()
+            turnReports.Edit(fn(&report turnReport) void capture(name) {
+                    report.inside += 1
+                    if report.inside > report.most { report.most = report.inside }
+                    report.order = report.order + name
+                })
+            fibers.Sleep(20)
+            const done = turnReports.Edit(fn(&report turnReport) i32 {
+                    report.inside -= 1
+                    report.done += 1
+                    report.done
+                })
+            turn.Finish()
+            if done == 6 { ended.Quit() }
+        })
+    }
+    loop.Run()
+    expect(turnReports.With(fn(report turnReport) bool { report.most == 3 && report.order == "abcfed" }))
+    fibers.Start(fn() void {
+        const turn = WaitThumbnailTurn()
+        turn.Finish()
+    })
+    expect(thumbnailTurns.With(fn(board turnBoard) bool { board.running == 0 && board.waiting.Len() == 0 }))
+}

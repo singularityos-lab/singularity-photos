@@ -1,0 +1,51 @@
+package photos.model
+
+import sinty.collections as col
+import sinty.fibers
+
+/// How many thumbnails are decoded at the same time.
+fn mostThumbnailTurns() i32 { 3 }
+
+struct turnBoard {
+    running i32
+    waiting col.Vec<fibers.Answer<bool>>
+}
+
+@threadlocal
+var thumbnailTurns turnBoard = turnBoard { running = 0 waiting = col.NewVec<fibers.Answer<bool>>() }
+
+/// The right of the running work to decode one thumbnail.
+struct ThumbnailTurn {
+    held bool
+
+    /// Hands the turn to the work that asked last: its tile is the one most likely still in view.
+    fn Finish(self) void {
+        if !self.held return
+        const next = thumbnailTurns.Edit(fn(&board turnBoard) Option<fibers.Answer<bool>> {
+            const last = board.waiting.Len() - 1
+            if last < 0 {
+                board.running -= 1
+                return .None
+            }
+            .Some(board.waiting.RemoveAt(last))
+        })
+        match next {
+            Some(answer): { answer.Give(true) }
+            None: {}
+        }
+    }
+}
+
+/// Pauses the running work until a thumbnail may be decoded.
+fn WaitThumbnailTurn() ThumbnailTurn {
+    const free = thumbnailTurns.Edit(fn(&board turnBoard) bool {
+        if board.running >= mostThumbnailTurns() return false
+        board.running += 1
+        true
+    })
+    if free return ThumbnailTurn { held = true }
+    const given = fibers.Await<bool>(fn(answer fibers.Answer<bool>) void {
+        thumbnailTurns.Edit(fn(&board turnBoard) void capture(answer) { board.waiting.Push(answer.Clone()) })
+    })
+    ThumbnailTurn { held = given }
+}

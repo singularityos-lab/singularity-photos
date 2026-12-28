@@ -935,6 +935,11 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
             const path2 = cells.CopyOption(path)
             const key2 = strings.Copy(key3)
             fibers.Start(fn() void capture($path2, px, img, $key2, spinner) {
+                const turn = model.WaitThumbnailTurn()
+                if !cells.IsText(sinty.WidgetData(img, "thumb-for-path"), key2) {
+                    turn.Finish()
+                    return
+                }
                 var pb = drawing.NoPicture()
                 var failure2 Option<values.Fault> = .None
                 while true {
@@ -945,6 +950,7 @@ struct OnlinePhotos implements cells.Handle<OnlinePhotos> {
                     pb = got.Clone()
                     break
                 }
+                turn.Finish()
                 if cells.IsText(sinty.WidgetData(img, "thumb-for-path"), key2) {
                     if !pb.IsNull() {
                         ShowThumbnail(img, .Some(rasters.TextureFromPixbuf(pb)))
