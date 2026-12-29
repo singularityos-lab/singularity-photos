@@ -249,7 +249,7 @@ struct XmpPacket implements col.Cloner<XmpPacket> {
     fn Serialize(self) String {
         var out = text.NewBuilder()
         put(&out, "<?xpacket begin=\"" + texts.FromCode(65279) + "\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
-        put(&out, "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Singularity Photos\"")
+        put(&out, "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Sinty Photos\"")
         self.prefixes.Each(fn(ns String, prefix String) void capture(&out) {
             put(&out, "\n    xmlns:" + prefix + "=\"" + gio.MarkupEscapeText(ns) + "\"")
         })

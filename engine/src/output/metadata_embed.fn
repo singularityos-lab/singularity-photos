@@ -151,7 +151,7 @@ fn ExifTiff(m PhotoMetadata, width i32, height i32, ppi i32, camera bool, locati
     main.rationals(282, [num.Real(ppi)], false)
     main.rationals(283, [num.Real(ppi)], false)
     main.short(296, 2)
-    main.ascii(305, "Singularity Photos")
+    main.ascii(305, "Sinty Photos")
     peek(gio.NewDateTimeNowLocal(), fn(date gio.DateTime) void capture(&main) { main.ascii(306, exifDate(date)) })
     if rights {
         main.ascii(315, m.Creator)
@@ -267,7 +267,7 @@ fn BuildEmbedded(m PhotoMetadata, mode String, width i32, height i32, ppi i32) E
         x.SetSimple(nsExif(), "exif", "GPSLatitude", GpsCoordinate(m.Latitude, true))
         x.SetSimple(nsExif(), "exif", "GPSLongitude", GpsCoordinate(m.Longitude, false))
     }
-    x.SetSimple(nsXmp(), "xmp", "CreatorTool", "Singularity Photos")
+    x.SetSimple(nsXmp(), "xmp", "CreatorTool", "Sinty Photos")
     made.Xmp = x.Serialize()
     made
 }

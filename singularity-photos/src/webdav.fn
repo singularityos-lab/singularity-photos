@@ -144,7 +144,7 @@ fn NewBasicDavTransport(user String, password String) BasicDavTransport {
     const made = freshBasicDavTransport()
     made.SetUser(strings.Copy(user))
     made.SetPassword(strings.Copy(password))
-    made.Session().SetUserAgent("Singularity Photos")
+    made.Session().SetUserAgent("Sinty Photos")
     made.Session().SetTimeout(60)
     made
 }

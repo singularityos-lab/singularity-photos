@@ -134,7 +134,7 @@ fn exrHeader(image imaging.FloatImage, names texts.List, half bool, compression 
         }
         None: {}
     }
-    putAttribute(&out, "software", "string", octetsOfText("Singularity Photos"))
+    putAttribute(&out, "software", "string", octetsOfText("Sinty Photos"))
     out.Push(0)
     out
 }

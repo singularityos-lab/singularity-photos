@@ -372,7 +372,7 @@ struct PhotoBookDocument implements cells.Handle<PhotoBookDocument> {
         self.PageSize(&pw, &ph)
         const surface = drawing.NewPdfPicture(path, pw, ph)
         surface.Surface().SetMetadata(sit.PdfMetadata.Title, self.Title() if self.Title() != "" else i18n.TrIn("singularity-photos", "Photo Book"))
-        surface.Surface().SetMetadata(sit.PdfMetadata.Creator, "Singularity Photos")
+        surface.Surface().SetMetadata(sit.PdfMetadata.Creator, "Sinty Photos")
         const cr = surface.Canvas()
         var i = 0
         while i < self.Pages().Size() {

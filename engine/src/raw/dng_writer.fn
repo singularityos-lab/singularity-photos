@@ -165,7 +165,7 @@ fn commonDngTags(&t TiffWriter, meta PhotoMetadata, camera String) void {
     t.SetLong(254, [wide(0)])
     t.SetShort(274, [1])
     t.SetShort(284, [1])
-    t.SetAscii(305, "Singularity Photos")
+    t.SetAscii(305, "Sinty Photos")
     t.SetByte(50706, octetsOfInts([1, 4, 0, 0]))
     t.SetByte(50707, octetsOfInts([1, 1, 0, 0]))
     t.SetAscii(50708, camera)
@@ -184,7 +184,7 @@ fn XyzToWorking() num.Numbers {
 /// Writes a working image as a linear DNG file held in memory.
 fn LinearDngBytes(working imaging.FloatImage, meta PhotoMetadata, float32 bool) num.Octets {
     var t = NewTiffWriter()
-    const camera = if meta.Model != "" { meta.CameraLabel() } else { "Singularity Photos Linear" }
+    const camera = if meta.Model != "" { meta.CameraLabel() } else { "Sinty Photos Linear" }
     commonDngTags(&t, meta, camera)
     t.SetLong(256, [wide(working.Width)])
     t.SetLong(257, [wide(working.Height)])
