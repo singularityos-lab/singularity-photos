@@ -130,6 +130,7 @@ struct photosAppData {
     viewerRotation i32
     liveText textrecognition.SharedLiveText
     viewerSpinner Option<sit.Spinner>
+    viewerScroll Option<sit.ScrolledWindow>
     viewerLoadSerial u32
     viewerSpinnerId u32
     editView EditView
@@ -282,6 +283,10 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     fn SetLiveText(self, value textrecognition.SharedLiveText) void { self.cell.Edit(fn(&data photosAppData) void capture(value) { data.liveText = value.Clone() }) }
 
     fn ViewerSpinner(self) Option<sit.Spinner> { cells.Read(self.cell, fn(data photosAppData) Option<sit.Spinner> { data.viewerSpinner }) }
+
+    fn ViewerScroll(self) Option<sit.ScrolledWindow> { cells.Read(self.cell, fn(data photosAppData) Option<sit.ScrolledWindow> { data.viewerScroll }) }
+
+    fn SetViewerScroll(self, value Option<sit.ScrolledWindow>) void { self.cell.Edit(fn(&data photosAppData) void capture(value) { data.viewerScroll = value }) }
 
     fn SetViewerSpinner(self, value Option<sit.Spinner>) void { self.cell.Edit(fn(&data photosAppData) void capture(value) { data.viewerSpinner = value }) }
 
@@ -730,12 +735,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         }
         discard actQuit.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen6) { chosen6(appcore.VariantSeen(value)) })
         self.base().Native.AddAction(actQuit)
-        const actSidebar = sit.NewSimpleActionStateful("toggle-sidebar", .None, appcore.VariantBoolean(true).Value())
+        const actSidebar = sit.NewSimpleActionStateful("toggle-sidebar", .None, appcore.VariantBoolean(self.Settings().GetBoolean("show-sidebar")).Value())
         const owner7 = self.Clone()
         const chosen7 = fn(parameter appcore.Variant) void capture($owner7, actSidebar) {
-            if owner7.MainWindow().IsNull() || !owner7.FullViewer().IsNone() && values.Must(owner7.FullViewer()).GetVisible() return
+            if owner7.MainWindow().IsNull() return
             owner7.MainWindow().base().SetSidebarVisible(!owner7.MainWindow().base().SidebarVisible())
-            actSidebar.SetState(appcore.VariantBoolean(owner7.MainWindow().base().SidebarVisible()).Value())
+            const shown = owner7.MainWindow().base().SidebarVisible()
+            actSidebar.SetState(appcore.VariantBoolean(shown).Value())
+            discard owner7.Settings().SetBoolean("show-sidebar", shown)
         }
         discard actSidebar.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen7) { chosen7(appcore.VariantSeen(value)) })
         self.base().Native.AddAction(actSidebar)
@@ -845,6 +852,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             self.SetCurrentView("library")
         }
         self.SetMainWindow(NewPhotosWindow(self.Host()))
+        self.MainWindow().base().SetSidebarVisible(self.Settings().GetBoolean("show-sidebar"))
         const owner = self.Clone()
         discard self.MainWindow().base().OnFormFactorChanged(fn(previous sinty.FormFactorKind) void capture($owner) {
             owner.LoadPhotos()
@@ -881,6 +889,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         }
         self.SetFullViewer(.None)
         self.SetViewerPicture(.None)
+        self.SetViewerScroll(.None)
         self.SetViewerFilenameLabel(.None)
         self.SetViewerInfoLabel(.None)
         self.SetViewerFavBtn(.None)
@@ -1721,9 +1730,6 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn UpdateBubblesForViewer(self, inViewer bool) void {
-        if !self.SidebarBubble().IsNone() {
-            values.Must(self.SidebarBubble()).SetVisible(!inViewer)
-        }
         if !self.SearchBubble().IsNone() {
             values.Must(self.SearchBubble()).Root.SetVisible(!inViewer)
         }
@@ -1737,6 +1743,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
             values.Must(self.FilterRevealer()).SetVisible(!inViewer && values.Must(self.FilterRevealer()).GetRevealChild())
         }
         const reading = inViewer && self.EditView().IsNull() && self.RetouchView().IsNull()
+        if !self.MainWindow().IsNull() { self.MainWindow().base().SetBubblesOnHover(reading) }
         for b in self.ViewerBubbles().Items() {
             b.SetVisible(reading)
         }
@@ -1754,7 +1761,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
 
     fn AdjustZoom(self, delta i32) void {
         if !self.FullViewer().IsNone() && values.Must(self.FullViewer()).GetVisible() {
-            self.SetViewerZoom(numeric.Clamp(self.ViewerZoom() + f64.From(delta) / 100.0, 0.20, 8.0))
+            self.SetViewerZoom(numeric.Clamp(self.ViewerZoom() + f64.From(delta) / 100.0, 1.0, 8.0))
             self.ApplyViewerZoom()
             return
         }
@@ -1764,11 +1771,79 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
     }
 
     fn ApplyViewerZoom(self) void {
-        if self.ViewerPicture().IsNone() return
-        const baseW = values.Must(self.ViewerPicture()).GetWidth()
-        const baseH = values.Must(self.ViewerPicture()).GetHeight()
-        if baseW <= 0 || baseH <= 0 return
-        values.Must(self.ViewerPicture()).SetSizeRequest(values.IntOfF64(f64.From(baseW) * self.ViewerZoom()), values.IntOfF64(f64.From(baseH) * self.ViewerZoom()))
+        const frame = self.ViewerScroll() else { return }
+        self.ApplyViewerZoomAt(f64.From(frame.GetWidth()) / 2.0, f64.From(frame.GetHeight()) / 2.0)
+    }
+
+    /// Sizes the picture for the current zoom and keeps the point at x, y of the viewer where it is.
+    fn ApplyViewerZoomAt(self, x f64, y f64) void {
+        const frame = self.ViewerScroll() else { return }
+        const picture = self.ViewerPicture() else { return }
+        const zoom = self.ViewerZoom()
+        const width = f64.From(frame.GetWidth())
+        const height = f64.From(frame.GetHeight())
+        if zoom <= 1.0 || width <= 0.0 || height <= 0.0 {
+            picture.SetSizeRequest(-1, -1)
+            return
+        }
+        const across = frame.GetHadjustment()
+        const down = frame.GetVadjustment()
+        const partX = (across.GetValue() + x) / numeric.Max(width, across.GetUpper())
+        const partY = (down.GetValue() + y) / numeric.Max(height, down.GetUpper())
+        const wide = width * zoom
+        const tall = height * zoom
+        picture.SetSizeRequest(values.IntOfF64(wide), values.IntOfF64(tall))
+        across.Configure(numeric.Clamp(partX * wide - x, 0.0, wide - width), 0.0, wide, width * 0.1, width * 0.9, width)
+        down.Configure(numeric.Clamp(partY * tall - y, 0.0, tall - height), 0.0, tall, height * 0.1, height * 0.9, height)
+    }
+
+    fn ZoomViewerAt(self, zoom f64, x f64, y f64) void {
+        self.SetViewerZoom(numeric.Clamp(zoom, 1.0, 8.0))
+        self.ApplyViewerZoomAt(x, y)
+    }
+
+    /// The wheel zooms toward the pointer, a pinch does the same, and dragging moves an enlarged picture.
+    fn SetupViewerZoom(self, frame sit.ScrolledWindow) void {
+        const pointer = values.NewVar<[2]f64>([0.0, 0.0], fn(value [2]f64) [2]f64 { value })
+        const motion = sit.NewEventControllerMotion()
+        const seen = pointer.Clone()
+        discard motion.OnMotion(fn(x f64, y f64) void capture($seen) { seen.Set([x, y]) })
+        const entered = pointer.Clone()
+        discard motion.OnEnter(fn(x f64, y f64) void capture($entered) { entered.Set([x, y]) })
+        frame.AddController(motion)
+        const wheel = sit.NewEventControllerScroll(sit.EventControllerScrollFlagsVertical())
+        wheel.SetPropagationPhase(sit.PropagationPhase.Capture)
+        const owner = self.Clone()
+        discard wheel.OnScroll(fn(_dx f64, dy f64) bool capture($owner, $pointer, wheel) {
+            if wheel.GetUnit() != sit.ScrollUnit.Wheel return false
+            const at = pointer.Get()
+            const step = if dy < 0.0 { 1.2 } else { 1.0 / 1.2 }
+            owner.ZoomViewerAt(owner.ViewerZoom() * step, at[0], at[1])
+            return true
+        })
+        frame.AddController(wheel)
+        const pinch = sit.NewGestureZoom()
+        const began = values.NewVar<f64>(1.0, fn(value f64) f64 { value })
+        const began2 = began.Clone()
+        const owner2 = self.Clone()
+        discard pinch.OnBegin(fn(_sequence sit.EventSequence) void capture($owner2, $began2) { began2.Set(owner2.ViewerZoom()) })
+        const owner3 = self.Clone()
+        discard pinch.OnScaleChanged(fn(scale f64) void capture($owner3, $began, frame) {
+            owner3.ZoomViewerAt(began.Get() * scale, f64.From(frame.GetWidth()) / 2.0, f64.From(frame.GetHeight()) / 2.0)
+        })
+        frame.AddController(pinch)
+        const drag = sit.NewGestureDrag()
+        const from = values.NewVar<[2]f64>([0.0, 0.0], fn(value [2]f64) [2]f64 { value })
+        const from2 = from.Clone()
+        discard drag.OnDragBegin(fn(_x f64, _y f64) void capture($from2, frame) {
+            from2.Set([frame.GetHadjustment().GetValue(), frame.GetVadjustment().GetValue()])
+        })
+        discard drag.OnDragUpdate(fn(x f64, y f64) void capture($from, frame) {
+            const at = from.Get()
+            frame.GetHadjustment().SetValue(at[0] - x)
+            frame.GetVadjustment().SetValue(at[1] - y)
+        })
+        frame.AddController(drag)
     }
 
     fn FocusSearch(self) void {
@@ -2234,14 +2309,14 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         values.Must(self.ViewerPicture()).SetCanShrink(true)
         values.Must(self.ViewerPicture()).SetHexpand(true)
         values.Must(self.ViewerPicture()).SetVexpand(true)
-        const picClick = sit.NewGestureClick()
-        picClick.SetButton(1)
-        picClick.SetPropagationPhase(sit.PropagationPhase.Capture)
-        discard picClick.OnPressed(fn(n i32, x f64, y f64) void capture(picClick) {
-            discard picClick.SetState(sit.EventSequenceState.Claimed)
-        })
-        values.Must(self.ViewerPicture()).AddController(picClick)
-        values.Must(self.FullViewer()).AddOverlay(values.Must(self.ViewerPicture()))
+        const frame = sit.NewScrolledWindow()
+        frame.SetPolicy(sit.PolicyType.External, sit.PolicyType.External)
+        frame.SetHexpand(true)
+        frame.SetVexpand(true)
+        frame.SetChild(values.Must(self.ViewerPicture()))
+        self.SetViewerScroll(.Some(frame))
+        self.SetupViewerZoom(frame)
+        values.Must(self.FullViewer()).AddOverlay(frame)
         self.SetViewerSpinner(.Some(sit.NewSpinner()))
         values.Must(self.ViewerSpinner()).SetHalign(sit.Align.Center)
         values.Must(self.ViewerSpinner()).SetValign(sit.Align.Center)
@@ -2410,6 +2485,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         self.SetViewerIndex(index)
         self.SetViewerRotation(0)
         self.SetViewerZoom(1.0)
+        self.ApplyViewerZoom()
         const wasOpen = values.Must(self.FullViewer()).GetVisible()
         values.Must(self.FullViewer()).SetVisible(true)
         self.UpdateBubblesForViewer(true)
@@ -5061,6 +5137,7 @@ fn photosAppFields() photosAppData {
         viewerRotation = 0
         liveText = textrecognition.NoSharedLiveText()
         viewerSpinner = .None
+        viewerScroll = .None
         viewerLoadSerial = 0
         viewerSpinnerId = 0
         editView = NoEditView()
@@ -5129,7 +5206,7 @@ fn photosAppFields() photosAppData {
 
 fn NewPhotosApp(host sinty.AppHost) PhotosApp { PhotosApp { host = .Some(host) cell = cells.NewCell(photosAppFields()) } }
 
-fn PhotosAppPhotosCss() String { "\n.sx-inspector {\n    border-left: 1px solid alpha(@window_fg_color, 0.08);\n}\n\n.sx-inspector-header {\n    margin: 0 14px 10px 14px;\n}\n\n.photo-grid {\n    padding: 8px;\n}\n\n.singularity-app:not(.static-titlebar) .photo-grid:not(.photos-filtered) {\n    padding-top: 52px;\n}\n\n.photo-grid-item {\n    border-radius: 8px;\n    padding: 6px;\n}\n\n.photo-grid-item:hover {\n    background-color: alpha(@text_color, 0.08);\n}\n\n.photo-grid-item:selected {\n    background-color: alpha(@accent_color, 0.3);\n}\n\n.photo-grid-item image {\n    border-radius: 6px;\n}\n\n.photo-month-header {\n    font-weight: bold;\n    font-size: 13px;\n    margin: 12px 8px 4px 8px;\n}\n\n.photo-viewer-overlay {\n    background-color: @surface_scrim_heavy;\n}\n\n.photo-viewer-controls {\n    background-color: alpha(@shadow_color, 0.6);\n    border-radius: 12px;\n    padding: 8px 16px;\n}\n\n\n.photo-thumb {\n    border-radius: 6px;\n}\n\n/* Viewer rotation helpers */\n.rotate-90 {\n    transform: rotate(90deg);\n}\n\n.rotate-180 {\n    transform: rotate(180deg);\n}\n\n.rotate-270 {\n    transform: rotate(270deg);\n}\n" }
+fn PhotosAppPhotosCss() String { "\n.sx-inspector {\n    border-left: 1px solid alpha(@window_fg_color, 0.08);\n}\n\n.sx-inspector-header {\n    margin: 0 14px 10px 14px;\n}\n\n.photo-grid {\n    padding: 8px;\n}\n\n.singularity-app:not(.static-titlebar) .photo-grid:not(.photos-filtered) {\n    padding-top: 52px;\n}\n\n.photo-grid-item {\n    border-radius: 8px;\n    padding: 6px;\n}\n\n.photo-grid-item:hover {\n    background-color: alpha(@text_color, 0.08);\n}\n\n.photo-grid-item:selected {\n    background-color: alpha(@accent_color, 0.3);\n}\n\n.photo-grid-item image {\n    border-radius: 6px;\n}\n\n.photo-month-header {\n    font-weight: bold;\n    font-size: 13px;\n    margin: 12px 8px 4px 8px;\n}\n\n.photo-viewer-overlay {\n    background-color: @surface_scrim_heavy;\n}\n\n.photo-viewer-controls {\n    background-color: alpha(black, 0.6);\n    border: 1px solid alpha(white, 0.18);\n    border-radius: 12px;\n    padding: 8px 16px;\n    color: white;\n}\n\n.photo-viewer-controls label,\n.photo-viewer-controls button,\n.photo-viewer-controls button image {\n    color: white;\n}\n\n.singularity-hover-on-content .singularity-hover-controls {\n    opacity: 1;\n}\n\n\n.photo-thumb {\n    border-radius: 6px;\n}\n\n/* Viewer rotation helpers */\n.rotate-90 {\n    transform: rotate(90deg);\n}\n\n.rotate-180 {\n    transform: rotate(180deg);\n}\n\n.rotate-270 {\n    transform: rotate(270deg);\n}\n" }
 
 fn PhotosAppViewId(viewValue String) i64 {
     const colon = cells.IndexOfChar(viewValue, 58, 0)

@@ -17,6 +17,10 @@
       <default>'library'</default>
       <summary>Current sidebar selection</summary>
     </key>
+    <key name="show-sidebar" type="b">
+      <default>true</default>
+      <summary>Show the sidebar</summary>
+    </key>
     <key name="show-filter-bar" type="b">
       <default>false</default>
       <summary>Show the library filter bar</summary>
