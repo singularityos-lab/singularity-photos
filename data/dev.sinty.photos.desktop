@@ -2,7 +2,11 @@
 Version=1.0
 Type=Application
 Name=Photos
+Name[es]=Fotos
+Name[it]=Foto
 Comment=View and manage your photos
+Comment[es]=Mira y gestiona tus fotos
+Comment[it]=Guarda e gestisci le tue foto
 Exec=singularity-photos %f
 Icon=dev.sinty.photos
 Terminal=false
@@ -14,8 +18,12 @@ Actions=favorites;import;
 
 [Desktop Action favorites]
 Name=Favorites
+Name[es]=Favoritas
+Name[it]=Preferite
 Exec=singularity-photos --favorites
 
 [Desktop Action import]
 Name=Import Photos
+Name[es]=Importar fotos
+Name[it]=Importa foto
 Exec=singularity-photos --import

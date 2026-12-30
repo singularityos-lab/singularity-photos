@@ -2,6 +2,7 @@ package photoswidget
 
 import sinty
 import sinty.collections as col
+import sinty.i18n as i18n
 import sit
 import sit.gio as gio
 import std.concurrent
@@ -17,7 +18,7 @@ fn NewFavoritesProvider() sinty.OverviewWidgetProvider {
     sizes.Push(sinty.NewWidgetSize(4, 2))
     sizes.Push(sinty.NewWidgetSize(4, 4))
     sizes.Push(sinty.NewWidgetSize(6, 4))
-    sinty.NewOverviewWidgetProvider("photos.favorites", "dev.sinty.photos", "Photos", "image-x-generic-symbolic", sizes,
+    sinty.NewOverviewWidgetProvider("photos.favorites", "dev.sinty.photos", i18n.TrIn("singularity-photos", "Photos"), "image-x-generic-symbolic", sizes,
         fn(instance String, size sinty.WidgetSize, $config Option<sinty.Variant>) sit.WidgetRef {
             discard instance
             discard config
@@ -226,7 +227,7 @@ fn newFavoritesInstance(size sinty.WidgetSize) sit.WidgetRef {
     const box = sit.NewBox(.Vertical, 4)
     box.AddCssClass("overview-photos")
     box.SetOverflow(.Hidden)
-    const empty = sit.NewLabel("No favorite photos yet -\nright-click a photo to mark it.")
+    const empty = sit.NewLabel(i18n.TrIn("singularity-photos", "No favorite photos yet.\nRight-click a photo to mark it."))
     empty.AddCssClass("dim-label")
     empty.SetJustify(.Center)
     empty.SetHalign(.Center)

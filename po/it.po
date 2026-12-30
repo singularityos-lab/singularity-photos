@@ -1,0 +1,3951 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-photos\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid " (Retouched)"
+msgstr " (Ritoccata)"
+
+#, c-format
+msgid "%d Photo Selected"
+msgid_plural "%d Photos Selected"
+msgstr[0] "%d foto selezionata"
+msgstr[1] "%d foto selezionate"
+
+#, c-format
+msgid "%d Photos"
+msgstr "%d foto"
+
+#, c-format
+msgid "%d Star"
+msgid_plural "%d Stars"
+msgstr[0] "%d stella"
+msgstr[1] "%d stelle"
+
+#, c-format
+msgid "%d already imported"
+msgid_plural "%d already imported"
+msgstr[0] "%d già importata"
+msgstr[1] "%d già importate"
+
+#, c-format
+msgid "%d duplicate skipped"
+msgid_plural "%d duplicates skipped"
+msgstr[0] "%d duplicato saltato"
+msgstr[1] "%d duplicati saltati"
+
+#, c-format
+msgid "%d exported, %d failed. %s"
+msgstr "%d esportate, %d non riuscite. %s"
+
+#, c-format
+msgid "%d failed"
+msgid_plural "%d failed"
+msgstr[0] "%d non riuscita"
+msgstr[1] "%d non riuscite"
+
+#, c-format
+msgid "%d fills ready"
+msgstr "%d riempimenti pronti"
+
+#, c-format
+msgid "%d new, %d changed since the last publish, %d already published"
+msgstr "%d nuove, %d cambiate dall'ultima pubblicazione, %d già pubblicate"
+
+#, c-format
+msgid "%d of %d photo selected"
+msgid_plural "%d of %d photos selected"
+msgstr[0] "%d di %d foto selezionata"
+msgstr[1] "%d di %d foto selezionate"
+
+#, c-format
+msgid "%d of %d photos scanned"
+msgstr "%d di %d foto analizzate"
+
+#, c-format
+msgid "%d person"
+msgid_plural "%d people"
+msgstr[0] "%d persona"
+msgstr[1] "%d persone"
+
+#, c-format
+msgid "%d photo"
+msgid_plural "%d photos"
+msgstr[0] "%d foto"
+msgstr[1] "%d foto"
+
+#, c-format
+msgid "%d photo captured, last %s"
+msgid_plural "%d photos captured, last %s"
+msgstr[0] "%d foto scattata, ultima %s"
+msgstr[1] "%d foto scattate, ultima %s"
+
+#, c-format
+msgid "%d photo imported"
+msgid_plural "%d photos imported"
+msgstr[0] "%d foto importata"
+msgstr[1] "%d foto importate"
+
+#, c-format
+msgid "%d photo matches"
+msgid_plural "%d photos match"
+msgstr[0] "%d foto corrisponde"
+msgstr[1] "%d foto corrispondono"
+
+#, c-format
+msgid "%d photo tagged"
+msgid_plural "%d photos tagged"
+msgstr[0] "%d foto posizionata"
+msgstr[1] "%d foto posizionate"
+
+#, c-format
+msgid "%d photo taken here"
+msgid_plural "%d photos taken here"
+msgstr[0] "%d foto scattata qui"
+msgstr[1] "%d foto scattate qui"
+
+#, c-format
+msgid "%d photos with a location, %d without. Drag photos from the library onto the map to place them."
+msgstr "%d foto con una posizione, %d senza. Trascina le foto dalla libreria sulla mappa per posizionarle."
+
+#, c-format
+msgid "%d published, %d replaced, %d failed. %s"
+msgstr "%d pubblicate, %d sostituite, %d non riuscite. %s"
+
+#, c-format
+msgid "%d selected photo"
+msgid_plural "%d selected photos"
+msgstr[0] "%d foto selezionata"
+msgstr[1] "%d foto selezionate"
+
+#, c-format
+msgid "%d sent, %d received, %d conflicts kept as copies"
+msgstr "%d inviate, %d ricevute, %d conflitti conservati come copie"
+
+#, c-format
+msgid "%d skipped"
+msgstr "%d saltate"
+
+#, c-format
+msgid "%d star (%d)"
+msgid_plural "%d stars (%d)"
+msgstr[0] "%d stella (%d)"
+msgstr[1] "%d stelle (%d)"
+
+#, c-format
+msgid "%d-bit"
+msgstr "%d bit"
+
+#, c-format
+msgid "%s (Edited %d)"
+msgstr "%s (Modificata %d)"
+
+#, c-format
+msgid "%s (Edited)"
+msgstr "%s (modificato)"
+
+#, c-format
+msgid "%s (Retouched %d)"
+msgstr "%s (Ritoccata %d)"
+
+#, c-format
+msgid "%s (Retouched)"
+msgstr "%s (Ritoccata)"
+
+#, c-format
+msgid "%s (Trimmed %d)"
+msgstr "%s (Accorciato %d)"
+
+#, c-format
+msgid "%s (Trimmed)"
+msgstr "%s (tagliata)"
+
+#, c-format
+msgid "%s Copy"
+msgstr "%s copia"
+
+#, c-format
+msgid "%s Gray"
+msgstr "%s grigio"
+
+#, c-format
+msgid "%s added to the library"
+msgstr "%s aggiunta alla libreria"
+
+#, c-format
+msgid "%s already exists"
+msgstr "%s esiste già"
+
+#, c-format
+msgid "%s already exists on the server"
+msgstr "%s esiste già sul server"
+
+#, c-format
+msgid "%s applied to %d photo"
+msgid_plural "%s applied to %d photos"
+msgstr[0] "%s applicata a %d foto"
+msgstr[1] "%s applicata a %d foto"
+
+#, c-format
+msgid "%s cannot replace a photo that is already there"
+msgstr "%s non può sostituire una foto già presente"
+
+#, c-format
+msgid "%s failed with HTTP %u"
+msgstr "%s non è riuscito con HTTP %u"
+
+#, c-format
+msgid "%s is empty"
+msgstr "%s è vuota"
+
+#, c-format
+msgid "%s is not available on this system yet"
+msgstr "%s non è ancora disponibile su questo sistema"
+
+#, c-format
+msgid "%s needs you to sign in again in Settings before its photos can be shown."
+msgstr "%s richiede un nuovo accesso in Impostazioni prima di mostrare le foto."
+
+#, c-format
+msgid "%s saved as %s"
+msgstr "%s salvata come %s"
+
+#, c-format
+msgid "%s to %s"
+msgstr "Da %s a %s"
+
+#, c-format
+msgid "%s, sign in again in Settings"
+msgstr "%s, accedi di nuovo in Impostazioni"
+
+msgid "32-bit float"
+msgstr "32 bit in virgola mobile"
+
+msgid "A Folder"
+msgstr "Una cartella"
+
+msgid "A WebDAV Server"
+msgstr "Un server WebDAV"
+
+msgid "A document needs at least one layer"
+msgstr "Un documento deve avere almeno un livello"
+
+msgid "A4 Portrait"
+msgstr "A4 verticale"
+
+msgid "AVIF for the Web"
+msgstr "AVIF per il web"
+
+msgid "Absolute"
+msgstr "Assoluto"
+
+msgid "Account removed or without photos."
+msgstr "Account rimosso o senza foto."
+
+msgid "Actions"
+msgstr "Azioni"
+
+msgid "Actual Size (Ctrl+1)"
+msgstr "Dimensioni reali (Ctrl+1)"
+
+msgid "Add"
+msgstr "Aggiungi"
+
+msgid "Add Folder to Library"
+msgstr "Aggiungi cartella alla libreria"
+
+msgid "Add Folder to Library…"
+msgstr "Aggiungi cartella alla libreria…"
+
+msgid "Add Layer Mask"
+msgstr "Aggiungi maschera di livello"
+
+msgid "Add Mask"
+msgstr "Aggiungi maschera"
+
+msgid "Add Name"
+msgstr "Aggiungi nome"
+
+msgid "Add Rule"
+msgstr "Aggiungi regola"
+
+msgid "Add Selected Photos"
+msgstr "Aggiungi foto selezionate"
+
+msgid "Add Watermark"
+msgstr "Aggiungi filigrana"
+
+msgid "Add from Google Photos"
+msgstr "Aggiungi da Google Foto"
+
+msgid "Add from Google Photos…"
+msgstr "Aggiungi da Google Foto…"
+
+msgid "Add in Place"
+msgstr "Aggiungi senza copiare"
+
+msgid "Add keywords, separated by commas"
+msgstr "Aggiungi parole chiave, separate da virgole"
+
+msgid "Add to Collection"
+msgstr "Aggiungi a raccolta"
+
+msgid "Add to Favorites"
+msgstr "Aggiungi ai preferiti"
+
+msgid "Add to Mask"
+msgstr "Aggiungi alla maschera"
+
+msgid "Added"
+msgstr "Aggiunto"
+
+#, c-format
+msgid "Added %d photo from Google Photos"
+msgid_plural "Added %d photos from Google Photos"
+msgstr[0] "Aggiunta %d foto da Google Foto"
+msgstr[1] "Aggiunte %d foto da Google Foto"
+
+#, c-format
+msgid "Added to %s"
+msgstr "Aggiunto a %s"
+
+msgid "Adjust"
+msgstr "Regola"
+
+msgid "Adjustment"
+msgstr "Regolazione"
+
+msgid "Adjustments"
+msgstr "Regolazioni"
+
+msgid "After"
+msgstr "Dopo"
+
+msgid "Aligning"
+msgstr "Allineamento"
+
+msgid "Alignment"
+msgstr "Allineamento"
+
+msgid "All"
+msgstr "Tutti"
+
+msgid "All Cameras"
+msgstr "Tutte le fotocamere"
+
+msgid "All Dates"
+msgstr "Tutte le date"
+
+msgid "All Except Camera and Location"
+msgstr "Tutto tranne fotocamera e posizione"
+
+msgid "All Keywords"
+msgstr "Tutte le parole chiave"
+
+msgid "All Kinds"
+msgstr "Tutti i tipi"
+
+msgid "All Lenses"
+msgstr "Tutti gli obiettivi"
+
+msgid "All Metadata"
+msgstr "Tutti i metadati"
+
+msgid "All Rules"
+msgstr "Tutte le regole"
+
+msgid "Allow Access to Google Photos"
+msgstr "Consenti l'accesso a Google Foto"
+
+msgid "Amount"
+msgstr "Intensità"
+
+msgid "Amount (%)"
+msgstr "Intensità (%)"
+
+msgid "Angle"
+msgstr "Angolo"
+
+msgid "Any Flag"
+msgstr "Qualsiasi contrassegno"
+
+msgid "Any Rating"
+msgstr "Qualsiasi valutazione"
+
+msgid "Any Rule"
+msgstr "Qualsiasi regola"
+
+msgid "Any Text"
+msgstr "Qualsiasi testo"
+
+msgid "Apply"
+msgstr "Applica"
+
+msgid "Apply During Import"
+msgstr "Applica durante l'importazione"
+
+msgid "Apply Expand or Contract"
+msgstr "Applica espansione o contrazione"
+
+msgid "Apply Liquify"
+msgstr "Applica fluidifica"
+
+msgid "Apply Preset"
+msgstr "Applica preimpostazione"
+
+msgid "Apply Transform (Enter)"
+msgstr "Applica trasformazione (Invio)"
+
+msgid "Aqua"
+msgstr "Acqua"
+
+msgid "Archive TIFF"
+msgstr "TIFF per archivio"
+
+msgid "As Shot"
+msgstr "Come scattata"
+
+msgid "Ascending Order"
+msgstr "Ordine crescente"
+
+msgid "Aspect"
+msgstr "Aspetto"
+
+msgid "Aspect Ratio"
+msgstr "Proporzioni"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Auto"
+msgstr "Automatico"
+
+msgid "Auto Enhance"
+msgstr "Migliora automaticamente"
+
+msgid "Automatic"
+msgstr "Automatico"
+
+msgid "Back to Library (Esc)"
+msgstr "Torna alla libreria (Esc)"
+
+msgid "Back to Photos"
+msgstr "Torna alle foto"
+
+msgid "Background"
+msgstr "Sfondo"
+
+msgid "Background Music"
+msgstr "Musica di sottofondo"
+
+msgid "Balance"
+msgstr "Equilibrio"
+
+msgid "Before"
+msgstr "Prima"
+
+msgid "Bit Depth"
+msgstr "Profondità di bit"
+
+msgid "Black"
+msgstr "Nero"
+
+msgid "Black and White"
+msgstr "Bianco e nero"
+
+msgid "Blacks"
+msgstr "Neri"
+
+msgid "Blend Mode"
+msgstr "Metodo di fusione"
+
+msgid "Blend with Layers Below"
+msgstr "Fondi con i livelli sotto"
+
+msgid "Blending"
+msgstr "Fusione"
+
+msgid "Bloat"
+msgstr "Gonfia"
+
+msgid "Blue"
+msgstr "Blu"
+
+msgid "Blue Primary Hue"
+msgstr "Tonalità del blu primario"
+
+msgid "Blue Primary Saturation"
+msgstr "Saturazione del blu primario"
+
+msgid "Blue and Yellow Fringe"
+msgstr "Frangia blu e gialla"
+
+msgid "Blues"
+msgstr "Blu"
+
+msgid "Book"
+msgstr "Libro"
+
+msgid "Border"
+msgstr "Bordo"
+
+msgid "Bottom"
+msgstr "In basso"
+
+msgid "Bottom Left"
+msgstr "In basso a sinistra"
+
+msgid "Bottom Right"
+msgstr "In basso a destra"
+
+msgid "Brightness"
+msgstr "Luminosità"
+
+msgid "Brightness/Contrast"
+msgstr "Luminosità/Contrasto"
+
+msgid "Browse Library"
+msgstr "Sfoglia libreria"
+
+msgid "Brush"
+msgstr "Pennello"
+
+msgid "Brush (B)"
+msgstr "Pennello (B)"
+
+msgid "Brush Size"
+msgstr "Dimensione del pennello"
+
+msgid "Brush and Mask (B)"
+msgstr "Pennello e maschera (B)"
+
+msgid "By Date"
+msgstr "Per data"
+
+msgid "By Month"
+msgstr "Per mese"
+
+msgid "Calibration"
+msgstr "Calibrazione"
+
+msgid "Camera"
+msgstr "Fotocamera"
+
+msgid "Camera Clock"
+msgstr "Orologio della fotocamera"
+
+msgid "Camera Matrix"
+msgstr "Matrice della fotocamera"
+
+msgid "Camera Profile"
+msgstr "Profilo della fotocamera"
+
+msgid "Camera Roll"
+msgstr "Rullino"
+
+msgid "Can't Load Photos"
+msgstr "Impossibile caricare le foto"
+
+msgid "Can't Reach the Server"
+msgstr "Impossibile raggiungere il server"
+
+#, c-format
+msgid "Can't download %s: %s"
+msgstr "Impossibile scaricare %s: %s"
+
+#, c-format
+msgid "Can't export the video: %s"
+msgstr "Impossibile esportare il video: %s"
+
+#, c-format
+msgid "Can't list the backups: %s"
+msgstr "Impossibile elencare i backup: %s"
+
+#, c-format
+msgid "Can't open the book: %s"
+msgstr "Impossibile aprire il libro: %s"
+
+#, c-format
+msgid "Can't reach %s: %s"
+msgstr "Impossibile raggiungere %s: %s"
+
+msgid "Can't read this HEIF file"
+msgstr "Impossibile leggere questo file HEIF"
+
+msgid "Can't read this JPEG XL file"
+msgstr "Impossibile leggere questo file JPEG XL"
+
+#, c-format
+msgid "Can't restore the catalog: %s"
+msgstr "Impossibile ripristinare il catalogo: %s"
+
+#, c-format
+msgid "Can't save %s: %s"
+msgstr "Impossibile salvare %s: %s"
+
+#, c-format
+msgid "Can't save the book: %s"
+msgstr "Impossibile salvare il libro: %s"
+
+#, c-format
+msgid "Can't save the preset: %s"
+msgstr "Impossibile salvare la preimpostazione: %s"
+
+#, c-format
+msgid "Can't save: %s"
+msgstr "Impossibile salvare: %s"
+
+#, c-format
+msgid "Can't trim the video: %s"
+msgstr "Impossibile accorciare il video: %s"
+
+#, c-format
+msgid "Can't upload to %s: %s"
+msgstr "Impossibile caricare su %s: %s"
+
+msgid "Can't write the file"
+msgstr "Impossibile scrivere il file"
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Cancelled"
+msgstr "Annullato"
+
+#, c-format
+msgid "Cannot decode this RAW file: %s"
+msgstr "Impossibile decodificare questo file RAW: %s"
+
+msgid "Cannot open the Lightroom catalog"
+msgstr "Impossibile aprire il catalogo Lightroom"
+
+#, c-format
+msgid "Cannot read the proof profile: %s"
+msgstr "Impossibile leggere il profilo di prova: %s"
+
+#, c-format
+msgid "Cannot read the track: %s"
+msgstr "Impossibile leggere la traccia: %s"
+
+#, c-format
+msgid "Cannot save the preset: %s"
+msgstr "Impossibile salvare la preimpostazione: %s"
+
+#, c-format
+msgid "Cannot use this look table: %s"
+msgstr "Impossibile usare questa tabella colori: %s"
+
+#, c-format
+msgid "Cannot use this profile: %s"
+msgstr "Impossibile usare questo profilo: %s"
+
+#, c-format
+msgid "Cannot write %s"
+msgstr "Impossibile scrivere %s"
+
+msgid "Cannot write the TIFF file"
+msgstr "Impossibile scrivere il file TIFF"
+
+msgid "Caption"
+msgstr "Didascalia"
+
+msgid "Caption and Credits"
+msgstr "Didascalia e crediti"
+
+msgid "Captions"
+msgstr "Didascalie"
+
+msgid "Capture Date"
+msgstr "Data dello scatto"
+
+msgid "Capture Time"
+msgstr "Ora dello scatto"
+
+msgid "Captured"
+msgstr "Scattata"
+
+#, c-format
+msgid "Card or Camera: %s"
+msgstr "Scheda o fotocamera: %s"
+
+msgid "Catalog Backup"
+msgstr "Backup del catalogo"
+
+#, c-format
+msgid "Catalog restored from %s. Restart Photos to use it."
+msgstr "Catalogo ripristinato da %s. Riavvia Foto per usarlo."
+
+#, c-format
+msgid "Catalog: %s"
+msgstr "Catalogo: %s"
+
+msgid "Center"
+msgstr "Centro"
+
+msgid "Changes apply to every selected photo"
+msgstr "Le modifiche si applicano a tutte le foto selezionate"
+
+msgid "Change…"
+msgstr "Cambia…"
+
+msgid "Channel"
+msgstr "Canale"
+
+msgid "Channel Mixer"
+msgstr "Miscelatore canali"
+
+msgid "Check All"
+msgstr "Seleziona tutto"
+
+msgid "Check None"
+msgstr "Deseleziona tutto"
+
+msgid "Check the connection and try again."
+msgstr "Controlla la connessione e riprova."
+
+msgid "Choose Detail Area"
+msgstr "Scegli area di dettaglio"
+
+msgid "Choose Folder…"
+msgstr "Scegli cartella…"
+
+msgid "Choose Music"
+msgstr "Scegli musica"
+
+msgid "Choose a Color Profile"
+msgstr "Scegli un profilo colore"
+
+msgid "Choose a GPX Track"
+msgstr "Scegli una traccia GPX"
+
+msgid "Choose a Look Table"
+msgstr "Scegli una tabella colori"
+
+msgid "Choose a New Name"
+msgstr "Scegli un nuovo nome"
+
+msgid "Choose a Watermark Image"
+msgstr "Scegli un'immagine per la filigrana"
+
+msgid "Choose an ICC profile"
+msgstr "Scegli un profilo ICC"
+
+msgid "Choose in Your Browser"
+msgstr "Scegli nel browser"
+
+msgid "Choose photos from your Google Photos library, or upload some from this computer"
+msgstr "Scegli foto dalla tua libreria di Google Foto, o caricane da questo computer"
+
+msgid "Choose photos to import"
+msgstr "Scegli le foto da importare"
+
+msgid "Choose…"
+msgstr "Scegli…"
+
+msgid "Chosen Folder"
+msgstr "Cartella scelta"
+
+msgid "Chromatic Aberration"
+msgstr "Aberrazione cromatica"
+
+msgid "City"
+msgstr "Città"
+
+msgid "Clarity"
+msgstr "Chiarezza"
+
+msgid "Classic"
+msgstr "Classico"
+
+msgid "Clean"
+msgstr "Pulito"
+
+msgid "Clear"
+msgstr "Cancella"
+
+msgid "Clear All Filters"
+msgstr "Cancella tutti i filtri"
+
+msgid "Clear Search and Filters"
+msgstr "Cancella ricerca e filtri"
+
+msgid "Click a blemish to remove it, or drag to set its size. Drag the dashed circle to choose where the texture comes from."
+msgstr "Fai clic su un'imperfezione per rimuoverla, o trascina per definirne la dimensione. Trascina il cerchio tratteggiato per scegliere da dove prendere la trama."
+
+msgid "Click a color in the photo"
+msgstr "Fai clic su un colore nella foto"
+
+msgid "Click a keyword of the set to add it."
+msgstr "Fai clic su una parola chiave del gruppo per aggiungerla."
+
+msgid "Click a neutral gray or white area"
+msgstr "Fai clic su un'area grigia o bianca neutra"
+
+msgid "Click a photo to focus it, rate or flag it, remove the ones you do not want"
+msgstr "Fai clic su una foto per vederla da vicino, valutala o contrassegnala, togli quelle che non vuoi"
+
+msgid "Click on the photo to add a caption"
+msgstr "Fai clic sulla foto per aggiungere una didascalia"
+
+msgid "Click the area to inspect at 100%"
+msgstr "Fai clic sull'area da vedere al 100%"
+
+msgid "Click the color to select"
+msgstr "Fai clic sul colore da selezionare"
+
+msgid "Clip to Layer Below"
+msgstr "Ritaglia sul livello sotto"
+
+msgid "Clone"
+msgstr "Clona"
+
+msgid "Clone Stamp (S)"
+msgstr "Timbro clone (S)"
+
+msgid "Close"
+msgstr "Chiudi"
+
+msgid "Close (Esc)"
+msgstr "Chiudi (Esc)"
+
+msgid "Close Polygon (Enter)"
+msgstr "Chiudi poligono (Invio)"
+
+msgid "Close Window"
+msgstr "Chiudi finestra"
+
+msgid "Close the comparison before moving Photos"
+msgstr "Chiudi il confronto prima di spostare Foto"
+
+msgid "Cloudy"
+msgstr "Nuvoloso"
+
+msgid "Collapse"
+msgstr "Comprimi"
+
+msgid "Collapse Stack"
+msgstr "Comprimi pila"
+
+msgid "Collection"
+msgstr "Raccolta"
+
+msgid "Collections"
+msgstr "Raccolte"
+
+msgid "Color"
+msgstr "Colore"
+
+msgid "Color Detail"
+msgstr "Dettaglio del colore"
+
+msgid "Color Grading"
+msgstr "Gradazione colore"
+
+msgid "Color Label"
+msgstr "Etichetta colore"
+
+msgid "Color Mixer"
+msgstr "Miscelatore colori"
+
+msgid "Color Noise"
+msgstr "Rumore cromatico"
+
+msgid "Color Overlay"
+msgstr "Sovrapposizione colore"
+
+msgid "Color Range"
+msgstr "Intervallo di colore"
+
+msgid "Color Smoothness"
+msgstr "Uniformità del colore"
+
+msgid "Color Space"
+msgstr "Spazio colore"
+
+msgid "Colorize"
+msgstr "Colora"
+
+msgid "Columns"
+msgstr "Colonne"
+
+msgid "Combine Selected Part"
+msgstr "Combina parte selezionata"
+
+msgid "Compare"
+msgstr "Confronta"
+
+msgid "Compare with Original (\\)"
+msgstr "Confronta con l'originale (\\)"
+
+msgid "Condition"
+msgstr "Condizione"
+
+msgid "Confirm the faces that are this person, move the others to the right person or mark them as not this person. Confirmed faces guide the next grouping."
+msgstr "Conferma i volti di questa persona, sposta gli altri alla persona giusta o segnali come non suoi. I volti confermati guidano il prossimo raggruppamento."
+
+msgid "Confirmed"
+msgstr "Confermato"
+
+msgid "Connect a camera with a USB cable, switch it on and set it to PC or PTP mode"
+msgstr "Collega una fotocamera con un cavo USB, accendila e impostala in modalità PC o PTP"
+
+msgid "Constant"
+msgstr "Costante"
+
+msgid "Contact Sheet"
+msgstr "Provini a contatto"
+
+msgid "Content"
+msgstr "Contenuto"
+
+msgid "Content-Aware Fill"
+msgstr "Riempimento in base al contenuto"
+
+msgid "Contiguous"
+msgstr "Contigui"
+
+msgid "Contrast"
+msgstr "Contrasto"
+
+msgid "Cool"
+msgstr "Freddo"
+
+msgid "Copy"
+msgstr "Copia"
+
+#, c-format
+msgid "Copy %d"
+msgstr "Copia %d"
+
+msgid "Copy Edit Settings"
+msgstr "Copia impostazioni di modifica"
+
+msgid "Copy Edit Settings…"
+msgstr "Copia impostazioni di modifica…"
+
+msgid "Copy Settings"
+msgstr "Copia impostazioni"
+
+msgid "Copy Settings…"
+msgstr "Copia impostazioni…"
+
+msgid "Copy photos that are missing on either side"
+msgstr "Copia le foto che mancano da una delle due parti"
+
+msgid "Copy pictures from anywhere into your library"
+msgstr "Copia nella libreria immagini da qualsiasi posto"
+
+msgid "Copy the shots that are not in Photos yet"
+msgstr "Copia gli scatti che non sono ancora in Foto"
+
+msgid "Copy to Clipboard"
+msgstr "Copia negli appunti"
+
+msgid "Copy to Exported Photos"
+msgstr "Copia in Foto esportate"
+
+msgid "Copying photos from the camera…"
+msgstr "Copia delle foto dalla fotocamera…"
+
+msgid "Copyright"
+msgstr "Copyright"
+
+msgid "Copyright Only"
+msgstr "Solo copyright"
+
+msgid "Corrupt compressed DNG tile"
+msgstr "Riquadro DNG compresso danneggiato"
+
+msgid "Couldn't open the video"
+msgstr "Impossibile aprire il video"
+
+msgid "Couldn't write the PDF"
+msgstr "Impossibile scrivere il PDF"
+
+msgid "Couldn't write the video"
+msgstr "Impossibile scrivere il video"
+
+msgid "Country"
+msgstr "Paese"
+
+msgid "Cover Title"
+msgstr "Titolo di copertina"
+
+msgid "Create"
+msgstr "Crea"
+
+msgid "Create Presentation"
+msgstr "Crea presentazione"
+
+msgid "Create Smart Collection"
+msgstr "Crea raccolta dinamica"
+
+msgid "Create Virtual Copy"
+msgstr "Crea copia virtuale"
+
+msgid "Create a Snapshot"
+msgstr "Crea un'istantanea"
+
+msgid "Creator"
+msgstr "Autore"
+
+msgid "Crop"
+msgstr "Ritaglia"
+
+msgid "Crop and Orientation"
+msgstr "Ritaglio e orientamento"
+
+msgid "Crossfade"
+msgstr "Dissolvenza"
+
+msgid "Ctrl+click to set the clone source"
+msgstr "Ctrl+clic per impostare l'origine del clone"
+
+msgid "Ctrl+click to set the source, then paint"
+msgstr "Ctrl+clic per impostare l'origine, poi dipingi"
+
+msgid "Cube Look Tables"
+msgstr "Tabelle colori Cube"
+
+msgid "Curves"
+msgstr "Curve"
+
+msgid "Custom"
+msgstr "Personalizzato"
+
+msgid "Custom Profile"
+msgstr "Profilo personalizzato"
+
+msgid "Cut Layer"
+msgstr "Taglia livello"
+
+msgid "Cyan"
+msgstr "Ciano"
+
+msgid "Cyans"
+msgstr "Ciano"
+
+msgid "Darks"
+msgstr "Scuri"
+
+msgid "Date"
+msgstr "Data"
+
+msgid "Daylight"
+msgstr "Luce diurna"
+
+msgid "Defringe"
+msgstr "Rimuovi frange"
+
+msgid "Dehaze"
+msgstr "Rimuovi foschia"
+
+msgid "Delete"
+msgstr "Elimina"
+
+msgid "Delete Collection?"
+msgstr "Eliminare la raccolta?"
+
+msgid "Delete Keyword?"
+msgstr "Eliminare la parola chiave?"
+
+msgid "Delete Layer"
+msgstr "Elimina livello"
+
+msgid "Delete Mask"
+msgstr "Elimina maschera"
+
+msgid "Delete Pixels"
+msgstr "Elimina pixel"
+
+msgid "Delete Preset"
+msgstr "Elimina preimpostazione"
+
+msgid "Delete Spot"
+msgstr "Elimina macchia"
+
+msgid "Deleted photos stay here until you remove them for good"
+msgstr "Le foto eliminate restano qui finché non le rimuovi per sempre"
+
+msgid "Depth Range"
+msgstr "Intervallo di profondità"
+
+msgid "Description"
+msgstr "Descrizione"
+
+msgid "Deselect"
+msgstr "Deseleziona"
+
+msgid "Deselect (Ctrl+D)"
+msgstr "Deseleziona (Ctrl+D)"
+
+msgid "Destination"
+msgstr "Destinazione"
+
+msgid "Detail"
+msgstr "Dettaglio"
+
+msgid "Detail at 100%"
+msgstr "Dettaglio al 100%"
+
+msgid "Develop"
+msgstr "Sviluppo"
+
+msgid "Develop Preset"
+msgstr "Preimpostazione di sviluppo"
+
+msgid "Develop preset deleted"
+msgstr "Preimpostazione di sviluppo eliminata"
+
+msgid "Difference between the camera clock and UTC"
+msgstr "Differenza tra l'orologio della fotocamera e UTC"
+
+msgid "Distortion Amount"
+msgstr "Intensità della distorsione"
+
+msgid "Do Not Enlarge"
+msgstr "Non ingrandire"
+
+msgid "Done"
+msgstr "Fatto"
+
+msgid "Double-click the name to reset"
+msgstr "Doppio clic sul nome per azzerare"
+
+msgid "Download map tiles when needed"
+msgstr "Scarica i riquadri della mappa quando servono"
+
+msgid "Drag on the photo from where the effect is full to where it fades out."
+msgstr "Trascina sulla foto da dove l'effetto è pieno a dove svanisce."
+
+msgid "Drag on the photo to draw an ellipse. Drag its handles to move and resize it."
+msgstr "Trascina sulla foto per disegnare un'ellisse. Trascina le maniglie per spostarla e ridimensionarla."
+
+msgid "Drag to move the selected layer; Space or the middle button pans"
+msgstr "Trascina per spostare il livello selezionato; Spazio o il tasto centrale spostano la vista"
+
+msgid "Dramatic"
+msgstr "Drammatico"
+
+msgid "Draw"
+msgstr "Disegna"
+
+msgid "Draw up to four lines along edges that should be straight"
+msgstr "Traccia fino a quattro linee lungo bordi che dovrebbero essere dritti"
+
+msgid "Drop Shadow"
+msgstr "Ombra esterna"
+
+msgid "Duplicate Layer"
+msgstr "Duplica livello"
+
+msgid "Duplicate Layer (Ctrl+J)"
+msgstr "Duplica livello (Ctrl+J)"
+
+msgid "Each fill is rebuilt from different parts of the photo. No data leaves this device."
+msgstr "Ogni riempimento è ricostruito da parti diverse della foto. Nessun dato lascia questo dispositivo."
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "Edit (Ctrl+E)"
+msgstr "Modifica (Ctrl+E)"
+
+msgid "Edit Rules…"
+msgstr "Modifica regole…"
+
+msgid "Edit Smart Collection"
+msgstr "Modifica raccolta dinamica"
+
+msgid "Edit Text"
+msgstr "Modifica testo"
+
+msgid "Edit in Draw"
+msgstr "Modifica in Draw"
+
+msgid "Edit settings copied"
+msgstr "Impostazioni di modifica copiate"
+
+msgid "Edited"
+msgstr "Modificate"
+
+msgid "Edited in Photos"
+msgstr "Modificata in Foto"
+
+msgid "Edited or Not"
+msgstr "Modificate o no"
+
+msgid "Edits"
+msgstr "Modifiche"
+
+msgid "Edits and Metadata"
+msgstr "Modifiche e metadati"
+
+msgid "Edits saved. Use Revert to Original in Edit to undo them."
+msgstr "Modifiche salvate. Usa Torna all'originale in Modifica per annullarle."
+
+msgid "Edits travel as sidecar files; your folders stay the source of truth"
+msgstr "Le modifiche viaggiano come file affiancati; le tue cartelle restano il riferimento"
+
+msgid "Effect"
+msgstr "Effetto"
+
+msgid "Effects"
+msgstr "Effetti"
+
+msgid "Eight Wallets"
+msgstr "Otto da portafoglio"
+
+msgid "Ellipse"
+msgstr "Ellisse"
+
+msgid "Ellipse Selection"
+msgstr "Selezione ellittica"
+
+msgid "Email"
+msgstr "Email"
+
+msgid "Embedded Photo"
+msgstr "Foto incorporata"
+
+msgid "Embedded Profile"
+msgstr "Profilo incorporato"
+
+msgid "End"
+msgstr "Fine"
+
+msgid "Enter the address of the WebDAV server"
+msgstr "Inserisci l'indirizzo del server WebDAV"
+
+msgid "Erase"
+msgstr "Cancella"
+
+msgid "Eraser (E)"
+msgstr "Gomma (E)"
+
+msgid "Every change you make is listed here."
+msgstr "Qui sono elencate tutte le modifiche che fai."
+
+msgid "Every photo has already been scanned"
+msgstr "Tutte le foto sono già state analizzate"
+
+msgid "Every photo on the camera is already in Photos"
+msgstr "Tutte le foto della fotocamera sono già in Foto"
+
+msgid "Example"
+msgstr "Esempio"
+
+msgid "Existing Files"
+msgstr "File esistenti"
+
+msgid "Expand"
+msgstr "Espandi"
+
+msgid "Expand Stack"
+msgstr "Espandi pila"
+
+msgid "Expand or Collapse Stack"
+msgstr "Espandi o comprimi pila"
+
+msgid "Expand or Contract"
+msgstr "Espandi o contrai"
+
+msgid "Export"
+msgstr "Esporta"
+
+#, c-format
+msgid "Export %d Photos"
+msgstr "Esporta %d foto"
+
+msgid "Export Flattened Copy"
+msgstr "Esporta copia unita"
+
+msgid "Export Photo"
+msgstr "Esporta foto"
+
+msgid "Export Slideshow"
+msgstr "Esporta presentazione"
+
+msgid "Export To"
+msgstr "Esporta in"
+
+msgid "Export With"
+msgstr "Esporta con"
+
+msgid "Export as Video"
+msgstr "Esporta come video"
+
+msgid "Export cancelled"
+msgstr "Esportazione annullata"
+
+#, c-format
+msgid "Export stopped after %d photos"
+msgstr "Esportazione interrotta dopo %d foto"
+
+#, c-format
+msgid "Exported %d photos"
+msgstr "%d foto esportate"
+
+msgid "Exported 1 photo"
+msgstr "1 foto esportata"
+
+msgid "Exported Photos"
+msgstr "Foto esportate"
+
+msgid "Exporting video…"
+msgstr "Esportazione del video…"
+
+msgid "Export…"
+msgstr "Esporta…"
+
+msgid "Exposure"
+msgstr "Esposizione"
+
+msgid "Extension"
+msgstr "Estensione"
+
+msgid "Eyedropper (I)"
+msgstr "Contagocce (I)"
+
+msgid "Faces are found and grouped on this computer, nothing is sent over the network"
+msgstr "I volti sono trovati e raggruppati su questo computer, nulla viene inviato in rete"
+
+msgid "Fade"
+msgstr "Sbiadito"
+
+msgid "Favorite"
+msgstr "Preferito"
+
+msgid "Favorites"
+msgstr "Preferiti"
+
+msgid "Feather"
+msgstr "Sfumatura"
+
+msgid "Feather and Refine Radius"
+msgstr "Raggio di sfumatura e rifinitura"
+
+msgid "Field"
+msgstr "Campo"
+
+msgid "File"
+msgstr "File"
+
+msgid "File Facts"
+msgstr "Dati del file"
+
+msgid "File Name"
+msgstr "Nome del file"
+
+msgid "File Names Under Photos"
+msgstr "Nomi dei file sotto le foto"
+
+msgid "File Naming"
+msgstr "Nome dei file"
+
+msgid "File Settings"
+msgstr "Impostazioni del file"
+
+msgid "File Size"
+msgstr "Dimensione del file"
+
+msgid "File Type"
+msgstr "Tipo di file"
+
+msgid "Fill"
+msgstr "Riempimento"
+
+#, c-format
+msgid "Fill %d"
+msgstr "Riempimento %d"
+
+msgid "Fill the Page"
+msgstr "Riempi la pagina"
+
+msgid "Fill with Color"
+msgstr "Riempi con colore"
+
+msgid "Fills creator, copyright and place in one step."
+msgstr "Compila autore, copyright e luogo in un solo passaggio."
+
+msgid "Filter"
+msgstr "Filtra"
+
+msgid "Filter Bar"
+msgstr "Barra dei filtri"
+
+msgid "Filters"
+msgstr "Filtri"
+
+msgid "Find"
+msgstr "Trova"
+
+msgid "Find Missing Photos"
+msgstr "Trova foto mancanti"
+
+msgid "Find People"
+msgstr "Trova persone"
+
+msgid "Find a New Source"
+msgstr "Trova un'altra origine"
+
+msgid "Finding features"
+msgstr "Ricerca dei punti in comune"
+
+msgid "Finish editing the photo before moving Photos"
+msgstr "Finisci di modificare la foto prima di spostare Foto"
+
+msgid "Finish the markup before moving Photos"
+msgstr "Finisci le annotazioni prima di spostare Foto"
+
+#, c-format
+msgid "Finish this edit first, then ask %s to invite you again."
+msgstr "Finisci prima questa modifica, poi chiedi a %s di invitarti di nuovo."
+
+msgid "Fit (Ctrl+0)"
+msgstr "Adatta (Ctrl+0)"
+
+msgid "Fit Whole Photo"
+msgstr "Adatta tutta la foto"
+
+msgid "Flag"
+msgstr "Contrassegna"
+
+msgid "Flash"
+msgstr "Flash"
+
+msgid "Flatten Image"
+msgstr "Unisci tutti i livelli"
+
+msgid "Flip"
+msgstr "Capovolgi"
+
+msgid "Flip Horizontally"
+msgstr "Capovolgi in orizzontale"
+
+msgid "Flow"
+msgstr "Flusso"
+
+msgid "Fluorescent"
+msgstr "Fluorescente"
+
+msgid "Focus Stack"
+msgstr "Unione messe a fuoco"
+
+msgid "Focus Stack…"
+msgstr "Unisci messe a fuoco…"
+
+msgid "Folder"
+msgstr "Cartella"
+
+msgid "Folder synchronized"
+msgstr "Cartella sincronizzata"
+
+#, c-format
+msgid "Folder synchronized, %d photo is missing"
+msgid_plural "Folder synchronized, %d photos are missing"
+msgstr[0] "Cartella sincronizzata, manca %d foto"
+msgstr[1] "Cartella sincronizzata, mancano %d foto"
+
+msgid "Folders"
+msgstr "Cartelle"
+
+msgid "Font"
+msgstr "Font"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Four 3.5×5 in"
+msgstr "Quattro da 3.5×5 pollici"
+
+msgid "Four Photos"
+msgstr "Quattro foto"
+
+msgid "Free"
+msgstr "Libero"
+
+msgid "Freeze"
+msgstr "Blocca"
+
+msgid "Frequency Separation"
+msgstr "Separazione di frequenza"
+
+msgid "Frequency Separation Radius"
+msgstr "Raggio della separazione di frequenza"
+
+#, c-format
+msgid "From %s"
+msgstr "Da %s"
+
+msgid "From Device"
+msgstr "Dal dispositivo"
+
+msgid "Full"
+msgstr "Completo"
+
+msgid "Full Bleed"
+msgstr "Al vivo"
+
+msgid "Full Screen (F11)"
+msgstr "Schermo intero (F11)"
+
+msgid "Full Size JPEG"
+msgstr "JPEG a dimensione piena"
+
+msgid "Fullscreen"
+msgstr "Schermo intero"
+
+msgid "GPX Tracks"
+msgstr "Tracce GPX"
+
+msgid "GStreamer is not complete on this system"
+msgstr "GStreamer non è completo su questo sistema"
+
+msgid "Gamma"
+msgstr "Gamma"
+
+msgid "Gamut Warning"
+msgstr "Avviso di gamma"
+
+msgid "Generative Fill"
+msgstr "Riempimento generativo"
+
+msgid "Geometry"
+msgstr "Geometria"
+
+#, c-format
+msgid "Getting the photos of %s"
+msgstr "Recupero delle foto di %s"
+
+msgid "Global"
+msgstr "Globale"
+
+msgid "Glossy Paper"
+msgstr "Carta lucida"
+
+msgid "Go back to the state before this step"
+msgstr "Torna allo stato prima di questo passaggio"
+
+msgid "Google Photos"
+msgstr "Google Foto"
+
+msgid "Gradient Overlay"
+msgstr "Sovrapposizione sfumatura"
+
+msgid "Grain"
+msgstr "Grana"
+
+msgid "Grain Roughness"
+msgstr "Ruvidità della grana"
+
+msgid "Grain Size"
+msgstr "Dimensione della grana"
+
+msgid "Gray"
+msgstr "Grigio"
+
+msgid "Green"
+msgstr "Verde"
+
+msgid "Green Primary Hue"
+msgstr "Tonalità del verde primario"
+
+msgid "Green Primary Saturation"
+msgstr "Saturazione del verde primario"
+
+msgid "Greens"
+msgstr "Verdi"
+
+msgid "Group"
+msgstr "Gruppo"
+
+msgid "Group into Stack"
+msgstr "Raggruppa in pila"
+
+msgid "Guided"
+msgstr "Guidato"
+
+msgid "Guided Upright"
+msgstr "Raddrizzamento guidato"
+
+msgid "HDR"
+msgstr "HDR"
+
+msgid "HDR OpenEXR"
+msgstr "OpenEXR HDR"
+
+msgid "Hardness"
+msgstr "Durezza"
+
+msgid "Has Location"
+msgstr "Ha una posizione"
+
+msgid "Has a layer mask"
+msgstr "Ha una maschera di livello"
+
+msgid "Heal"
+msgstr "Correggi"
+
+msgid "Healing Brush (J)"
+msgstr "Pennello correttivo (J)"
+
+msgid "Height"
+msgstr "Altezza"
+
+msgid "Hide"
+msgstr "Nascondi"
+
+msgid "Hide Layer"
+msgstr "Nascondi livello"
+
+msgid "High"
+msgstr "Alta"
+
+msgid "High Contrast"
+msgstr "Contrasto elevato"
+
+msgid "High Frequency"
+msgstr "Alta frequenza"
+
+msgid "High ISO Clean Up"
+msgstr "Pulizia ISO alti"
+
+msgid "Highlight Split"
+msgstr "Limite delle luci"
+
+msgid "Highlights"
+msgstr "Evidenziazioni"
+
+msgid "History"
+msgstr "Cronologia"
+
+msgid "History and Snapshots"
+msgstr "Cronologia e istantanee"
+
+msgid "Horizontal"
+msgstr "Orizzontale"
+
+msgid "Horizontal Offset"
+msgstr "Scostamento orizzontale"
+
+msgid "Hue"
+msgstr "Tonalità"
+
+msgid "Hue/Saturation"
+msgstr "Tonalità/Saturazione"
+
+msgid "ICC Profiles"
+msgstr "Profili ICC"
+
+msgid "Image"
+msgstr "Immagine"
+
+msgid "Image Files"
+msgstr "File immagine"
+
+msgid "Image Sizing"
+msgstr "Dimensioni dell'immagine"
+
+msgid "Images"
+msgstr "Immagini"
+
+msgid "Import"
+msgstr "Importa"
+
+#, c-format
+msgid "Import %d Photo"
+msgid_plural "Import %d Photos"
+msgstr[0] "Importa %d foto"
+msgstr[1] "Importa %d foto"
+
+msgid "Import As"
+msgstr "Importa come"
+
+msgid "Import From"
+msgstr "Importa da"
+
+msgid "Import Into"
+msgstr "Importa in"
+
+msgid "Import Photos"
+msgstr "Importa foto"
+
+msgid "Import Photos…"
+msgstr "Importa foto…"
+
+msgid "Import Presets"
+msgstr "Importa preimpostazioni"
+
+msgid "Import Shots Taken on the Camera"
+msgstr "Importa gli scatti fatti dalla fotocamera"
+
+msgid "Import a Lightroom or Camera Raw Preset"
+msgstr "Importa una preimpostazione di Lightroom o Camera Raw"
+
+msgid "Import from Lightroom Catalog"
+msgstr "Importa da catalogo Lightroom"
+
+msgid "Import from Lightroom Catalog…"
+msgstr "Importa da catalogo Lightroom…"
+
+msgid "Import photos"
+msgstr "Importa foto"
+
+msgid "Import photos or drop them here to add them to your library"
+msgstr "Importa foto o trascinale qui per aggiungerle alla libreria"
+
+msgid "Imported"
+msgstr "Importate"
+
+#, c-format
+msgid "Imported %d photos, %d collections, %d keywords from Lightroom"
+msgstr "Importate %d foto, %d raccolte, %d parole chiave da Lightroom"
+
+#, c-format
+msgid "Imported %d preset"
+msgid_plural "Imported %d presets"
+msgstr[0] "Importata %d preimpostazione"
+msgstr[1] "Importate %d preimpostazioni"
+
+msgid "Imported Preset"
+msgstr "Preimpostazione importata"
+
+#, c-format
+msgid "Importing %d of %d…"
+msgstr "Importazione di %d di %d…"
+
+msgid "Include"
+msgstr "Includi"
+
+msgid "Include Selected Photos"
+msgstr "Includi foto selezionate"
+
+msgid "Info"
+msgstr "Info"
+
+msgid "Info (Ctrl+Alt+I)"
+msgstr "Informazioni (Ctrl+Alt+I)"
+
+msgid "Inner Glow"
+msgstr "Bagliore interno"
+
+msgid "Inner Shadow"
+msgstr "Ombra interna"
+
+msgid "Input Black"
+msgstr "Nero in ingresso"
+
+msgid "Input White"
+msgstr "Bianco in ingresso"
+
+msgid "Insert in Write"
+msgstr "Inserisci in Write"
+
+msgid "Inside"
+msgstr "Dentro"
+
+msgid "Intersect"
+msgstr "Interseca"
+
+msgid "Into One Folder"
+msgstr "In un'unica cartella"
+
+msgid "Invalid DNG image size"
+msgstr "Dimensioni dell'immagine DNG non valide"
+
+msgid "Invalid DNG tile size"
+msgstr "Dimensioni del riquadro DNG non valide"
+
+msgid "Invalid XMP packet"
+msgstr "Pacchetto XMP non valido"
+
+msgid "Invert"
+msgstr "Inverti"
+
+msgid "Invert Mask"
+msgstr "Inverti maschera"
+
+msgid "Invert Selection"
+msgstr "Inverti selezione"
+
+msgid "Keep a copy of this device's catalog"
+msgstr "Conserva una copia del catalogo di questo dispositivo"
+
+msgid "Keyword"
+msgstr "Parola chiave"
+
+msgid "Keyword List"
+msgstr "Elenco delle parole chiave"
+
+msgid "Keyword Sets"
+msgstr "Gruppi di parole chiave"
+
+msgid "Keywords"
+msgstr "Parole chiave"
+
+msgid "Kind"
+msgstr "Tipo"
+
+msgid "Landscape"
+msgstr "Orizzontale"
+
+msgid "Landscape 10×8 in"
+msgstr "Orizzontale 10×8 pollici"
+
+msgid "Lasso"
+msgstr "Lazo"
+
+msgid "Lasso (L)"
+msgstr "Lazo (L)"
+
+msgid "Layer"
+msgstr "Livello"
+
+#, c-format
+msgid "Layer %d"
+msgstr "Livello %d"
+
+msgid "Layer mask disabled"
+msgstr "Maschera di livello disattivata"
+
+msgid "Layer via Copy"
+msgstr "Livello da copia"
+
+msgid "Layer via Cut"
+msgstr "Livello da taglio"
+
+msgid "Layers"
+msgstr "Livelli"
+
+msgid "Layout"
+msgstr "Disposizione"
+
+msgid "Left"
+msgstr "Sinistra"
+
+msgid "Lens"
+msgstr "Obiettivo"
+
+msgid "Lens Corrections"
+msgstr "Correzioni obiettivo"
+
+msgid "Lens Profile"
+msgstr "Profilo dell'obiettivo"
+
+msgid "Level"
+msgstr "Livello"
+
+msgid "Levels"
+msgstr "Livelli"
+
+msgid "Library"
+msgstr "Libreria"
+
+msgid "Light"
+msgstr "Chiaro"
+
+msgid "Lightness"
+msgstr "Luminosità"
+
+msgid "Lightroom Catalogs"
+msgstr "Cataloghi Lightroom"
+
+msgid "Lights"
+msgstr "Chiari"
+
+msgid "Linear Gradient"
+msgstr "Sfumatura lineare"
+
+msgid "Liquify"
+msgstr "Fluidifica"
+
+msgid "Live"
+msgstr "In tempo reale"
+
+msgid "Live Text"
+msgstr "Testo attivo"
+
+msgid "Live View"
+msgstr "Vista dal vivo"
+
+msgid "Load Mask as Selection"
+msgstr "Carica maschera come selezione"
+
+msgid "Loading photos"
+msgstr "Caricamento delle foto"
+
+#, c-format
+msgid "Locate %s"
+msgstr "Trova %s"
+
+msgid "Locate Missing Photo…"
+msgstr "Trova foto mancante…"
+
+msgid "Location"
+msgstr "Posizione"
+
+#, c-format
+msgid "Location set for %d photo"
+msgid_plural "Location set for %d photos"
+msgstr[0] "Posizione impostata per %d foto"
+msgstr[1] "Posizione impostata per %d foto"
+
+msgid "Lock"
+msgstr "Blocca"
+
+msgid "Long Edge"
+msgstr "Lato lungo"
+
+msgid "Look Again"
+msgstr "Cerca di nuovo"
+
+msgid "Look Table"
+msgstr "Tabella colori"
+
+msgid "Look Table Amount"
+msgstr "Intensità della tabella colori"
+
+msgid "Look for faces in your photos and group them"
+msgstr "Cerca i volti nelle foto e raggruppali"
+
+msgid "Looking for cameras…"
+msgstr "Ricerca di fotocamere…"
+
+msgid "Looking for photos…"
+msgstr "Ricerca di foto…"
+
+msgid "Lossless"
+msgstr "Senza perdita"
+
+msgid "Low"
+msgstr "Bassa"
+
+msgid "Low Frequency"
+msgstr "Bassa frequenza"
+
+msgid "Luminance"
+msgstr "Luminanza"
+
+msgid "Luminance Mask"
+msgstr "Maschera di luminanza"
+
+msgid "Luminance Range"
+msgstr "Intervallo di luminanza"
+
+msgid "Magenta"
+msgstr "Magenta"
+
+msgid "Magentas"
+msgstr "Magenta"
+
+msgid "Magic Wand"
+msgstr "Bacchetta magica"
+
+msgid "Magic Wand (W)"
+msgstr "Bacchetta magica (W)"
+
+msgid "Make Select"
+msgstr "Rendi scelta"
+
+msgid "Make a selection first"
+msgstr "Fai prima una selezione"
+
+msgid "Malformed LUT line"
+msgstr "Riga della LUT non valida"
+
+msgid "Manage Keywords…"
+msgstr "Gestisci parole chiave…"
+
+msgid "Managed by Printer"
+msgstr "Gestito dalla stampante"
+
+msgid "Manual Distortion"
+msgstr "Distorsione manuale"
+
+msgid "Manual Vignetting"
+msgstr "Vignettatura manuale"
+
+msgid "Map"
+msgstr "Mappa"
+
+msgid "Mark Out-of-Gamut Colors"
+msgstr "Segna i colori fuori gamma"
+
+msgid "Mark photos as favorite with Ctrl+D to find them here"
+msgstr "Segna le foto come preferite con Ctrl+D per trovarle qui"
+
+msgid "Markup"
+msgstr "Annotazioni"
+
+msgid "Mask"
+msgstr "Maschera"
+
+#, c-format
+msgid "Mask %d"
+msgstr "Maschera %d"
+
+msgid "Mask Brush"
+msgstr "Pennello per maschera"
+
+msgid "Mask Components"
+msgstr "Parti della maschera"
+
+msgid "Mask Edit"
+msgstr "Modifica della maschera"
+
+msgid "Mask Enabled"
+msgstr "Maschera attiva"
+
+msgid "Mask Mode"
+msgstr "Modalità maschera"
+
+msgid "Mask Visibility"
+msgstr "Visibilità della maschera"
+
+msgid "Mask from Luminance"
+msgstr "Maschera dalla luminanza"
+
+msgid "Mask from Selection"
+msgstr "Maschera dalla selezione"
+
+msgid "Masking"
+msgstr "Mascheratura"
+
+msgid "Masks"
+msgstr "Maschere"
+
+msgid "Masks apply adjustments to part of the photo. Use New Mask to create one."
+msgstr "Le maschere applicano regolazioni a una parte della foto. Usa Nuova maschera per crearne una."
+
+msgid "Match"
+msgstr "Corrispondenza"
+
+msgid "Matching"
+msgstr "Confronto"
+
+msgid "Matte"
+msgstr "Opaco"
+
+msgid "Matte Film"
+msgstr "Pellicola opaca"
+
+msgid "Matte Paper"
+msgstr "Carta opaca"
+
+msgid "Megapixels"
+msgstr "Megapixel"
+
+msgid "Merge Down"
+msgstr "Unisci al sottostante"
+
+msgid "Merge Into"
+msgstr "Unisci a"
+
+msgid "Merge to HDR…"
+msgstr "Unisci in HDR…"
+
+msgid "Merge to Panorama…"
+msgstr "Unisci in panorama…"
+
+msgid "Merged"
+msgstr "Unito"
+
+msgid "Merging"
+msgstr "Unione"
+
+#, c-format
+msgid "Merging %s…"
+msgstr "Unione di %s…"
+
+msgid "Metadata"
+msgstr "Metadati"
+
+msgid "Metadata Preset"
+msgstr "Preimpostazione dei metadati"
+
+#, c-format
+msgid "Metadata saved to %d file"
+msgid_plural "Metadata saved to %d files"
+msgstr[0] "Metadati salvati in %d file"
+msgstr[1] "Metadati salvati in %d file"
+
+msgid "Midtone Split"
+msgstr "Limite dei mezzitoni"
+
+msgid "Midtones"
+msgstr "Mezzitoni"
+
+msgid "Missing"
+msgstr "Mancante"
+
+msgid "Mode"
+msgstr "Modalità"
+
+msgid "Modify Selection"
+msgstr "Modifica selezione"
+
+msgid "Mono"
+msgstr "Mono"
+
+msgid "Monochrome"
+msgstr "Monocromatico"
+
+msgid "More Fills"
+msgstr "Altri riempimenti"
+
+msgid "More Rules"
+msgstr "Altre regole"
+
+msgid "Move"
+msgstr "Sposta"
+
+msgid "Move (V)"
+msgstr "Sposta (V)"
+
+msgid "Move Down"
+msgstr "Sposta in basso"
+
+msgid "Move Layer"
+msgstr "Sposta livello"
+
+msgid "Move Up"
+msgstr "Sposta in alto"
+
+msgid "Move to Another Person"
+msgstr "Sposta a un'altra persona"
+
+msgid "Move to Top of Stack"
+msgstr "Porta in cima alla pila"
+
+msgid "Move to Trash"
+msgstr "Sposta nel cestino"
+
+msgid "My Preset"
+msgstr "La mia preimpostazione"
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "Name This Person"
+msgstr "Dai un nome a questa persona"
+
+msgid "Neutral"
+msgstr "Neutro"
+
+msgid "Neutrals"
+msgstr "Neutri"
+
+msgid "New"
+msgstr "Nuovo"
+
+msgid "New Adjustment Layer"
+msgstr "Nuovo livello di regolazione"
+
+msgid "New Collection"
+msgstr "Nuova raccolta"
+
+msgid "New Collection Here…"
+msgstr "Nuova raccolta qui…"
+
+msgid "New Collection Set"
+msgstr "Nuovo gruppo di raccolte"
+
+msgid "New Collection Set…"
+msgstr "Nuovo gruppo di raccolte…"
+
+msgid "New Collection…"
+msgstr "Nuova raccolta…"
+
+msgid "New Group"
+msgstr "Nuovo gruppo"
+
+msgid "New Keyword"
+msgstr "Nuova parola chiave"
+
+msgid "New Keyword Set"
+msgstr "Nuovo gruppo di parole chiave"
+
+msgid "New Layer"
+msgstr "Nuovo livello"
+
+msgid "New Mask"
+msgstr "Nuova maschera"
+
+msgid "New Metadata Preset"
+msgstr "Nuova preimpostazione dei metadati"
+
+msgid "New Person"
+msgstr "Nuova persona"
+
+msgid "New Person…"
+msgstr "Nuova persona…"
+
+msgid "New Preset"
+msgstr "Nuova preimpostazione"
+
+msgid "New Smart Collection"
+msgstr "Nuova raccolta dinamica"
+
+msgid "New Smart Collection…"
+msgstr "Nuova raccolta dinamica…"
+
+msgid "Next (Right)"
+msgstr "Successiva (Destra)"
+
+msgid "Next Page"
+msgstr "Pagina successiva"
+
+msgid "Next Photo"
+msgstr "Foto successiva"
+
+msgid "Nextcloud"
+msgstr "Nextcloud"
+
+msgid "Nine 2.5 in Squares"
+msgstr "Nove quadrati da 2.5 pollici"
+
+msgid "No Camera Connected"
+msgstr "Nessuna fotocamera collegata"
+
+msgid "No Captions"
+msgstr "Senza didascalie"
+
+msgid "No Favorites"
+msgstr "Nessuna preferita"
+
+msgid "No Photo Selected"
+msgstr "Nessuna foto selezionata"
+
+msgid "No Photos in OneDrive"
+msgstr "Nessuna foto in OneDrive"
+
+msgid "No Photos on Nextcloud"
+msgstr "Nessuna foto su Nextcloud"
+
+msgid "No Rating"
+msgstr "Nessuna valutazione"
+
+msgid "No Recent Photos"
+msgstr "Nessuna foto recente"
+
+msgid "No Results"
+msgstr "Nessun risultato"
+
+msgid "No Transition"
+msgstr "Nessuna transizione"
+
+msgid "No app is available to open this image"
+msgstr "Nessuna app disponibile per aprire questa immagine"
+
+msgid "No clear subject was found in this photo"
+msgstr "Nessun soggetto chiaro trovato in questa foto"
+
+msgid "No faces were found"
+msgstr "Nessun volto trovato"
+
+msgid "No favorite photos yet.\nRight-click a photo to mark it."
+msgstr "Ancora nessuna foto preferita.\nFai clic destro su una foto per segnarla."
+
+msgid "No folder chosen"
+msgstr "Nessuna cartella scelta"
+
+msgid "No image chosen"
+msgstr "Nessuna immagine scelta"
+
+msgid "No keywords yet"
+msgstr "Ancora nessuna parola chiave"
+
+msgid "No lines to straighten were found"
+msgstr "Nessuna linea da raddrizzare trovata"
+
+msgid "No new photos were chosen"
+msgstr "Nessuna nuova foto scelta"
+
+msgid "No people found yet. Faces are found and grouped on this computer, nothing is sent over the network."
+msgstr "Ancora nessuna persona trovata. I volti sono trovati e raggruppati su questo computer, nulla viene inviato in rete."
+
+msgid "No photos from the last 30 days"
+msgstr "Nessuna foto degli ultimi 30 giorni"
+
+msgid "No photos match your search or filters"
+msgstr "Nessuna foto corrisponde alla ricerca o ai filtri"
+
+msgid "No pictures in Nextcloud"
+msgstr "Nessuna immagine in Nextcloud"
+
+msgid "No pictures in OneDrive"
+msgstr "Nessuna immagine in OneDrive"
+
+#, c-format
+msgid "No preset was imported: %s"
+msgstr "Nessuna preimpostazione importata: %s"
+
+#, c-format
+msgid "No profile found for %s. Use the manual corrections below."
+msgstr "Nessun profilo trovato per %s. Usa le correzioni manuali qui sotto."
+
+msgid "No sky was found in this photo"
+msgstr "Nessun cielo trovato in questa foto"
+
+msgid "No video encoder is available for this format"
+msgstr "Nessun codificatore video disponibile per questo formato"
+
+msgid "No video encoder is available on this system"
+msgstr "Nessun codificatore video disponibile su questo sistema"
+
+msgid "Noir"
+msgstr "Noir"
+
+msgid "Noise"
+msgstr "Rumore"
+
+msgid "Noise Contrast"
+msgstr "Contrasto del rumore"
+
+msgid "Noise Detail"
+msgstr "Dettaglio del rumore"
+
+msgid "Noise Reduction"
+msgstr "Riduzione rumore"
+
+msgid "None"
+msgstr "Nessuno"
+
+msgid "Not Rejected"
+msgstr "Non scartate"
+
+msgid "Not This Person"
+msgstr "Non è questa persona"
+
+msgid "Not a DNG file"
+msgstr "Non è un file DNG"
+
+msgid "Not a Lightroom catalog"
+msgstr "Non è un catalogo Lightroom"
+
+msgid "Not a Person"
+msgstr "Non è una persona"
+
+msgid "Not a preset"
+msgstr "Non è una preimpostazione"
+
+msgid "Not set"
+msgstr "Non impostato"
+
+msgid "Nothing was chosen in time"
+msgstr "Non è stato scelto nulla in tempo"
+
+msgid "Off"
+msgstr "Disattivato"
+
+msgid "Offset"
+msgstr "Scostamento"
+
+msgid "Offset from UTC (hours)"
+msgstr "Differenza da UTC (ore)"
+
+msgid "One 5×7 in and Four Wallets"
+msgstr "Una da 5×7 pollici e quattro da portafoglio"
+
+msgid "One Photo"
+msgstr "Una foto"
+
+msgid "One Photo per Page"
+msgstr "Una foto per pagina"
+
+msgid "One-dimensional LUTs are not supported"
+msgstr "Le LUT unidimensionali non sono supportate"
+
+msgid "OneDrive"
+msgstr "OneDrive"
+
+msgid "Online Account Unavailable"
+msgstr "Account online non disponibile"
+
+msgid "Online Accounts"
+msgstr "Account online"
+
+msgid "Opacity"
+msgstr "Opacità"
+
+msgid "Opacity (%)"
+msgstr "Opacità (%)"
+
+msgid "Open"
+msgstr "Apri"
+
+msgid "Open Library Folder"
+msgstr "Apri cartella della libreria"
+
+msgid "Open Settings"
+msgstr "Apri Impostazioni"
+
+#, c-format
+msgid "Opened in %s. Save there to bring the changes back."
+msgstr "Aperta in %s. Salva lì per riportare le modifiche."
+
+msgid "Opening RAW files requires LibRaw"
+msgstr "Per aprire i file RAW serve LibRaw"
+
+msgid "Operation was cancelled"
+msgstr "Operazione annullata"
+
+msgid "Orange"
+msgstr "Arancione"
+
+msgid "Organize"
+msgstr "Organizza"
+
+msgid "Orientation"
+msgstr "Orientamento"
+
+msgid "Original"
+msgstr "Originale"
+
+msgid "Original Files"
+msgstr "File originali"
+
+msgid "Original Size"
+msgstr "Dimensioni originali"
+
+msgid "Other"
+msgstr "Altro"
+
+msgid "Outer Glow"
+msgstr "Bagliore esterno"
+
+msgid "Output Black"
+msgstr "Nero in uscita"
+
+msgid "Output Sharpening"
+msgstr "Nitidezza in uscita"
+
+msgid "Output White"
+msgstr "Bianco in uscita"
+
+msgid "Overwrite"
+msgstr "Sovrascrivi"
+
+msgid "PNG 16-bit"
+msgstr "PNG a 16 bit"
+
+msgid "Package"
+msgstr "Pacchetto"
+
+#, c-format
+msgid "Page %d of %d"
+msgstr "Pagina %d di %d"
+
+msgid "Page Layout"
+msgstr "Disposizione delle pagine"
+
+msgid "Paint"
+msgstr "Pittura"
+
+msgid "Paint Mask"
+msgstr "Dipingi maschera"
+
+msgid "Paint on the photo. Turn on Erase to remove parts of the mask."
+msgstr "Dipingi sulla foto. Attiva Cancella per togliere parti della maschera."
+
+msgid "Paint over a blemish to repair it, or Ctrl+click to choose a source first"
+msgstr "Dipingi su un'imperfezione per correggerla, o prima Ctrl+clic per scegliere un'origine"
+
+msgid "Panorama"
+msgstr "Panorama"
+
+msgid "Password"
+msgstr "Password"
+
+msgid "Paste Edit Settings"
+msgstr "Incolla impostazioni di modifica"
+
+msgid "Paste Settings"
+msgstr "Incolla impostazioni"
+
+msgid "Patch"
+msgstr "Toppa"
+
+msgid "Pattern Overlay"
+msgstr "Sovrapposizione motivo"
+
+msgid "Pause (Space)"
+msgstr "Pausa (Spazio)"
+
+msgid "People"
+msgstr "Persone"
+
+msgid "Percentage"
+msgstr "Percentuale"
+
+msgid "Perceptual"
+msgstr "Percettivo"
+
+msgid "Person"
+msgstr "Persona"
+
+msgid "Perspective"
+msgstr "Prospettiva"
+
+msgid "Photo"
+msgstr "Foto"
+
+msgid "Photo Book"
+msgstr "Fotolibro"
+
+msgid "Photo Book…"
+msgstr "Fotolibro…"
+
+msgid "Photo Layout"
+msgstr "Disposizione delle foto"
+
+msgid "Photo Size"
+msgstr "Dimensioni della foto"
+
+msgid "Photo deleted."
+msgstr "Foto eliminata."
+
+msgid "Photo found"
+msgstr "Foto trovata"
+
+#, c-format
+msgid "Photo found, %d more from the same folder"
+msgid_plural "Photo found, %d more from the same folder"
+msgstr[0] "Foto trovata, altra %d dalla stessa cartella"
+msgstr[1] "Foto trovata, altre %d dalla stessa cartella"
+
+msgid "Photos"
+msgstr "Foto"
+
+#, c-format
+msgid "Photos %s.html"
+msgstr "Foto %s.html"
+
+msgid "Photos Favorites"
+msgstr "Preferite di Foto"
+
+msgid "Photos already in the library are left out"
+msgstr "Le foto già nella libreria vengono saltate"
+
+msgid "Photos on the Camera"
+msgstr "Foto sulla fotocamera"
+
+#, c-format
+msgid "Photos to tag: %s. Track points: %d"
+msgstr "Foto da posizionare: %s. Punti della traccia: %d"
+
+msgid "Pick"
+msgstr "Scelta"
+
+msgid "Pick (P)"
+msgstr "Scegli (P)"
+
+msgid "Pick White Balance from the Photo"
+msgstr "Preleva il bilanciamento del bianco dalla foto"
+
+msgid "Pick a brighter neutral area"
+msgstr "Scegli un'area neutra più chiara"
+
+msgid "Pick photos in your browser and keep a copy on this computer"
+msgstr "Scegli le foto nel browser e tienine una copia su questo computer"
+
+msgid "Pick photos on the Google Photos page opened in your browser."
+msgstr "Scegli le foto nella pagina di Google Foto aperta nel browser."
+
+msgid "Pick the photos you love and mark them as favorite"
+msgstr "Scegli le foto che ami e segnale come preferite"
+
+msgid "Picked"
+msgstr "Scelte"
+
+msgid "Picture Package"
+msgstr "Pacchetto di immagini"
+
+msgid "Pixels"
+msgstr "Pixel"
+
+msgid "Place"
+msgstr "Luogo"
+
+msgid "Place Photo"
+msgstr "Inserisci foto"
+
+msgid "Place Photo as Embedded Layer"
+msgstr "Inserisci foto come livello incorporato"
+
+msgid "Play (Space)"
+msgstr "Riproduci (Spazio)"
+
+msgid "Play the Live Photo"
+msgstr "Riproduci la Live Photo"
+
+msgid "Points of white space around the photo"
+msgstr "Punti di spazio bianco intorno alla foto"
+
+msgid "Polygon"
+msgstr "Poligono"
+
+msgid "Polygonal Lasso"
+msgstr "Lazo poligonale"
+
+msgid "Portrait"
+msgstr "Verticale"
+
+msgid "Portrait 8.5×11 in"
+msgstr "Verticale 8.5×11 pollici"
+
+msgid "Position"
+msgstr "Posizione"
+
+msgid "Presence"
+msgstr "Presenza"
+
+msgid "Preset"
+msgstr "Preimpostazione"
+
+msgid "Preset Amount"
+msgstr "Intensità della preimpostazione"
+
+msgid "Preset saved"
+msgstr "Preimpostazione salvata"
+
+#, c-format
+msgid "Preset: %s"
+msgstr "Preimpostazione: %s"
+
+msgid "Presets"
+msgstr "Preimpostazioni"
+
+msgid "Press O to toggle"
+msgstr "Premi O per mostrarla o nasconderla"
+
+msgid "Pressure"
+msgstr "Pressione"
+
+msgid "Previous (Left)"
+msgstr "Precedente (Sinistra)"
+
+msgid "Previous Page"
+msgstr "Pagina precedente"
+
+msgid "Previous Photo"
+msgstr "Foto precedente"
+
+msgid "Print"
+msgstr "Stampa"
+
+msgid "Printer Profile"
+msgstr "Profilo della stampante"
+
+msgid "Print…"
+msgstr "Stampa…"
+
+msgid "Profile"
+msgstr "Profilo"
+
+msgid "Profile Amount"
+msgstr "Intensità del profilo"
+
+msgid "Profile Corrections"
+msgstr "Correzioni del profilo"
+
+msgid "Profile File…"
+msgstr "File del profilo…"
+
+#, c-format
+msgid "Profile: %s"
+msgstr "Profilo: %s"
+
+msgid "Proof Profile"
+msgstr "Profilo di prova"
+
+msgid "Properties"
+msgstr "Proprietà"
+
+msgid "Publish"
+msgstr "Pubblica"
+
+msgid "Publish Collection…"
+msgstr "Pubblica raccolta…"
+
+msgid "Publish Photos"
+msgstr "Pubblica foto"
+
+msgid "Publish To"
+msgstr "Pubblica su"
+
+#, c-format
+msgid "Published %d, replaced %d, removed %d on %s"
+msgstr "Pubblicate %d, sostituite %d, rimosse %d su %s"
+
+#, c-format
+msgid "Publishing failed: %s"
+msgstr "Pubblicazione non riuscita: %s"
+
+msgid "Publish…"
+msgstr "Pubblica…"
+
+msgid "Pucker"
+msgstr "Contrai"
+
+msgid "Punchy Landscape"
+msgstr "Paesaggio deciso"
+
+msgid "Purple"
+msgstr "Viola"
+
+msgid "Push"
+msgstr "Push"
+
+msgid "Quality"
+msgstr "Qualità"
+
+msgid "Quick"
+msgstr "Rapida"
+
+msgid "Quick Selection"
+msgstr "Selezione rapida"
+
+msgid "Quit"
+msgstr "Esci"
+
+msgid "RAW"
+msgstr "RAW"
+
+msgid "RGB"
+msgstr "RGB"
+
+msgid "Radial Gradient"
+msgstr "Sfumatura radiale"
+
+msgid "Radius"
+msgstr "Raggio"
+
+msgid "Range"
+msgstr "Intervallo"
+
+msgid "Rasterize"
+msgstr "Rasterizza"
+
+msgid "Rasterize Layer"
+msgstr "Rasterizza livello"
+
+msgid "Rating"
+msgstr "Valutazione"
+
+msgid "Rating and Labels"
+msgstr "Valutazione ed etichette"
+
+msgid "Ready"
+msgstr "Pronto"
+
+msgid "Recently Added"
+msgstr "Aggiunti di recente"
+
+msgid "Rectangle"
+msgstr "Rettangolo"
+
+msgid "Rectangle Selection (M)"
+msgstr "Selezione rettangolare (M)"
+
+msgid "Red"
+msgstr "Rosso"
+
+msgid "Red Primary Hue"
+msgstr "Tonalità del rosso primario"
+
+msgid "Red Primary Saturation"
+msgstr "Saturazione del rosso primario"
+
+msgid "Red and Cyan Fringe"
+msgstr "Frangia rossa e ciano"
+
+msgid "Redo (Shift+Ctrl+Z)"
+msgstr "Ripeti (Maiusc+Ctrl+Z)"
+
+msgid "Reds"
+msgstr "Rossi"
+
+msgid "Refine Edge"
+msgstr "Rifinisci bordo"
+
+msgid "Refresh"
+msgstr "Aggiorna"
+
+msgid "Reject"
+msgstr "Scartata"
+
+msgid "Reject (X)"
+msgstr "Scarta (X)"
+
+msgid "Rejected"
+msgstr "Scartate"
+
+msgid "Relative"
+msgstr "Relativo"
+
+msgid "Relative Colorimetric"
+msgstr "Colorimetrico relativo"
+
+msgid "Remote shooting unsupported. Importing works."
+msgstr "Scatto remoto non supportato. L'importazione funziona."
+
+msgid "Remove"
+msgstr "Rimuovi"
+
+msgid "Remove All Spots"
+msgstr "Rimuovi tutte le macchie"
+
+msgid "Remove Chromatic Aberration"
+msgstr "Rimuovi aberrazione cromatica"
+
+msgid "Remove Keyword"
+msgstr "Rimuovi parola chiave"
+
+msgid "Remove Photos No Longer in the Collection"
+msgstr "Rimuovi le foto non più nella raccolta"
+
+msgid "Remove Rule"
+msgstr "Rimuovi regola"
+
+msgid "Remove Virtual Copy"
+msgstr "Rimuovi copia virtuale"
+
+msgid "Remove from Collection"
+msgstr "Rimuovi dalla raccolta"
+
+msgid "Remove from Mask"
+msgstr "Togli dalla maschera"
+
+msgid "Remove from Survey"
+msgstr "Togli dalla selezione multipla"
+
+msgid "Remove from This Computer"
+msgstr "Rimuovi da questo computer"
+
+msgid "Remove the Look Table"
+msgstr "Rimuovi la tabella colori"
+
+msgid "Rename"
+msgstr "Rinomina"
+
+msgid "Rename Collection"
+msgstr "Rinomina raccolta"
+
+msgid "Rename Keyword"
+msgstr "Rinomina parola chiave"
+
+msgid "Rename…"
+msgstr "Rinomina…"
+
+msgid "Rendering Intent"
+msgstr "Intento di rendering"
+
+msgid "Reset"
+msgstr "Reimposta"
+
+msgid "Reset Adjustments"
+msgstr "Azzera regolazioni"
+
+msgid "Reset Crop"
+msgstr "Reimposta ritaglio"
+
+msgid "Reset Crop and Geometry"
+msgstr "Azzera ritaglio e geometria"
+
+msgid "Reset Curve"
+msgstr "Azzera curva"
+
+msgid "Reset Edits"
+msgstr "Azzera modifiche"
+
+msgid "Resize"
+msgstr "Ridimensiona"
+
+msgid "Resolution (ppi)"
+msgstr "Risoluzione (ppi)"
+
+msgid "Restore"
+msgstr "Ripristina"
+
+msgid "Restore All"
+msgstr "Ripristina tutto"
+
+msgid "Restore Catalog"
+msgstr "Ripristina catalogo"
+
+msgid "Restore Catalog…"
+msgstr "Ripristina catalogo…"
+
+msgid "Restores every adjustment and keeps the filter."
+msgstr "Ripristina tutte le regolazioni e mantiene il filtro."
+
+msgid "Result"
+msgstr "Risultato"
+
+msgid "Retouch"
+msgstr "Ritocco"
+
+#, c-format
+msgid "Returned from %s"
+msgstr "Tornata da %s"
+
+msgid "Reveal"
+msgstr "Rivela"
+
+msgid "Revert"
+msgstr "Ripristina"
+
+msgid "Revert to Original"
+msgstr "Torna all'originale"
+
+msgid "Reverted to the original"
+msgstr "Tornata all'originale"
+
+msgid "Review Faces…"
+msgstr "Rivedi volti…"
+
+msgid "Right"
+msgstr "Destra"
+
+msgid "Rotate"
+msgstr "Ruota"
+
+msgid "Rotate Left"
+msgstr "Ruota a sinistra"
+
+msgid "Rotate Right"
+msgstr "Ruota a destra"
+
+#, c-format
+msgid "Rule %d"
+msgstr "Regola %d"
+
+msgid "Same Folder as the Original"
+msgstr "Stessa cartella dell'originale"
+
+msgid "Sample All Layers"
+msgstr "Campiona tutti i livelli"
+
+msgid "Sample Color"
+msgstr "Preleva colore"
+
+msgid "Saturation"
+msgstr "Saturazione"
+
+msgid "Save"
+msgstr "Salva"
+
+msgid "Save Book as Scribus Document"
+msgstr "Salva libro come documento Scribus"
+
+msgid "Save Captures To"
+msgstr "Salva gli scatti in"
+
+msgid "Save Current Description as Preset"
+msgstr "Salva la descrizione attuale come preimpostazione"
+
+msgid "Save Current Settings as a Preset"
+msgstr "Salva le impostazioni attuali come preimpostazione"
+
+msgid "Save Layers as PSD…"
+msgstr "Salva livelli come PSD…"
+
+msgid "Save Metadata to Files"
+msgstr "Salva i metadati nei file"
+
+msgid "Save Photo Book"
+msgstr "Salva fotolibro"
+
+msgid "Save Preset"
+msgstr "Salva preimpostazione"
+
+msgid "Save These Keywords as a Set"
+msgstr "Salva queste parole chiave come gruppo"
+
+msgid "Save To"
+msgstr "Salva in"
+
+msgid "Save Trimmed Copy"
+msgstr "Salva copia accorciata"
+
+msgid "Save as Copy"
+msgstr "Salva come copia"
+
+msgid "Save as PDF…"
+msgstr "Salva come PDF…"
+
+msgid "Save as Preset"
+msgstr "Salva come preimpostazione"
+
+msgid "Save as Scribus Document"
+msgstr "Salva come documento Scribus"
+
+msgid "Save to Library"
+msgstr "Salva nella libreria"
+
+#, c-format
+msgid "Saved %s"
+msgstr "%s salvato"
+
+#, c-format
+msgid "Saved %s to %s"
+msgstr "%s salvata in %s"
+
+#, c-format
+msgid "Saved as %s"
+msgstr "Salvato come %s"
+
+msgid "Saved versions of the edits."
+msgstr "Versioni salvate delle modifiche."
+
+msgid "Scale"
+msgstr "Scala"
+
+#, c-format
+msgid "Scanning %d of %d photos, %d faces found"
+msgstr "Analisi di %d foto su %d, %d volti trovati"
+
+msgid "Screen"
+msgstr "Schermo"
+
+msgid "Search Photos"
+msgstr "Cerca foto"
+
+msgid "Seconds per Photo"
+msgstr "Secondi per foto"
+
+msgid "See all the photos in your library"
+msgstr "Guarda tutte le foto della libreria"
+
+msgid "See the photos on this computer"
+msgstr "Guarda le foto su questo computer"
+
+msgid "See where your photos were taken. The map is drawn with OpenStreetMap tiles, downloaded only while the map is open."
+msgstr "Guarda dove sono state scattate le foto. La mappa usa riquadri di OpenStreetMap, scaricati solo mentre è aperta."
+
+msgid "Select All"
+msgstr "Seleziona tutto"
+
+msgid "Select All (Ctrl+A)"
+msgstr "Seleziona tutto (Ctrl+A)"
+
+msgid "Select None"
+msgstr "Deseleziona tutto"
+
+msgid "Select Sky"
+msgstr "Seleziona cielo"
+
+msgid "Select Subject"
+msgstr "Seleziona soggetto"
+
+msgid "Select a layer to paint its mask"
+msgstr "Seleziona un livello per dipingerne la maschera"
+
+msgid "Select a photo"
+msgstr "Seleziona una foto"
+
+msgid "Select a pixel layer"
+msgstr "Seleziona un livello di pixel"
+
+msgid "Select an area, then drag toward the texture to use"
+msgstr "Seleziona un'area, poi trascina verso la trama da usare"
+
+msgid "Select an unlocked pixel layer"
+msgstr "Seleziona un livello di pixel sbloccato"
+
+msgid "Select an unlocked pixel layer to liquify"
+msgstr "Seleziona un livello di pixel sbloccato da fluidificare"
+
+msgid "Select an unlocked pixel layer to paint on"
+msgstr "Seleziona un livello di pixel sbloccato su cui dipingere"
+
+msgid "Select an unlocked pixel layer to transform"
+msgstr "Seleziona un livello di pixel sbloccato da trasformare"
+
+msgid "Select at least two bracketed photos"
+msgstr "Seleziona almeno due foto a esposizione diversa"
+
+msgid "Select at least two overlapping photos"
+msgstr "Seleziona almeno due foto sovrapposte"
+
+msgid "Select at least two photos"
+msgstr "Seleziona almeno due foto"
+
+msgid "Select at least two photos focused at different distances"
+msgstr "Seleziona almeno due foto messe a fuoco a distanze diverse"
+
+msgid "Select on the left, candidate on the right. Use the arrow keys to change the candidate"
+msgstr "Scelta a sinistra, candidata a destra. Usa le frecce per cambiare la candidata"
+
+msgid "Select the area to patch first"
+msgstr "Seleziona prima l'area da correggere"
+
+msgid "Selected Mask"
+msgstr "Maschera selezionata"
+
+msgid "Selected Spot"
+msgstr "Macchia selezionata"
+
+msgid "Selection"
+msgstr "Selezione"
+
+msgid "Selection (M)"
+msgstr "Selezione (M)"
+
+msgid "Selective Color"
+msgstr "Colore selettivo"
+
+msgid "Selects areas by distance from the plane in focus, estimated from how sharp each area is. Low values are the sharpest parts."
+msgstr "Seleziona le aree in base alla distanza dal piano a fuoco, stimata dalla nitidezza di ogni area. I valori bassi sono le parti più nitide."
+
+msgid "Selects areas with a color similar to the sampled one."
+msgstr "Seleziona le aree con un colore simile a quello prelevato."
+
+msgid "Selects areas within a brightness range."
+msgstr "Seleziona le aree in un intervallo di luminosità."
+
+#, c-format
+msgid "Send pictures from this computer to %s"
+msgstr "Invia immagini da questo computer a %s"
+
+msgid "Separate with commas"
+msgstr "Separa con virgole"
+
+msgid "Separate with commas, use | for a hierarchy"
+msgstr "Separa con virgole, usa | per una gerarchia"
+
+msgid "Sepia"
+msgstr "Seppia"
+
+msgid "Server Address"
+msgstr "Indirizzo del server"
+
+msgid "Service"
+msgstr "Servizio"
+
+msgid "Session"
+msgstr "Sessione"
+
+msgid "Set"
+msgstr "Imposta"
+
+msgid "Set as Wallpaper"
+msgstr "Imposta come sfondo"
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+#, c-format
+msgid "Settings are not available: %s"
+msgstr "Impostazioni non disponibile: %s"
+
+msgid "Settings copied"
+msgstr "Impostazioni copiate"
+
+msgid "Settings pasted"
+msgstr "Impostazioni incollate"
+
+#, c-format
+msgid "Settings pasted to %d photo"
+msgid_plural "Settings pasted to %d photos"
+msgstr[0] "Impostazioni incollate su %d foto"
+msgstr[1] "Impostazioni incollate su %d foto"
+
+#, c-format
+msgid "Settings synchronized to %d photo"
+msgid_plural "Settings synchronized to %d photos"
+msgstr[0] "Impostazioni sincronizzate su %d foto"
+msgstr[1] "Impostazioni sincronizzate su %d foto"
+
+msgid "Settings to Include"
+msgstr "Impostazioni da includere"
+
+msgid "Several fills to choose from, made on this device"
+msgstr "Diversi riempimenti tra cui scegliere, creati su questo dispositivo"
+
+msgid "Shade"
+msgstr "Ombra"
+
+msgid "Shadow"
+msgstr "Ombra"
+
+msgid "Shadow Split"
+msgstr "Limite delle ombre"
+
+msgid "Shadows"
+msgstr "Ombre"
+
+msgid "Shadows Tint"
+msgstr "Tinta delle ombre"
+
+msgid "Shape"
+msgstr "Forma"
+
+msgid "Share"
+msgstr "Condividi"
+
+msgid "Shared"
+msgstr "Condivisi"
+
+msgid "Shared Photo"
+msgstr "Foto condivisa"
+
+msgid "Share…"
+msgstr "Condividi…"
+
+msgid "Sharpen For"
+msgstr "Nitidezza per"
+
+msgid "Sharpen for Screen"
+msgstr "Nitidezza per schermo"
+
+msgid "Sharpening"
+msgstr "Nitidezza"
+
+msgid "Sharpness"
+msgstr "Nitidezza"
+
+msgid "Shift+Ctrl+C"
+msgstr "Maiusc+Ctrl+C"
+
+msgid "Shift+Ctrl+V"
+msgstr "Maiusc+Ctrl+V"
+
+msgid "Short Edge"
+msgstr "Lato corto"
+
+msgid "Show All"
+msgstr "Mostra tutto"
+
+msgid "Show Layer"
+msgstr "Mostra livello"
+
+msgid "Show Map"
+msgstr "Mostra mappa"
+
+msgid "Show Overlay"
+msgstr "Mostra sovrapposizione"
+
+msgid "Show Photos"
+msgstr "Mostra foto"
+
+msgid "Show Sidebar"
+msgstr "Mostra barra laterale"
+
+msgid "Show how the printer profile renders the colors"
+msgstr "Mostra come il profilo della stampante rende i colori"
+
+msgid "Show in Files"
+msgstr "Mostra in File"
+
+msgid "Show or hide the effect of this mask"
+msgstr "Mostra o nascondi l'effetto di questa maschera"
+
+msgid "Show your favorite photos"
+msgstr "Mostra le tue foto preferite"
+
+msgid "Sign In Again"
+msgstr "Accedi di nuovo"
+
+#, c-format
+msgid "Sign in to %s again in Settings and allow Google Photos, so Photos can show and upload pictures."
+msgstr "Accedi di nuovo a %s in Impostazioni e consenti Google Foto, così Foto può mostrare e caricare immagini."
+
+msgid "Size"
+msgstr "Dimensione"
+
+msgid "Size (% of width)"
+msgstr "Dimensione (% della larghezza)"
+
+msgid "Skip"
+msgstr "Salta"
+
+msgid "Skip Duplicates"
+msgstr "Salta duplicati"
+
+msgid "Sky"
+msgstr "Cielo"
+
+msgid "Slide"
+msgstr "Scorrimento"
+
+msgid "Slideshow"
+msgstr "Presentazione"
+
+msgid "Smart Collection"
+msgstr "Raccolta dinamica"
+
+msgid "Smooth"
+msgstr "Uniforma"
+
+msgid "Smoothness"
+msgstr "Uniformità"
+
+msgid "Snapshot"
+msgstr "Istantanea"
+
+#, c-format
+msgid "Snapshot %s"
+msgstr "Istantanea %s"
+
+msgid "Snapshot created"
+msgstr "Istantanea creata"
+
+msgid "Snapshots"
+msgstr "Istantanee"
+
+msgid "Soft Portrait"
+msgstr "Ritratto morbido"
+
+msgid "Soft Proof"
+msgstr "Prova a schermo"
+
+msgid "Soft Proof Preview"
+msgstr "Anteprima della prova a schermo"
+
+msgid "Soft Proofing"
+msgstr "Prova colore a schermo"
+
+msgid "Some photos do not overlap enough to be stitched"
+msgstr "Alcune foto non si sovrappongono abbastanza per essere unite"
+
+msgid "Something went wrong while talking to the server."
+msgstr "Qualcosa è andato storto nella comunicazione con il server."
+
+msgid "Sort"
+msgstr "Ordina"
+
+msgid "Source set"
+msgstr "Origine impostata"
+
+msgid "Spot Mode"
+msgstr "Modalità macchia"
+
+msgid "Spot Removal"
+msgstr "Rimozione macchie"
+
+msgid "Spot Source"
+msgstr "Origine della macchia"
+
+msgid "Square"
+msgstr "Quadrato"
+
+msgid "Square 8×8 in"
+msgstr "Quadrato 8×8 pollici"
+
+msgid "Stamp Visible"
+msgstr "Timbra visibile"
+
+msgid "Standard"
+msgstr "Standard"
+
+msgid "Start"
+msgstr "Avvia"
+
+msgid "Start From"
+msgstr "Parti da"
+
+msgid "Start Number"
+msgstr "Numero iniziale"
+
+msgid "Stop"
+msgstr "Ferma"
+
+msgid "Straighten"
+msgstr "Raddrizza"
+
+msgid "Stroke"
+msgstr "Traccia"
+
+msgid "Style"
+msgstr "Stile"
+
+msgid "Subfolder"
+msgstr "Sottocartella"
+
+msgid "Subject"
+msgstr "Oggetto"
+
+msgid "Sublocation"
+msgstr "Località"
+
+msgid "Subtract"
+msgstr "Sottrai"
+
+msgid "Suggested"
+msgstr "Suggeriti"
+
+msgid "Suggestions"
+msgstr "Suggerimenti"
+
+msgid "Super Resolution"
+msgstr "Super risoluzione"
+
+msgid "Survey"
+msgstr "Selezione multipla"
+
+msgid "Swap"
+msgstr "Swap"
+
+msgid "Sync Folder"
+msgstr "Cartella di sincronizzazione"
+
+msgid "Sync Library…"
+msgstr "Sincronizza libreria…"
+
+msgid "Sync Now"
+msgstr "Sincronizza ora"
+
+msgid "Sync Photos"
+msgstr "Sincronizza foto"
+
+msgid "Sync Settings"
+msgstr "Sincronizza impostazioni"
+
+msgid "Sync Settings…"
+msgstr "Sincronizza impostazioni…"
+
+msgid "Sync With"
+msgstr "Sincronizza con"
+
+#, c-format
+msgid "Sync failed: %s"
+msgstr "Sincronizzazione non riuscita: %s"
+
+msgid "Synchronize"
+msgstr "Sincronizza"
+
+msgid "Synchronize Folder"
+msgstr "Sincronizza cartella"
+
+msgid "Syncing…"
+msgstr "Sincronizzazione…"
+
+msgid "Synonyms"
+msgstr "Sinonimi"
+
+msgid "Tag Photos"
+msgstr "Posiziona foto"
+
+msgid "Tag with GPX Track"
+msgstr "Posiziona con traccia GPX"
+
+msgid "Tag with GPX Track…"
+msgstr "Posiziona con traccia GPX…"
+
+msgid "Take Photo"
+msgstr "Scatta foto"
+
+msgid "Taking a photo…"
+msgstr "Scatto in corso…"
+
+msgid "Teal and Orange"
+msgstr "Verde acqua e arancione"
+
+msgid "Temperature"
+msgstr "Temperatura"
+
+msgid "Template"
+msgstr "Modello"
+
+msgid "Tethered Capture"
+msgstr "Scatto con cavo"
+
+msgid "Tethered Capture…"
+msgstr "Scatto con cavo…"
+
+msgid "Text"
+msgstr "Testo"
+
+msgid "Text Color"
+msgstr "Colore del testo"
+
+msgid "Texture"
+msgstr "Trama"
+
+msgid "Thaw"
+msgstr "Sblocca"
+
+msgid "The DNG file has no raw image"
+msgstr "Il file DNG non ha un'immagine raw"
+
+msgid "The LUT size does not match its data"
+msgstr "La dimensione della LUT non corrisponde ai dati"
+
+msgid "The WebP encoder failed"
+msgstr "Il codificatore WebP non è riuscito"
+
+#, c-format
+msgid "The address %s is not valid"
+msgstr "L'indirizzo %s non è valido"
+
+msgid "The camera could not take the photo"
+msgstr "La fotocamera non è riuscita a scattare"
+
+msgid "The camera did not answer"
+msgstr "La fotocamera non ha risposto"
+
+msgid "The camera stopped answering"
+msgstr "La fotocamera ha smesso di rispondere"
+
+msgid "The candidate becomes the select"
+msgstr "La candidata diventa la scelta"
+
+msgid "The current catalog is kept beside it. Photos uses the restored catalog after a restart."
+msgstr "Il catalogo attuale viene conservato accanto. Foto usa quello ripristinato dopo un riavvio."
+
+msgid "The file could not be copied from the camera"
+msgstr "Impossibile copiare il file dalla fotocamera"
+
+msgid "The image data is incomplete"
+msgstr "I dati dell'immagine sono incompleti"
+
+msgid "The layer below must be a pixel layer"
+msgstr "Il livello sotto deve essere un livello di pixel"
+
+msgid "The main subject is found automatically. Refine it by adding or subtracting a brush."
+msgstr "Il soggetto principale viene trovato automaticamente. Rifiniscilo aggiungendo o sottraendo con un pennello."
+
+msgid "The original file is missing"
+msgstr "Manca il file originale"
+
+msgid "The photo does not name its lens. Use the manual corrections below."
+msgstr "La foto non indica il suo obiettivo. Usa le correzioni manuali qui sotto."
+
+msgid "The photos must have the same size"
+msgstr "Le foto devono avere le stesse dimensioni"
+
+#, c-format
+msgid "The photos stay in your library. Only the collection \"%s\" is removed."
+msgstr "Le foto restano nella libreria. Viene rimossa solo la raccolta \"%s\"."
+
+msgid "The photos you marked as favorite"
+msgstr "Le foto che hai segnato come preferite"
+
+msgid "The selected photos have different values"
+msgstr "Le foto selezionate hanno valori diversi"
+
+#, c-format
+msgid "The server answered %u to a folder listing"
+msgstr "Il server ha risposto %u all'elenco di una cartella"
+
+#, c-format
+msgid "The server answered %u when creating a folder"
+msgstr "Il server ha risposto %u alla creazione di una cartella"
+
+#, c-format
+msgid "The server answered %u when deleting %s"
+msgstr "Il server ha risposto %u all'eliminazione di %s"
+
+#, c-format
+msgid "The server answered %u when reading %s"
+msgstr "Il server ha risposto %u alla lettura di %s"
+
+#, c-format
+msgid "The server answered %u when saving %s"
+msgstr "Il server ha risposto %u al salvataggio di %s"
+
+msgid "The server rejected the user name or password"
+msgstr "Il server ha rifiutato il nome utente o la password"
+
+msgid "The server sent an unexpected answer"
+msgstr "Il server ha inviato una risposta inattesa"
+
+msgid "The shared photo cannot be opened."
+msgstr "Impossibile aprire la foto condivisa."
+
+msgid "The shared photo did not arrive."
+msgstr "La foto condivisa non è arrivata."
+
+msgid "The sky is found automatically. Refine it by adding or subtracting a brush."
+msgstr "Il cielo viene trovato automaticamente. Rifiniscilo aggiungendo o sottraendo con un pennello."
+
+msgid "The trimmed video would be too short"
+msgstr "Il video accorciato sarebbe troppo breve"
+
+msgid "The video cannot be cut at that point"
+msgstr "Impossibile tagliare il video in quel punto"
+
+msgid "The video encoder did not finish"
+msgstr "Il codificatore video non ha terminato"
+
+msgid "The video has no picture"
+msgstr "Il video non ha immagini"
+
+msgid "The whole photo is selected."
+msgstr "È selezionata tutta la foto."
+
+msgid "There are no copied settings"
+msgstr "Non ci sono impostazioni copiate"
+
+msgid "There are no photos to show"
+msgstr "Non ci sono foto da mostrare"
+
+msgid "There is no catalog backup at this destination yet"
+msgstr "In questa destinazione non c'è ancora un backup del catalogo"
+
+msgid "This Album Is Empty"
+msgstr "Questo album è vuoto"
+
+msgid "This Is the Person"
+msgstr "È questa persona"
+
+msgid "This OpenEXR compression is not supported"
+msgstr "Questa compressione OpenEXR non è supportata"
+
+msgid "This WebP file is damaged"
+msgstr "Questo file WebP è danneggiato"
+
+msgid "This camera has no live view"
+msgstr "Questa fotocamera non ha la vista dal vivo"
+
+msgid "This file has no develop settings"
+msgstr "Questo file non ha impostazioni di sviluppo"
+
+msgid "This file has no video"
+msgstr "Questo file non ha video"
+
+msgid "This format cannot be written on this system"
+msgstr "Questo formato non si può scrivere su questo sistema"
+
+msgid "This is not a shared photo."
+msgstr "Questa non è una foto condivisa."
+
+msgid "This is not a usable color profile"
+msgstr "Questo non è un profilo colore utilizzabile"
+
+#, c-format
+msgid "This photo cannot be edited: %s"
+msgstr "Impossibile modificare questa foto: %s"
+
+msgid "This photo cannot be placed"
+msgstr "Impossibile inserire questa foto"
+
+#, c-format
+msgid "This photo cannot be retouched: %s"
+msgstr "Impossibile ritoccare questa foto: %s"
+
+msgid "This service cannot replace a photo, so changed photos are added as new ones"
+msgstr "Questo servizio non può sostituire una foto, quindi quelle cambiate vengono aggiunte come nuove"
+
+msgid "Three Photos"
+msgstr "Tre foto"
+
+msgid "Threshold"
+msgstr "Soglia"
+
+msgid "Tiled, deep or multi-part OpenEXR files are not supported"
+msgstr "I file OpenEXR a riquadri, profondi o in più parti non sono supportati"
+
+msgid "Tint"
+msgstr "Tinta"
+
+msgid "Title"
+msgstr "Titolo"
+
+msgid "Toggle Sidebar (F9)"
+msgstr "Mostra o nascondi la barra laterale (F9)"
+
+msgid "Tokens: {original} {date} {time} {year} {month} {day} {camera} {seq}"
+msgstr "Campi: {original} {date} {time} {year} {month} {day} {camera} {seq}"
+
+msgid "Tolerance"
+msgstr "Tolleranza"
+
+msgid "Tone Curve"
+msgstr "Curva tonale"
+
+msgid "Tool"
+msgstr "Strumento"
+
+msgid "Top"
+msgstr "In alto"
+
+msgid "Top Left"
+msgstr "In alto a sinistra"
+
+msgid "Top Level"
+msgstr "Primo livello"
+
+msgid "Top Right"
+msgstr "In alto a destra"
+
+msgid "Transform"
+msgstr "Trasforma"
+
+msgid "Transform (T)"
+msgstr "Trasforma (T)"
+
+msgid "Transition"
+msgstr "Transizione"
+
+msgid "Trash"
+msgstr "Cestino"
+
+msgid "Trash Is Empty"
+msgstr "Il Cestino è vuoto"
+
+msgid "Treatment"
+msgstr "Trattamento"
+
+msgid "Trim"
+msgstr "Taglia"
+
+msgid "Try Again"
+msgstr "Riprova"
+
+msgid "Tungsten"
+msgstr "Tungsteno"
+
+msgid "Twirl"
+msgstr "Ruota a spirale"
+
+msgid "Two 4×6 in"
+msgstr "Due da 4×6 pollici"
+
+msgid "Two 5×7 in"
+msgstr "Due da 5×7 pollici"
+
+msgid "Two Photos"
+msgstr "Due foto"
+
+msgid "Type"
+msgstr "Tipo"
+
+msgid "Undo (Ctrl+Z)"
+msgstr "Annulla (Ctrl+Z)"
+
+msgid "Unedited"
+msgstr "Non modificate"
+
+msgid "Unfavorite"
+msgstr "Togli dalle preferite"
+
+msgid "Unflagged"
+msgstr "Senza contrassegno"
+
+msgid "Unknown"
+msgstr "Sconosciuto"
+
+msgid "Unknown export format"
+msgstr "Formato di esportazione sconosciuto"
+
+msgid "Unnamed Person"
+msgstr "Persona senza nome"
+
+msgid "Unrated"
+msgstr "Non valutate"
+
+msgid "Unstack"
+msgstr "Separa pila"
+
+#, c-format
+msgid "Unsupported DNG compression %d"
+msgstr "Compressione DNG %d non supportata"
+
+msgid "Untitled Collection"
+msgstr "Raccolta senza titolo"
+
+msgid "Untitled Set"
+msgstr "Gruppo senza titolo"
+
+msgid "Update Embedded Photo"
+msgstr "Aggiorna foto incorporata"
+
+msgid "Update from Source"
+msgstr "Aggiorna dall'origine"
+
+#, c-format
+msgid "Updated from %s"
+msgstr "Aggiornata da %s"
+
+msgid "Upload"
+msgstr "Caricamento"
+
+msgid "Upload Photos"
+msgstr "Carica foto"
+
+msgid "Upload Photos…"
+msgstr "Carica foto…"
+
+#, c-format
+msgid "Upload to %s"
+msgstr "Carica su %s"
+
+#, c-format
+msgid "Uploaded %d photo to %s"
+msgid_plural "Uploaded %d photos to %s"
+msgstr[0] "Caricata %d foto su %s"
+msgstr[1] "Caricate %d foto su %s"
+
+msgid "Upright"
+msgstr "Raddrizzamento"
+
+msgid "Use {name}, {seq}, {date}, {time}, {year}, {month}, {day}, {camera}, {title} and {rating}"
+msgstr "Usa {name}, {seq}, {date}, {time}, {year}, {month}, {day}, {camera}, {title} e {rating}"
+
+msgid "Use | for a hierarchy, for example Places|Italy|Rome"
+msgstr "Usa | per una gerarchia, per esempio Luoghi|Italia|Roma"
+
+msgid "Use | for a hierarchy, for example Places|Italy|Rome."
+msgstr "Usa | per una gerarchia, per esempio Luoghi|Italia|Roma."
+
+msgid "User Name"
+msgstr "Nome utente"
+
+msgid "User Presets"
+msgstr "Preimpostazioni personali"
+
+msgid "Value"
+msgstr "Valore"
+
+msgid "Vertical"
+msgstr "Verticale"
+
+msgid "Vertical Offset"
+msgstr "Scostamento verticale"
+
+msgid "Vibrance"
+msgstr "Vividezza"
+
+msgid "Videos"
+msgstr "Video"
+
+msgid "View"
+msgstr "Visualizza"
+
+msgid "Vignette"
+msgstr "Vignettatura"
+
+msgid "Vignette Feather"
+msgstr "Sfumatura della vignetta"
+
+msgid "Vignette Highlights"
+msgstr "Luci della vignetta"
+
+msgid "Vignette Midpoint"
+msgstr "Punto medio della vignetta"
+
+msgid "Vignette Roundness"
+msgstr "Rotondità della vignetta"
+
+msgid "Vignetting Amount"
+msgstr "Intensità della vignettatura"
+
+msgid "Vignetting Midpoint"
+msgstr "Punto medio della vignettatura"
+
+msgid "Virtual Copies"
+msgstr "Copie virtuali"
+
+msgid "Virtual copy created"
+msgstr "Copia virtuale creata"
+
+msgid "Visibility"
+msgstr "Visibilità"
+
+msgid "Vivid"
+msgstr "Vivace"
+
+msgid "Warm"
+msgstr "Caldo"
+
+msgid "Warm Film"
+msgstr "Pellicola calda"
+
+msgid "Warmth"
+msgstr "Calore"
+
+msgid "Warp"
+msgstr "Altera"
+
+msgid "Watermark"
+msgstr "Filigrana"
+
+msgid "Web"
+msgstr "Web"
+
+msgid "White Balance"
+msgstr "Bilanciamento del bianco"
+
+msgid "White Balance and Treatment"
+msgstr "Bilanciamento del bianco e trattamento"
+
+msgid "Whites"
+msgstr "Bianchi"
+
+msgid "Whole Photo"
+msgstr "Tutta la foto"
+
+msgid "Width"
+msgstr "Larghezza"
+
+msgid "Width and Height"
+msgstr "Larghezza e altezza"
+
+msgid "XMP Presets"
+msgstr "Preimpostazioni XMP"
+
+msgid "Yellow"
+msgstr "Giallo"
+
+msgid "Yellows"
+msgstr "Gialli"
+
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Zoom In"
+msgstr "Ingrandisci"
+
+msgid "Zoom Out"
+msgstr "Riduci"
+
+msgid "Zoom in"
+msgstr "Ingrandisci"
+
+msgid "Zoom out"
+msgstr "Rimpicciolisci"
+
+#, c-format
+msgid "\"%s\" and the keywords inside it are removed from every photo."
+msgstr "\"%s\" e le parole chiave al suo interno vengono rimosse da tutte le foto."
+
+msgid "all photos without a location"
+msgstr "tutte le foto senza posizione"
+
+msgid "contains"
+msgstr "contiene"
+
+msgid "days or YYYY-MM-DD"
+msgstr "giorni o AAAA-MM-GG"
+
+msgid "is"
+msgstr "è"
+
+msgid "is after"
+msgstr "è dopo"
+
+msgid "is at least"
+msgstr "è almeno"
+
+msgid "is at most"
+msgstr "è al massimo"
+
+msgid "is before"
+msgstr "è prima"
+
+msgid "is in the last (days)"
+msgstr "è negli ultimi (giorni)"
+
+msgid "is not"
+msgstr "non è"
+
+msgid "or more"
+msgstr "o più"

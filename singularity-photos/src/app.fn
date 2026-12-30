@@ -3336,7 +3336,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         r.Height = 1
         menu.Popover.SetPointingTo(.Some(r))
         const photo2 = photo.Clone()
-        menu.AddItem("Open", "document-open-symbolic", fn() void capture($photo2) {
+        menu.AddItem(i18n.TrIn("singularity-photos", "Open"), "document-open-symbolic", fn() void capture($photo2) {
             var failure Option<values.Fault> = .None
             while true {
                 const got = appcore.LaunchUri(photo2.File().GetUri()) else fault {
@@ -3364,12 +3364,12 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         }
         const owner = self.Clone()
         const photo3 = photo.Clone()
-        menu.AddItem("Unfavorite" if isFav else "Add to Favorites", "non-starred-symbolic" if isFav else "starred-symbolic", fn() void capture($owner, $photo3) {
+        menu.AddItem(i18n.TrIn("singularity-photos", "Unfavorite") if isFav else i18n.TrIn("singularity-photos", "Add to Favorites"), "non-starred-symbolic" if isFav else "starred-symbolic", fn() void capture($owner, $photo3) {
             owner.ToggleFavoritePhoto(photo3)
         })
         menu.AddSeparator()
         const photo4 = photo.Clone()
-        menu.AddItem("Copy to Clipboard", "edit-copy-symbolic", fn() void capture($photo4) {
+        menu.AddItem(i18n.TrIn("singularity-photos", "Copy to Clipboard"), "edit-copy-symbolic", fn() void capture($photo4) {
             var failure Option<values.Fault> = .None
             while true {
                 const got = appcore.ReadTexture(cells.OrEmpty(photo4.File().GetPath())) else fault {
@@ -3397,7 +3397,7 @@ struct PhotosApp implements cells.Handle<PhotosApp> {
         menu.AddSeparator()
         const photo6 = photo.Clone()
         const owner3 = self.Clone()
-        menu.AddItem("Move to Trash", "user-trash-symbolic", fn() void capture($photo6, $owner3) {
+        menu.AddItem(i18n.TrIn("singularity-photos", "Move to Trash"), "user-trash-symbolic", fn() void capture($photo6, $owner3) {
             var failure Option<values.Fault> = .None
             while true {
                 const got = platform.TrashFile(photo6.File()) else fault {
